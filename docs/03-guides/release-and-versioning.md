@@ -1,8 +1,6 @@
 # 发版与版本规则
 
-> 本次发布：[2.7.4（2026-11-27）](../../CHANGELOG.md#jazor-274)，使用 .NET 11 GA。版本变化与预览版迁移说明见 [CHANGELOG](../../CHANGELOG.md)。
-
-> 待发布：[2.7.5 候选版](../../CHANGELOG.md#jazor-275)。NuGet 包公开可用后，同步样例和 Wiki 共用的 `JazorPackageVersion`，再更新文档中的安装版本与下载链接。
+> 本次发布：[2.7.5（2026-11-28）](../../CHANGELOG.md#jazor-275)，使用 .NET 11 GA。版本变化与预览版迁移说明见 [CHANGELOG](../../CHANGELOG.md)。
 
 > 面向：Jazor 仓库维护者与贡献者。规则适用于所有 NuGet 包的版本决策、发布门禁与 CHANGELOG 记录。
 

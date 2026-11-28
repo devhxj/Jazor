@@ -34,13 +34,13 @@ dotnet run
 
 ## 配置编辑器
 
-打开应用运行配置和安装编辑器语言服务是两个步骤。发布版 2.7.4 的扩展从同版本的 .NET 工具启动语言服务，按所用编辑器的配置说明安装后，打开 `Jero.Web/Pages` 中的任意组件。[2.7.4 下载](https://github.com/devhxj/Jazor/releases/tag/v2.7.4)
+打开应用运行配置和安装编辑器语言服务是两个步骤。发布版 2.7.5 的扩展从同版本的 .NET 工具启动语言服务，按所用编辑器的配置说明安装后，打开 `Jero.Web/Pages` 中的任意组件。[2.7.5 下载](https://github.com/devhxj/Jazor/releases/tag/v2.7.5)
 
 | 编辑器 | 安装 |
 | --- | --- |
-| VS Code | 选择 **Extensions: Install from VSIX**，安装 `jolt-2.7.4.vsix`。 [VS Code 配置](../../editors/jolt/README.md) |
+| VS Code | 选择 **Extensions: Install from VSIX**，安装 `jolt-2.7.5.vsix`。 [VS Code 配置](../../editors/jolt/README.md) |
 | Visual Studio 2026 18.12 及以上（Windows x64） | 关闭 Visual Studio，再用 VSIX Installer 打开 `Jolt.VisualStudio.vsix`。 [Visual Studio 配置](../../editors/jolt-visual-studio/README.md) |
-| JetBrains Rider 2026.3 | 在 **Settings → Plugins** 中从磁盘安装 `jolt-rider-2.7.4.zip`，还原 Jolt CLI 后打开 `.jazor`。 [Rider 配置](../../editors/jolt-rider/README.md) |
+| JetBrains Rider 2026.3 | 在 **Settings → Plugins** 中从磁盘安装 `jolt-rider-2.7.5.zip`，还原 Jolt CLI 后打开 `.jazor`。 [Rider 配置](../../editors/jolt-rider/README.md) |
 
 在 `@code` 内输入成员名可检查 C# 补全，在 Jero 的 `ElButton` 上执行转到定义可检查 Element Plus 声明导航。首次还原 npm 依赖时，本地 C# 与本地组件仍可补全和导航，npm 类型就绪后编辑器会刷新相关诊断和语义高亮。
 
@@ -365,7 +365,7 @@ var (count, events) = form.DefineField(row => row.Count,
 
 ### 普通 C# 类库的公开投影
 
-普通 `.csproj` 直接引用Jazor 2.7.4，在 `package.json` 声明 `date-fns` 并提供 `pnpm-lock.yaml` 后，即可在 `.cs` 文件中写 `using Dates = Npm.DateFns.Exports;`。项目加载时，生成器先提供包根的 `Exports` 类型。首次输入别名时就有可绑定的类型，输入 `Dates.` 可从实际导出索引补全 `AddDays` 等成员。
+普通 `.csproj` 直接引用Jazor 2.7.5，在 `package.json` 声明 `date-fns` 并提供 `pnpm-lock.yaml` 后，即可在 `.cs` 文件中写 `using Dates = Npm.DateFns.Exports;`。项目加载时，生成器先提供包根的 `Exports` 类型。首次输入别名时就有可绑定的类型，输入 `Dates.` 可从实际导出索引补全 `AddDays` 等成员。
 
 对于项目打开时已有的依赖，VS Code C# 语言服务的 `Balanced` 模式可立即解析未保存的别名。首次调用尚未投影的 `Dates.AddDays` 时，成员处可能出现 `CS0117`。保存该文件即可获得方法签名。如果第二个参数传了 `true`，诊断会指向这个实参并报告 `CS1503`。
 
@@ -422,7 +422,7 @@ string french = Dates.FormatDistance(new ECMAScript.Date(2026, 0, 17),
 
 #### 在桌面 Visual Studio 验收普通 C# 编辑反馈
 
-使用临时解决方案和Jazor 2.7.4 包。项目目标为 `net11.0`，语言版本为 `preview`，直接引用该包，并在 `package.json` 和 `pnpm-lock.yaml` 中锁定 `date-fns`。先只保存空的 `Calendar.cs`，打开解决方案并等待 NuGet 还原和项目加载完成。以下按 C# 源生成器的 Automatic 模式操作。桌面 VS 缺省使用 Balanced，输入新调用后先保存一次，再检查成员签名与 F12。
+使用临时解决方案和Jazor 2.7.5 包。项目目标为 `net11.0`，语言版本为 `preview`，直接引用该包，并在 `package.json` 和 `pnpm-lock.yaml` 中锁定 `date-fns`。先只保存空的 `Calendar.cs`，打开解决方案并等待 NuGet 还原和项目加载完成。以下按 C# 源生成器的 Automatic 模式操作。桌面 VS 缺省使用 Balanced，输入新调用后先保存一次，再检查成员签名与 F12。
 
 1. 输入 `using Dates = Npm.`，按 Ctrl+Space 查看 `DateFns`。继续输入 `Npm.DateFns.` 查看 `Exports`，完成 `using Dates = Npm.DateFns.Exports;`。
 2. 在类内写一个调用 `Dates.AddDays(new ECMAScript.Date(2024, 0, 31), 2)` 的方法。输入 `Dates.` 时检查 `AddDays`，再检查调用签名。把 `2` 改为 `true`，检查 `CS1503` 是否出现在该参数；改回 `2`，检查诊断清除。用另一个编辑器或终端读取 `Calendar.cs`，确认磁盘上仍是原来的空文件。

@@ -9,7 +9,7 @@
 <p>
   <a href="https://dotnet.microsoft.com/"><img alt=".NET 11" src="https://img.shields.io/badge/.NET-11-512BD4?logo=dotnet&amp;logoColor=white" /></a>
   <a href="https://www.nuget.org/packages/Jazor"><img alt="NuGet" src="https://img.shields.io/nuget/v/Jazor?logo=nuget&amp;label=NuGet" /></a>
-  <a href="https://github.com/devhxj/Jazor/releases/tag/v2.7.4"><img alt="GitHub release" src="https://img.shields.io/github/v/tag/devhxj/Jazor?tag=v2.7.4&amp;display_name=tag&amp;label=release" /></a>
+  <a href="https://github.com/devhxj/Jazor/releases/tag/v2.7.5"><img alt="GitHub release" src="https://img.shields.io/github/v/tag/devhxj/Jazor?tag=v2.7.5&amp;display_name=tag&amp;label=release" /></a>
   <a href="LICENSE.txt"><img alt="MIT 许可证" src="https://img.shields.io/badge/license-MIT-2ea44f" /></a>
 </p>
 
@@ -24,8 +24,6 @@
 <p><a href="README.md">English</a> · <strong>简体中文</strong></p>
 
 </div>
-
-[2.7.5 发布说明](CHANGELOG.md#jazor-275)列出了 F5、`dotnet watch` 和 Jolt 增量构建的修复。
 
 ## 运行 Jolt 应用
 
@@ -55,11 +53,11 @@ dotnet watch --launch-profile Jolt.AspNetCore
 
 | 编辑器 | 扩展 |
 | --- | --- |
-| VS Code | 在扩展菜单中选择 **Install from VSIX**，安装 `jolt-2.7.4.vsix`。 [VS Code 配置](editors/jolt/README.md) |
+| VS Code | 在扩展菜单中选择 **Install from VSIX**，安装 `jolt-2.7.5.vsix`。 [VS Code 配置](editors/jolt/README.md) |
 | Visual Studio 2026（Windows x64） | 双击 `Jolt.VisualStudio.vsix`，通过 VSIX Installer 安装。 [Visual Studio 配置](editors/jolt-visual-studio/README.md) |
-| JetBrains Rider 2026.3 | 在 **Settings → Plugins** 中从磁盘安装 `jolt-rider-2.7.4.zip`。 [Rider 配置](editors/jolt-rider/README.md) |
+| JetBrains Rider 2026.3 | 在 **Settings → Plugins** 中从磁盘安装 `jolt-rider-2.7.5.zip`。 [Rider 配置](editors/jolt-rider/README.md) |
 
-2.7.4 的编辑器扩展通过同版 .NET 工具启动语言服务。按照上表的编辑器配置安装后，打开示例项目的 `Counter.jazor` 即可使用补全和转到定义。[2.7.4 发布页](https://github.com/devhxj/Jazor/releases/tag/v2.7.4)
+2.7.5 的编辑器扩展通过同版 .NET 工具启动语言服务。按照上表的编辑器配置安装后，打开示例项目的 `Counter.jazor` 即可使用补全和转到定义。[2.7.5 发布页](https://github.com/devhxj/Jazor/releases/tag/v2.7.5)
 
 在 Web 项目目录运行 `dotnet build` 构建项目，`dotnet publish -c Release` 将宿主、前端入口和生产资源一起发布。[计数器项目的发布目标](samples/Jolt.AspNetCore/Jolt.AspNetCore.csproj)
 
@@ -68,7 +66,7 @@ dotnet watch --launch-profile Jolt.AspNetCore
 在 .NET 项目中引用 `Jazor` SDK，即可编译带 `[ECMAScriptModule]` 的类。该包包含编译器、分析器、产物工具和 ASP.NET Core 集成。 [C# 模块快速开始](docs/03-guides/quick-start.md)
 
 ```sh
-dotnet add package Jazor --version 2.7.4
+dotnet add package Jazor --version 2.7.5
 ```
 
 | 主题 | 文档 |
@@ -92,7 +90,7 @@ dotnet run --file scripts/csharp/test-dotnet.cs
 
 ## 最新发布
 
-Jazor 2.7.4 让 Emit 和 Jolt 共用 `.jazor/` 产物目录。ASP.NET Core 宿主通过 `AddJazorSPA` 和 `UseJazorSPA` 接入 Jolt，按 F5 或执行 `dotnet run` 即可启动。Jolt 会跟踪 C# 源码依赖的变化。已有项目升级前请查看[发布说明](CHANGELOG.md#jazor-274)中的破坏性变更及迁移步骤。
+Jazor 2.7.5 在 ASP.NET Core F5 和 `dotnet watch` 工作流中复用已验证的组件产物，保存后更新浏览器 C# 模块，并修复 `.jazor` 组件中的条件编译问题。[2.7.5 发布说明](CHANGELOG.md#jazor-275)
 
 ## AI 协作开发
 

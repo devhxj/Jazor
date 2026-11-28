@@ -9,7 +9,7 @@
 <p>
   <a href="https://dotnet.microsoft.com/"><img alt=".NET 11" src="https://img.shields.io/badge/.NET-11-512BD4?logo=dotnet&amp;logoColor=white" /></a>
   <a href="https://www.nuget.org/packages/Jazor"><img alt="NuGet" src="https://img.shields.io/nuget/v/Jazor?logo=nuget&amp;label=NuGet" /></a>
-  <a href="https://github.com/devhxj/Jazor/releases/tag/v2.7.4"><img alt="GitHub release" src="https://img.shields.io/github/v/tag/devhxj/Jazor?tag=v2.7.4&amp;display_name=tag&amp;label=release" /></a>
+  <a href="https://github.com/devhxj/Jazor/releases/tag/v2.7.5"><img alt="GitHub release" src="https://img.shields.io/github/v/tag/devhxj/Jazor?tag=v2.7.5&amp;display_name=tag&amp;label=release" /></a>
   <a href="LICENSE.txt"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-2ea44f" /></a>
 </p>
 
@@ -24,8 +24,6 @@
 <p><strong>English</strong> · <a href="README_CN.md">简体中文</a></p>
 
 </div>
-
-The [2.7.5 release notes](CHANGELOG.md#jazor-275) cover fixes for F5, `dotnet watch`, and incremental Jolt builds.
 
 ## Run a Jolt app
 
@@ -55,11 +53,11 @@ Each `.jazor` file becomes one ES module. The Vue component is the default expor
 
 | Editor | Extension |
 | --- | --- |
-| VS Code | Install `jolt-2.7.4.vsix` with **Extensions: Install from VSIX**. [VS Code setup](editors/jolt/README.md) |
+| VS Code | Install `jolt-2.7.5.vsix` with **Extensions: Install from VSIX**. [VS Code setup](editors/jolt/README.md) |
 | Visual Studio 2026 on Windows x64 | Open `Jolt.VisualStudio.vsix` with the VSIX Installer. [Visual Studio setup](editors/jolt-visual-studio/README.md) |
-| JetBrains Rider 2026.3 | Install `jolt-rider-2.7.4.zip` from disk in **Settings → Plugins**. [Rider setup](editors/jolt-rider/README.md) |
+| JetBrains Rider 2026.3 | Install `jolt-rider-2.7.5.zip` from disk in **Settings → Plugins**. [Rider setup](editors/jolt-rider/README.md) |
 
-The 2.7.4 extensions launch the language server from the matching .NET tool. Follow the setup for your editor above, then open `Counter.jazor` in the sample project to use completion and go to definition. [2.7.4 release](https://github.com/devhxj/Jazor/releases/tag/v2.7.4)
+The 2.7.5 extensions launch the language server from the matching .NET tool. Follow the setup for your editor above, then open `Counter.jazor` in the sample project to use completion and go to definition. [2.7.5 release](https://github.com/devhxj/Jazor/releases/tag/v2.7.5)
 
 From the web project directory, use `dotnet build` to build the project and `dotnet publish -c Release` to publish the host, frontend entry and production assets together. [Counter project publish target](samples/Jolt.AspNetCore/Jolt.AspNetCore.csproj)
 
@@ -68,7 +66,7 @@ From the web project directory, use `dotnet build` to build the project and `dot
 Add the `Jazor` SDK to a .NET project to compile `[ECMAScriptModule]` classes. The SDK includes the compiler, analyzer, Emit tooling and ASP.NET Core integration. [C# module quickstart](docs/03-guides/quick-start.md)
 
 ```sh
-dotnet add package Jazor --version 2.7.4
+dotnet add package Jazor --version 2.7.5
 ```
 
 | Topic | Documentation |
@@ -92,7 +90,7 @@ The Jolt release workflow verifies an isolated CLI install, the language server 
 
 ## Latest release
 
-Jazor 2.7.4 shares the `.jazor/` output directory between Emit and Jolt. ASP.NET Core hosts use `AddJazorSPA` and `UseJazorSPA` to start Jolt with F5 or `dotnet run`. Jolt tracks changes in C# source dependencies. Existing projects should review the breaking changes and migration steps in the [release notes](CHANGELOG.md#jazor-274).
+Jazor 2.7.5 reuses verified component outputs for ASP.NET Core F5 and `dotnet watch`, refreshes browser C# modules on save, and fixes conditional compilation in `.jazor` components. [2.7.5 release notes](CHANGELOG.md#jazor-275)
 
 ## AI-assisted development
 
