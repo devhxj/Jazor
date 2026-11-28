@@ -25,16 +25,18 @@
 
 </div>
 
+The [2.7.5 release notes](CHANGELOG.md#jazor-275) cover fixes for F5, `dotnet watch`, and incremental Jolt builds.
+
 ## Run a Jolt app
 
 With the .NET 11 SDK, open `samples/Jolt.AspNetCore/Jolt.AspNetCore.csproj` in Visual Studio, select the **Jolt.AspNetCore** launch profile, and press **F5**. To start the same application in a terminal, run from the repository root.
 
 ```sh
 cd samples/Jolt.AspNetCore
-dotnet run
+dotnet watch --launch-profile Jolt.AspNetCore
 ```
 
-Open `http://localhost:5168/portal/frontend/index.html`, increment the counter, and edit the heading in `Counter.jazor` at the project root. The page updates and keeps the count. The web host starts the Jolt development service built from this repository. Jero, a full administration app, follows the same F5 and `dotnet run` workflow. [Counter project](samples/Jolt.AspNetCore/README.md) · [Jero development guide](samples/Jero/README.en.md)
+Open `http://localhost:5168/portal/frontend/index.html`, increment the counter, and edit the heading in `Counter.jazor` at the project root. The page updates and keeps the count. The web host starts the Jolt development service built from this repository. Jero, a full administration app, also supports F5 and `dotnet watch`. [Counter project](samples/Jolt.AspNetCore/README.md) · [Jero development guide](samples/Jero/README.en.md)
 
 A `.jazor` file combines markup and C#.
 

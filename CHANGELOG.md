@@ -2,6 +2,40 @@
 
 本文件按日期记录发布与面向用户的变更。它保留版本演进历史，不替代当前产品契约、测试结果或架构文档。
 
+## 2026-11-28
+
+### Jazor 2.7.5
+
+中文 | English
+
+#### 体验优化
+
+- ASP.NET Core 项目启动 Jolt 时复用已经验证的组件构建产物，并在 Vite 启动后预热首次增量编译。保存静态模板文本时可只重新发射受影响的组件，保留页面上已挂载组件的状态。by @codex
+
+#### 问题修复
+
+- 修复开发会话中浏览器 C# 生成物过期的问题。保存项目或引用项目中的浏览器 C# 后，Jolt 更新对应的 Vite 模块及其源映射。编译失败时保留上一次成功结果，修正后可再次保存。by @codex
+- 修复 `.jazor` 的 `@code` 中条件编译使用错误分支的问题。构建、热更新和编辑器分析均读取宿主项目的预处理器常量。by @codex
+- 修复链接源码的编译和发布问题，包括模块导入、源映射路径及编译输入变动后继续使用过期文件。by @codex
+- 修复 Vite 插件通过相对路径监听项目外文件时，修改该文件后发布仍保留旧内容的问题。by @codex
+- Jolt 生成的组件与浏览器 C# 模块现在共用 `clr/` 下的运行时文件。升级后完整构建一次，让组件导入和运行时文件一起更新。by @codex
+- 修复普通 C# npm 投影无法发现部分真实调用及其依赖类型的问题，并在签名变动后重新投影。by @codex
+- 修复 Jolt 编辑器对 HTML 转义文本和部分 C# 嵌入语法的语义着色与协议读取问题。by @codex
+
+Improvements
+
+- Jolt reuses verified component outputs when an ASP.NET Core project starts and prepares its first incremental compilation after Vite starts. Saving a static template text edit can emit only the affected component and preserve mounted component state. by @codex
+
+Bug Fixes
+
+- Fixed stale browser C# outputs in development sessions. Saving browser C# in the project or a referenced project updates the corresponding Vite modules and source maps. Compilation failures preserve the last successful result, and a subsequent save can retry. by @codex
+- Fixed conditional compilation in `.jazor` `@code` selecting the wrong branch. Build, hot reload, and editor analysis all use the host project's preprocessor symbols. by @codex
+- Fixed build and publish issues for linked sources, including module imports, source map paths, and stale files after compilation inputs change. by @codex
+- Fixed stale publish output after editing an external file that a Vite plugin watches through a relative path. by @codex
+- Generated Jolt components and browser C# modules now share the runtime files under `clr/`. Run a full build after upgrading to refresh component imports and runtime files together. by @codex
+- Fixed ordinary C# npm projection missing some calls and their dependent types, and refreshed projections when signatures change. by @codex
+- Fixed Jolt editor issues with semantic highlighting of escaped HTML text and some embedded C# syntax, as well as language server message handling. by @codex
+
 ## 2026-11-27
 
 ### Jazor 2.7.4

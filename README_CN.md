@@ -25,16 +25,18 @@
 
 </div>
 
+[2.7.5 发布说明](CHANGELOG.md#jazor-275)列出了 F5、`dotnet watch` 和 Jolt 增量构建的修复。
+
 ## 运行 Jolt 应用
 
 使用 .NET 11 SDK，在 Visual Studio 打开 `samples/Jolt.AspNetCore/Jolt.AspNetCore.csproj`，选择同名启动配置，按 **F5**。在终端也可以从仓库根目录进入项目后运行。
 
 ```sh
 cd samples/Jolt.AspNetCore
-dotnet run
+dotnet watch --launch-profile Jolt.AspNetCore
 ```
 
-打开 `http://localhost:5168/portal/frontend/index.html`，点击计数器，再修改项目根目录下 `Counter.jazor` 中的标题。页面会更新并保留计数。Web 宿主启动由本仓库源码构建的 Jolt 开发服务。Jero 管理应用也可以按 F5 或运行 `dotnet run` 启动。[计数器项目](samples/Jolt.AspNetCore/README.md) · [Jero 开发说明](samples/Jero/README.md)
+打开 `http://localhost:5168/portal/frontend/index.html`，点击计数器，再修改项目根目录下 `Counter.jazor` 中的标题。页面会更新并保留计数。Web 宿主启动由本仓库源码构建的 Jolt 开发服务。Jero 管理应用也支持 F5 和 `dotnet watch`。[计数器项目](samples/Jolt.AspNetCore/README.md) · [Jero 开发说明](samples/Jero/README.md)
 
 在 `.jazor` 文件中编写标记和 C#。
 
