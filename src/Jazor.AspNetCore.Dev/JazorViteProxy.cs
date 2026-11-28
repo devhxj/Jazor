@@ -109,8 +109,9 @@ internal static class JazorViteProxy
             {
             }
             catch (WebSocketException error) when (error.WebSocketErrorCode == WebSocketError.ConnectionClosedPrematurely &&
-                (context.RequestAborted.IsCancellationRequested || error.InnerException is Microsoft.AspNetCore.Connections.ConnectionResetException))
+                (source == downstream || relayCancellation.IsCancellationRequested || error.InnerException is Microsoft.AspNetCore.Connections.ConnectionResetException))
             {
+                // Kestrel can deliver browser EOF before RequestAborted fires, without a nested reset exception.
                 await relayCancellation.CancelAsync().ConfigureAwait(false);
             }
             catch
