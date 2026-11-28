@@ -97,7 +97,7 @@ internal static class BrowserSmokeTestHelper
             explicitPath = Environment.GetEnvironmentVariable("JAZOR_BROWSER_PATH")?.Trim();
 
         if (!string.IsNullOrWhiteSpace(explicitPath))
-            return File.Exists(explicitPath) ? explicitPath : null;
+            return ResolveBrowserPath(explicitPath);
 
         // Chrome 必须排在 Edge 之前：Edge 在 Windows 上会自我重启，被 spawn 的启动器 PID 立即退出，
         // 调用方 kill 不到真实浏览器进程，残留进程会锁住临时 profile 目录导致清理失败。
@@ -206,7 +206,7 @@ internal static class BrowserSmokeTestHelper
             candidate.Contains(Path.AltDirectorySeparatorChar, StringComparison.Ordinal) ||
             candidate.Contains(':', StringComparison.Ordinal))
         {
-            return File.Exists(candidate) ? candidate : null;
+            return ResolveBrowserPath(candidate);
         }
 
         var path = Environment.GetEnvironmentVariable("PATH") ?? "";
@@ -226,12 +226,25 @@ internal static class BrowserSmokeTestHelper
                     ? candidate
                     : candidate + extension;
                 var fullPath = Path.Combine(directory, fileName);
-                if (File.Exists(fullPath))
-                    return fullPath;
+                if (ResolveBrowserPath(fullPath) is { } resolved)
+                    return resolved;
             }
         }
 
         return null;
+    }
+
+    private static string? ResolveBrowserPath(string path)
+    {
+        var browser = new FileInfo(path);
+        if (!browser.Exists)
+            return null;
+
+        // Linux Chrome's launcher locates its adjacent binary from $0. Pass the installed
+        // launcher path so /usr/bin aliases cannot affect resolution from the fixture cwd.
+        return OperatingSystem.IsLinux()
+            ? browser.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? browser.FullName
+            : browser.FullName;
     }
 
     private sealed class StaticFileServer : IAsyncDisposable
