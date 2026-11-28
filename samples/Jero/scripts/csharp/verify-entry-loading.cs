@@ -311,6 +311,14 @@ try
         {
             if (path == "/login")
             {
+                await Expect("""
+                    (() => {
+                        const button = document.querySelector('.login-page .el-button--primary');
+                        const input = document.querySelector('.login-page .el-input__wrapper');
+                        return button && input && getComputedStyle(button).getPropertyValue('--el-button-bg-color').trim() !== ''
+                            && getComputedStyle(input).boxShadow !== 'none';
+                    })()
+                    """);
                 if (sockets.Count != 0 || resources.EnumerateArray().Any(resource => System.Text.RegularExpressions.Regex.IsMatch(resource.GetProperty("Path").GetString()!, shellResources, System.Text.RegularExpressions.RegexOptions.IgnoreCase)) ||
                     captured.GetProperty("Requests").EnumerateArray().Any(request => request[0].GetString()!.Contains("/hubs/")))
                     throw new InvalidOperationException("The anonymous login loaded shell or realtime resources.");

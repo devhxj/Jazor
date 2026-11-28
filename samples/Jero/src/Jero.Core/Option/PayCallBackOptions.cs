@@ -1,4 +1,4 @@
-namespace Jero.Core;
+namespace Jero.Core.Option;
 
 /// <summary>
 /// 支付回调配置选项

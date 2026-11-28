@@ -1,8 +1,6 @@
-﻿
-
-
+﻿using Jero.Core.Utils;
 using System.Text.Json;
-namespace Jero.Core;
+namespace Jero.Core.Extension;
 
 /// <summary>
 /// Sqlsugar 动态查询扩展方法
@@ -191,7 +189,7 @@ public static class SqlSugarExtension
         {
             string? stringEnum = GetStringFromJsonElement(value);
 
-            if (!Enum.TryParse(propertyType, stringEnum, true, out object? valueparsed)) throw new ArgumentException(string.Format("Value {0} is not valid for {1}", value, field));
+            if (!System.Enum.TryParse(propertyType, stringEnum, true, out object? valueparsed)) throw new ArgumentException(string.Format("Value {0} is not valid for {1}", value, field));
 
             return Expression.Constant(valueparsed, propertyType);
         }

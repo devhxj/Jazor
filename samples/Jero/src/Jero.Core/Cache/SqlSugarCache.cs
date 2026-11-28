@@ -1,4 +1,7 @@
-﻿namespace Jero.Core;
+﻿using Jero.Core.Const;
+using Jero.Core.Service.Cache;
+
+namespace Jero.Core.Cache;
 
 /// <summary>
 /// SqlSugar二级缓存

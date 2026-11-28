@@ -1,9 +1,6 @@
-﻿
-
-
-using AspNetCoreRateLimit;
+﻿using AspNetCoreRateLimit;
 using Microsoft.AspNetCore.Builder;
-namespace Jero.Core;
+namespace Jero.Core.Extension;
 
 /// <summary>
 /// 配置中间件扩展

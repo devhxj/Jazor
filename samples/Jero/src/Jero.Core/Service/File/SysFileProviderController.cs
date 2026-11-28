@@ -1,4 +1,7 @@
-namespace Jero.Core.Service;
+using Jero.Core.Service.File.Dto;
+using Jero.Core.SqlSugar;
+
+namespace Jero.Core.Service.File;
 
 /// <summary>
 /// 文件存储提供者管理控制器 🧩

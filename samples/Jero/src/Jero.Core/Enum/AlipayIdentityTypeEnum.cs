@@ -1,4 +1,4 @@
-﻿namespace Jero.Core;
+﻿namespace Jero.Core.Enum;
 
 /// <summary>
 /// 参与方的标识类型枚举

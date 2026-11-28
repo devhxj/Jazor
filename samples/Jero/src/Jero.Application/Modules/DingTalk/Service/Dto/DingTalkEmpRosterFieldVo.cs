@@ -1,4 +1,4 @@
-namespace Jero.Application.Modules.DingTalk;
+namespace Jero.Application.Modules.DingTalk.Service.Dto;
 
 public class DingTalkEmpRosterFieldVo
 {

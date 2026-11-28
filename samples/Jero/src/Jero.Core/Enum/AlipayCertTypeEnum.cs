@@ -1,4 +1,4 @@
-﻿namespace Jero.Core;
+﻿namespace Jero.Core.Enum;
 
 /// <summary>
 /// 参与方的证件类型枚举

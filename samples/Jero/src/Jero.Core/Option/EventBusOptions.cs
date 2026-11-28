@@ -1,4 +1,4 @@
-namespace Jero.Core;
+namespace Jero.Core.Option;
 
 /// <summary>
 /// 事件总线配置选项

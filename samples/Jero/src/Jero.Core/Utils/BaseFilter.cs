@@ -1,4 +1,4 @@
-namespace Jero.Core;
+namespace Jero.Core.Utils;
 
 /// <summary>
 /// 模糊查询条件

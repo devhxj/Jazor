@@ -2,7 +2,7 @@ using SqlSugar;
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 
-namespace Jero.Application.Modules.DingTalk;
+namespace Jero.Application.Modules.DingTalk.Entity;
 
 /// <summary>
 /// 钉钉用户表

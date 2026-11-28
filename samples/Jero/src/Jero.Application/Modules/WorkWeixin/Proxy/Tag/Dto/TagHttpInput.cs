@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 
-namespace Jero.Application.Modules.WorkWeixin.Proxy;
+namespace Jero.Application.Modules.WorkWeixin.Proxy.Tag.Dto;
 
 /// <summary>
 /// 标签输入参数

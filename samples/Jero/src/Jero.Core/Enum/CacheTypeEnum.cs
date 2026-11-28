@@ -1,4 +1,4 @@
-﻿namespace Jero.Core;
+﻿namespace Jero.Core.Enum;
 
 /// <summary>
 /// 缓存类型枚举

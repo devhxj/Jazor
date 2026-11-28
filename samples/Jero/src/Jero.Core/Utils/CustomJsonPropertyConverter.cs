@@ -1,9 +1,6 @@
-﻿
-
-
-using System.Text.Json;
+﻿using System.Text.Json;
 using System.Text.Json.Serialization;
-namespace Jero.Core;
+namespace Jero.Core.Utils;
 
 /// <summary>
 /// 自定义属性名称转换器

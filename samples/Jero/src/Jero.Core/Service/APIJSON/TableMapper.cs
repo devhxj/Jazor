@@ -1,4 +1,4 @@
-﻿namespace Jero.Core.Service;
+﻿namespace Jero.Core.Service.APIJSON;
 
 /// <summary>
 /// 表名映射

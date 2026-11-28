@@ -1,6 +1,6 @@
 using System.ComponentModel;
 
-namespace Jero.Application.Modules.ApprovalFlow;
+namespace Jero.Application.Modules.ApprovalFlow.Enum;
 
 /// <summary>
 /// 流程类型枚举

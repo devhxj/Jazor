@@ -1,7 +1,7 @@
 using SqlSugar;
 using System.ComponentModel.DataAnnotations;
 
-namespace Jero.Application.Modules.ApprovalFlow;
+namespace Jero.Application.Modules.ApprovalFlow.Entity;
 
 /// <summary>
 /// 审批流程信息表

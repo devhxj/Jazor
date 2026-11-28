@@ -1,6 +1,7 @@
-﻿using Microsoft.OpenApi;
+﻿using Jero.Core.Const;
+using Microsoft.OpenApi;
 using Swashbuckle.AspNetCore.SwaggerGen;
-namespace Jero.Core;
+namespace Jero.Core.Utils;
 
 /// <summary>
 /// 租户头部参数过滤器

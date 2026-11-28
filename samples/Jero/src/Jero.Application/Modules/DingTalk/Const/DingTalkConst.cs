@@ -1,4 +1,6 @@
-namespace Jero.Application.Modules.DingTalk;
+using Jero.Core.Attribute;
+
+namespace Jero.Application.Modules.DingTalk.Const;
 
 /// <summary>
 /// 钉钉相关常量

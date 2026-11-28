@@ -1,4 +1,8 @@
-namespace Jero.Core;
+using Jero.Core.Const;
+using Jero.Core.SqlSugar;
+using Jero.Core.Utils;
+
+namespace Jero.Core.SeedData;
 
 /// <summary>
 /// 系统用户表种子数据

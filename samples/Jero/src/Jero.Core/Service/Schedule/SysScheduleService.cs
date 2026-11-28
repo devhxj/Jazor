@@ -1,4 +1,8 @@
-﻿namespace Jero.Core.Service;
+﻿using Jero.Core.Service.Schedule.Dto;
+using Jero.Core.Service.User;
+using Jero.Core.SqlSugar;
+
+namespace Jero.Core.Service.Schedule;
 
 /// <summary>
 /// 系统日程服务
@@ -88,7 +92,7 @@ public class SysScheduleService : IDynamicApiController, ITransient
     [DisplayName("设置日程状态")]
     public async Task<int> SetStatus(ScheduleInput input)
     {
-        if (!Enum.IsDefined(typeof(FinishStatusEnum), input.Status)) throw Oops.Oh(ErrorCodeEnum.D3005);
+        if (!System.Enum.IsDefined(typeof(FinishStatusEnum), input.Status)) throw Oops.Oh(ErrorCodeEnum.D3005);
 
         return await _sysSchedule.AsUpdateable()
             .SetColumns(u => u.Status == input.Status)

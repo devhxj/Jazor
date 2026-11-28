@@ -1,4 +1,4 @@
-namespace Jero.Core;
+namespace Jero.Core.Enum;
 
 /// <summary>
 /// 民族枚举

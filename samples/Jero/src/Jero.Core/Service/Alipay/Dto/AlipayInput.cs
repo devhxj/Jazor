@@ -1,9 +1,6 @@
-
-
-
 using Aop.Api.Domain;
 using System.Text.Json.Serialization;
-namespace Jero.Core.Service;
+namespace Jero.Core.Service.Alipay.Dto;
 
 public class AlipayFundTransUniTransferInput
 {

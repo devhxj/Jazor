@@ -1,4 +1,7 @@
-namespace Jero.Application.Modules.ReZero;
+using Jero.Core.Enum;
+using Jero.Core.SqlSugar;
+
+namespace Jero.Application.Modules.ReZero.SeedData;
 
 /// <summary>
 /// 超级API菜单表种子数据

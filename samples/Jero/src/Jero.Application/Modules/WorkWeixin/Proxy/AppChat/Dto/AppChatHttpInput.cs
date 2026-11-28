@@ -1,7 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 
-namespace Jero.Application.Modules.WorkWeixin.Proxy;
+namespace Jero.Application.Modules.WorkWeixin.Proxy.AppChat.Dto;
 
 /// <summary>
 /// 创建群聊会话输入参数
@@ -26,7 +26,7 @@ public class CreatAppChatInput
     /// 群成员Id列表
     /// </summary>
     [JsonPropertyName("userlist")]
-    [Core.NotEmpty(ErrorMessage = "群成员列表不能为空")]
+    [Jero.Core.Attribute.NotEmpty(ErrorMessage = "群成员列表不能为空")]
     public List<string> UserList { get; set; } = [];
 
     /// <summary>

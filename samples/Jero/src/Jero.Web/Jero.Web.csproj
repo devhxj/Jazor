@@ -21,7 +21,8 @@
     <LangVersion>preview</LangVersion>
     <!-- Keep authored components in the IDE. Only dependencies and build products are hidden. -->
     <_SpaGenerated>node_modules/**;.jazor/**;.jolt/**;bin/**;obj/**;dist/**</_SpaGenerated>
-    <DefaultItemExcludes>$(DefaultItemExcludes);$(_SpaGenerated);logs/**;publish/**</DefaultItemExcludes>
+    <!-- SQLite 在请求期间写数据库及其日志；这些文件会反复触发 SDK 重新求值。 -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);$(_SpaGenerated);logs/**;publish/**;Jero.db;Jero.db-*</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>
@@ -40,11 +41,9 @@
 
   <ItemGroup>
     <Content Update="wwwroot\avatar\**;wwwroot\upload\**" CopyToPublishDirectory="Never" />
-    <None Update="Jero.db" CopyToOutputDirectory="Never" CopyToPublishDirectory="Never" />
-    <Content Update="Jero.db" CopyToOutputDirectory="Never" CopyToPublishDirectory="Never" />
     <Content Update="wwwroot\template\**" CopyToOutputDirectory="PreserveNewest" />
     <None Update="GeoLite2-City.mmdb;ip2region.db" CopyToOutputDirectory="PreserveNewest" />
-    <None Update="UpdateScripts\1.0.0.sql" CopyToOutputDirectory="Always" />
+    <None Update="UpdateScripts\1.0.0.sql" CopyToOutputDirectory="PreserveNewest" />
     <EmbeddedResource Include="sensitive-words.txt" CopyToOutputDirectory="Never" />
   </ItemGroup>
 
@@ -52,18 +51,22 @@
     <ProjectReference Include="..\Jero.Application\Jero.Application.csproj" />
     <ProjectReference Include="$(JazorSourceRoot)ECMAScript.VueRoute/ECMAScript.VueRoute.csproj" />
     <ProjectReference Include="$(JazorSourceRoot)Jazor.AspNetCore.Dev/Jazor.AspNetCore.Dev.csproj" />
-    <ProjectReference Include="$(JazorSourceRoot)Jazor.Analyzer/Jazor.Analyzer.csproj"
+    <!-- 开发工具通过自己的进程运行，dotnet watch 只需监听宿主及其业务引用。 -->
+    <ProjectReference Include="$(JazorSourceRoot)Jazor.Analyzer/Jazor.Analyzer.csproj" Watch="false"
+                      Condition="'$(DesignTimeBuild)' != 'true' or '$(IsGraphBuild)' != 'true'"
                       ReferenceOutputAssembly="false" Private="false" PrivateAssets="all" />
-    <ProjectReference Include="$(JazorSourceRoot)Jazor.Emit/Jazor.Emit.csproj"
+    <ProjectReference Include="$(JazorSourceRoot)Jazor.Emit/Jazor.Emit.csproj" Watch="false"
                       ReferenceOutputAssembly="false" Private="false" PrivateAssets="all" />
-    <ProjectReference Include="$(JazorSourceRoot)Jolt.Cli/Jolt.Cli.csproj"
+    <ProjectReference Include="$(JazorSourceRoot)Jolt.Cli/Jolt.Cli.csproj" Watch="false"
                       ReferenceOutputAssembly="false" Private="false" PrivateAssets="all" />
   </ItemGroup>
 
   <Import Project="$(JazorSourceRoot)Jazor/build/Jazor.targets" />
 
   <Target Name="ResolveJeroAnalyzer" BeforeTargets="CoreCompile">
-    <MSBuild Projects="$(JazorSourceRoot)Jazor.Analyzer/Jazor.Analyzer.csproj" Targets="GetTargetPath">
+    <!-- dotnet watch passes the web TargetFramework as a global property. Resolve the analyzer's own target. -->
+    <MSBuild Projects="$(JazorSourceRoot)Jazor.Analyzer/Jazor.Analyzer.csproj" Targets="GetTargetPath"
+             RemoveProperties="TargetFramework">
       <Output TaskParameter="TargetOutputs" ItemName="_JeroAnalyzerAssembly" />
     </MSBuild>
     <PropertyGroup>

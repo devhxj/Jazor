@@ -1,8 +1,5 @@
-
-
-
 using System.Security.Cryptography;
-namespace Jero.Core;
+namespace Jero.Core.Utils;
 
 /// <summary>
 /// 3DES文件加解密

@@ -1,4 +1,6 @@
-namespace Jero.Core;
+using Jero.Core.SignatureAuth;
+
+namespace Jero.Core.Utils;
 
 /// <summary>
 /// 全局规范化结果

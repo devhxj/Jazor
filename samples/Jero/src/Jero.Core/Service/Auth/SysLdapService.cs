@@ -1,8 +1,11 @@
-
-
-
+using Jero.Core.Extension;
+using Jero.Core.Service.Auth.Dto;
+using Jero.Core.Service.Org;
+using Jero.Core.Service.User;
+using Jero.Core.SqlSugar;
+using Jero.Core.Utils;
 using Novell.Directory.Ldap;
-namespace Jero.Core;
+namespace Jero.Core.Service.Auth;
 
 /// <summary>
 /// 系统域登录配置服务 🧩

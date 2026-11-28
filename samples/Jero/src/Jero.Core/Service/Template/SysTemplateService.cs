@@ -1,7 +1,11 @@
+using Jero.Core.Service.Template.Dto;
+using Jero.Core.Service.User;
+using Jero.Core.SqlSugar;
+using Jero.Core.Utils;
 using System.Text.Json;
 using Furion.Shapeless;
 
-namespace Jero.Core.Service;
+namespace Jero.Core.Service.Template;
 
 /// <summary>
 /// 系统消息模板服务 🧩

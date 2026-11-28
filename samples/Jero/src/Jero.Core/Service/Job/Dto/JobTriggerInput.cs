@@ -1,4 +1,4 @@
-namespace Jero.Core.Service;
+namespace Jero.Core.Service.Job.Dto;
 
 public class JobTriggerInput
 {

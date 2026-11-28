@@ -1,4 +1,4 @@
-namespace Jero.Core;
+namespace Jero.Core.Entity;
 
 /// <summary>
 /// 系统通知公告用户表

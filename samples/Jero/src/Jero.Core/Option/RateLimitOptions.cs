@@ -1,8 +1,5 @@
-﻿
-
-
-using AspNetCoreRateLimit;
-namespace Jero.Core;
+﻿using AspNetCoreRateLimit;
+namespace Jero.Core.Option;
 
 /// <summary>
 /// IP限流配置选项

@@ -1,8 +1,5 @@
-﻿
-
-
-using Renci.SshNet;
-namespace Jero.Core
+﻿using Renci.SshNet;
+namespace Jero.Core.Utils
 {
     /// <summary>
     /// SSH/Sftp 工具类

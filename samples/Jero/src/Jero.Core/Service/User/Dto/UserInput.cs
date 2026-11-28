@@ -1,4 +1,6 @@
-namespace Jero.Core.Service;
+using Jero.Core.Utils;
+
+namespace Jero.Core.Service.User.Dto;
 
 /// <summary>
 /// 设置用户状态输入参数

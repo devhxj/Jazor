@@ -1,9 +1,13 @@
-﻿
-
-
+﻿using Jero.Core.Extension;
+using Jero.Core.Service.Auth;
+using Jero.Core.Service.Auth.Dto;
+using Jero.Core.Service.User;
+using Jero.Core.Service.User.Dto;
+using Jero.Core.SqlSugar;
+using Jero.Core.Utils;
 using Microsoft.AspNetCore.Authentication;
 using System.Security.Claims;
-namespace Jero.Core.Service;
+namespace Jero.Core.Service.OAuth;
 
 /// <summary>
 /// 系统OAuth服务 🧩

@@ -1,4 +1,4 @@
-namespace Jero.Core;
+namespace Jero.Core.Entity;
 
 /// <summary>
 /// 系统域登录信息配置表

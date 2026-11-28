@@ -1,4 +1,4 @@
-namespace Jero.Core;
+namespace Jero.Core.Const;
 
 /// <summary>
 /// 缓存相关常量

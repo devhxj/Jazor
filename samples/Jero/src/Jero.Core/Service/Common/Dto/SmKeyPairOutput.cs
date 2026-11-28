@@ -1,4 +1,4 @@
-namespace Jero.Core.Service;
+namespace Jero.Core.Service.Common.Dto;
 
 /// <summary>
 /// 国密公钥私钥对输出

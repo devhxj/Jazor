@@ -1,4 +1,4 @@
-﻿namespace Jero.Core;
+﻿namespace Jero.Core.SqlSugar;
 
 /// <summary>
 /// 实体种子数据接口

@@ -1,8 +1,6 @@
-﻿
-
-
+﻿using Jero.Core.Utils;
 using Microsoft.AspNetCore.Authentication;
-namespace Jero.Core;
+namespace Jero.Core.Extension;
 
 public static class HttpContextExtension
 {

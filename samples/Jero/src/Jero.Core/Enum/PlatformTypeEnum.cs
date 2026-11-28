@@ -1,4 +1,4 @@
-﻿namespace Jero.Core;
+﻿namespace Jero.Core.Enum;
 
 /// <summary>
 /// 平台类型枚举

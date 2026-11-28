@@ -1,4 +1,4 @@
-namespace Jero.Core.Service;
+namespace Jero.Core.Service.Wechat.Dto;
 
 public class WechatPayOutput
 {

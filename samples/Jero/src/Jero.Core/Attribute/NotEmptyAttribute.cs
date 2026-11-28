@@ -1,4 +1,4 @@
-﻿namespace Jero.Core;
+﻿namespace Jero.Core.Attribute;
 
 /// <summary>
 /// 校验集合不能为空

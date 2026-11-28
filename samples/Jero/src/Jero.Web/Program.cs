@@ -19,7 +19,9 @@ public class JeroHostComponent : IWebComponent
                 return false;
             }
 
-            return !_suppressedLogCategories.Any(prefix => category?.StartsWith(prefix, StringComparison.Ordinal) == true);
+            // Visual Studio 和 dotnet watch 用宿主的监听地址打开浏览器。
+            return category == "Microsoft.Hosting.Lifetime" ||
+                !_suppressedLogCategories.Any(prefix => category?.StartsWith(prefix, StringComparison.Ordinal) == true);
         });
 
         // 先读 Kestrel 配置，再覆盖连接保活和请求头超时。

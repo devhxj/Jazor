@@ -1,4 +1,6 @@
-namespace Jero.Core.Service;
+using Jero.Core.Extension;
+
+namespace Jero.Core.Service.Enum.Dto;
 
 /// <summary>
 /// 枚举类型输出参数

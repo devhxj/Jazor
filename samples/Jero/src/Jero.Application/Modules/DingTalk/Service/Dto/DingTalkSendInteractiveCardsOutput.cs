@@ -1,4 +1,4 @@
-namespace Jero.Application.Modules.DingTalk;
+namespace Jero.Application.Modules.DingTalk.Service.Dto;
 
 /// <summary>
 /// 发送钉钉互动卡片返回

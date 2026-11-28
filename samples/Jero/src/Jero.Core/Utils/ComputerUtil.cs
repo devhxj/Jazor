@@ -1,4 +1,6 @@
-namespace Jero.Core;
+using Jero.Core.Extension;
+
+namespace Jero.Core.Utils;
 
 public static class ComputerUtil
 {

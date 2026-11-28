@@ -1,4 +1,6 @@
-namespace Jero.Core.Service;
+using Jero.Core.Utils;
+
+namespace Jero.Core.Service.OpenAccess.Dto;
 
 /// <summary>
 /// 开放接口身份输入参数

@@ -1,4 +1,4 @@
-namespace Jero.Core;
+namespace Jero.Core.Utils;
 
 /// <summary>
 /// 后台默认首页菜单解析工具

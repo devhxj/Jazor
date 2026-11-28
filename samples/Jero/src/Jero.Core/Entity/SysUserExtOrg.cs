@@ -1,4 +1,4 @@
-namespace Jero.Core;
+namespace Jero.Core.Entity;
 
 /// <summary>
 /// 系统用户扩展机构表

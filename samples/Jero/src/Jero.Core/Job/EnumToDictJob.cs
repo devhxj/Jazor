@@ -1,4 +1,8 @@
-namespace Jero.Core;
+using Jero.Core.Service.Enum;
+using Jero.Core.Service.Enum.Dto;
+using Jero.Core.Utils;
+
+namespace Jero.Core.Job;
 
 /// <summary>
 /// 枚举转字典
@@ -34,41 +38,13 @@ public class EnumToDictJob : IJob
             Console.WriteLine($"【{DateTime.Now}】系统枚举转换字典的枚举类名称必须以Enum结尾: {dictType.Code} ({dictType.Name})");
         sysDictTypeList = sysDictTypeList.Where(x => x.Code.EndsWith("Enum")).ToList();
 
-        await SyncEnumToDictInfoAsync(db, sysDictTypeList);
-
         Console.ForegroundColor = ConsoleColor.Yellow;
         try
         {
-            await db.BeginTranAsync();
-            var storageable1 = await db.Storageable(sysDictTypeList)
-                .SplitUpdate(it => it.Any())
-                .SplitInsert(_ => true)
-                .ToStorageAsync();
-            await storageable1.AsInsertable.ExecuteCommandAsync(stoppingToken);
-            await storageable1.AsUpdateable.ExecuteCommandAsync(stoppingToken);
-
-            Console.WriteLine($"【{DateTime.Now}】系统枚举类转字典类型数据: 插入{storageable1.InsertList.Count}条, 更新{storageable1.UpdateList.Count}条, 共{storageable1.TotalList.Count}条。");
-
-            var storageable2 = await db.Storageable(sysDictTypeList.SelectMany(x => x.Children).ToList())
-                .WhereColumns(it => new { it.DictTypeId, it.Value })
-                .SplitUpdate(it => it.Any())
-                .SplitInsert(_ => true)
-                .ToStorageAsync();
-            await storageable2.AsInsertable.ExecuteCommandAsync(stoppingToken);
-            await storageable2.AsUpdateable.UpdateColumns(u => new
-            {
-                u.Label,
-                u.Code,
-                u.Value
-            }).ExecuteCommandAsync(stoppingToken);
-
-            Console.WriteLine($"【{DateTime.Now}】系统枚举项转字典值数据: 插入{storageable2.InsertList.Count}条, 更新{storageable2.UpdateList.Count}条, 共{storageable2.TotalList.Count}条。");
-
-            await db.CommitTranAsync();
+            await SyncAsync(db, sysDictTypeList, stoppingToken);
         }
         catch (Exception error)
         {
-            await db.RollbackTranAsync();
             Log.Error($"系统枚举转换字典操作错误：{error.Message}\n堆栈跟踪：{error.StackTrace}", error);
             throw;
         }
@@ -78,12 +54,54 @@ public class EnumToDictJob : IJob
         }
     }
 
+    internal static async Task SyncAsync(SqlSugarClient db, List<SysDictType> types, CancellationToken cancellationToken)
+    {
+        await db.BeginTranAsync();
+        try
+        {
+            await SyncEnumToDictInfoAsync(db, types);
+            // Storageable 的 Any(predicate) 搜索整批记录，比较内容前先匹配当前行的键。
+            var typeStorage = await db.Storageable(types)
+                .SplitUpdate(row => row.Any(existing => existing.Id == row.Item.Id &&
+                    (existing.Name != row.Item.Name || existing.Code != row.Item.Code ||
+                     existing.Remark != row.Item.Remark || existing.OrderNo != row.Item.OrderNo ||
+                     existing.Status != row.Item.Status || existing.SysFlag != row.Item.SysFlag ||
+                     existing.IsTenant != row.Item.IsTenant)))
+                .SplitInsert(row => !row.Any())
+                .ToStorageAsync();
+            if (typeStorage.InsertList.Count > 0)
+                await typeStorage.AsInsertable.ExecuteCommandAsync(cancellationToken);
+            if (typeStorage.UpdateList.Count > 0)
+                await typeStorage.AsUpdateable.ExecuteCommandAsync(cancellationToken);
+            Console.WriteLine($"【{DateTime.Now}】系统枚举类转字典类型数据: 插入{typeStorage.InsertList.Count}条, 更新{typeStorage.UpdateList.Count}条, 共{types.Count}条。");
+
+            var values = types.SelectMany(type => type.Children).ToList();
+            var valueStorage = await db.Storageable(values)
+                .WhereColumns(row => new { row.DictTypeId, row.Value })
+                .SplitUpdate(row => row.Any(existing => existing.DictTypeId == row.Item.DictTypeId && existing.Value == row.Item.Value &&
+                    (existing.Label != row.Item.Label || existing.Code != row.Item.Code)))
+                .SplitInsert(row => !row.Any())
+                .ToStorageAsync();
+            if (valueStorage.InsertList.Count > 0)
+                await valueStorage.AsInsertable.ExecuteCommandAsync(cancellationToken);
+            if (valueStorage.UpdateList.Count > 0)
+                await valueStorage.AsUpdateable.UpdateColumns(row => new { row.Label, row.Code, row.Value }).ExecuteCommandAsync(cancellationToken);
+            Console.WriteLine($"【{DateTime.Now}】系统枚举项转字典值数据: 插入{valueStorage.InsertList.Count}条, 更新{valueStorage.UpdateList.Count}条, 共{values.Count}条。");
+            await db.CommitTranAsync();
+        }
+        catch
+        {
+            await db.RollbackTranAsync();
+            throw;
+        }
+    }
+
     /// <summary>
     /// 用于同步枚举转字典数据
     /// </summary>
     /// <param name="db"></param>
     /// <param name="list"></param>
-    private async Task SyncEnumToDictInfoAsync(SqlSugarClient db, List<SysDictType> list)
+    private static async Task SyncEnumToDictInfoAsync(SqlSugarClient db, List<SysDictType> list)
     {
         var codeList = list.Select(x => x.Code).ToList();
         foreach (var dbDictType in await db.Queryable<SysDictType>().ClearFilter().Where(x => codeList.Contains(x.Code)).ToListAsync() ?? new())
@@ -138,13 +156,14 @@ public class EnumToDictJob : IJob
         return list;
     }
 
-    // These modules moved assemblies and namespaces. Keep their existing dictionary IDs
-    // so the synchronization job does not delete and recreate rows during upgrade.
-    private static string GetPersistedEnumKey(string fullName) => fullName switch
+    // 字典主键按类型名计算。保留首次入库时的键，避免命名空间调整触发删除和重建。
+    internal static string GetPersistedEnumKey(string fullName) => fullName switch
     {
-        "Jero.Application.Modules.ApprovalFlow.FlowTypeEnum" => "Jero.Plugin.ApprovalFlow.FlowTypeEnum",
-        "Jero.Application.Modules.DingTalk.DingTalkConversationTypeEnum" => "Jero.Plugin.DingTalk.DingTalkConversationTypeEnum",
-        "Jero.Application.Modules.GoView.GoViewProStateEnum" => "Jero.Plugin.GoView.GoViewProStateEnum",
+        _ when fullName.StartsWith("Jero.Core.Enum.", StringComparison.Ordinal) => "Jero.Core." + fullName["Jero.Core.Enum.".Length..],
+        "Jero.Application.Modules.ApprovalFlow.Enum.FlowTypeEnum" => "Jero.Plugin.ApprovalFlow.FlowTypeEnum",
+        "Jero.Application.Modules.DingTalk.Enum.DingTalkConversationTypeEnum" => "Jero.Plugin.DingTalk.DingTalkConversationTypeEnum",
+        "Jero.Application.Modules.GoView.Enum.GoViewProStateEnum" => "Jero.Plugin.GoView.GoViewProStateEnum",
+        "Jero.Application.Modules.K3Cloud.Service.Dto.ErpLoginResultTypeEnum" => "Jero.Application.Modules.K3Cloud.Service.ErpLoginResultTypeEnum",
         _ => fullName
     };
 }

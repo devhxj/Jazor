@@ -1,9 +1,15 @@
+using Jero.Application.Modules.ApprovalFlow.Const;
+using Jero.Application.Modules.ApprovalFlow.Entity;
+using Jero.Application.Modules.ApprovalFlow.Service.ApprovalFlow.Dto;
+using Jero.Core.Enum;
+using Jero.Core.Extension;
+using Jero.Core.SqlSugar;
 using Furion.FriendlyException;
 using Mapster;
 using System.ComponentModel;
 using System.Text.Json;
 
-namespace Jero.Application.Modules.ApprovalFlow.Service;
+namespace Jero.Application.Modules.ApprovalFlow.Service.ApprovalFlow;
 
 /// <summary>
 /// 审批流程服务
@@ -11,9 +17,9 @@ namespace Jero.Application.Modules.ApprovalFlow.Service;
 [ApiDescriptionSettings(ApprovalFlowConst.GroupName, Order = 100)]
 public class ApprovalFlowService : IDynamicApiController, ITransient
 {
-    private readonly SqlSugarRepository<ApprovalFlow> _approvalFlowRep;
+    private readonly SqlSugarRepository<Entity.ApprovalFlow> _approvalFlowRep;
 
-    public ApprovalFlowService(SqlSugarRepository<ApprovalFlow> approvalFlowRep)
+    public ApprovalFlowService(SqlSugarRepository<Entity.ApprovalFlow> approvalFlowRep)
     {
         _approvalFlowRep = approvalFlowRep;
     }
@@ -52,7 +58,7 @@ public class ApprovalFlowService : IDynamicApiController, ITransient
     [ApiDescriptionSettings(Name = "Add"), HttpPost]
     public async Task<long> Add(AddApprovalFlowInput input)
     {
-        var entity = input.Adapt<ApprovalFlow>();
+        var entity = input.Adapt<Entity.ApprovalFlow>();
         if (input.Code == null)
         {
             entity.Code = await LastCode("");
@@ -69,7 +75,7 @@ public class ApprovalFlowService : IDynamicApiController, ITransient
     [ApiDescriptionSettings(Name = "Update"), HttpPost]
     public async Task Update(UpdateApprovalFlowInput input)
     {
-        var entity = input.Adapt<ApprovalFlow>();
+        var entity = input.Adapt<Entity.ApprovalFlow>();
         await _approvalFlowRep.AsUpdateable(entity).IgnoreColumns(ignoreAllNullColumns: true).ExecuteCommandAsync();
     }
 
@@ -90,7 +96,7 @@ public class ApprovalFlowService : IDynamicApiController, ITransient
     /// </summary>
     /// <param name="input"></param>
     /// <returns></returns>
-    public async Task<ApprovalFlow> GetDetail([FromQuery] QueryByIdApprovalFlowInput input)
+    public async Task<Entity.ApprovalFlow> GetDetail([FromQuery] QueryByIdApprovalFlowInput input)
     {
         return await _approvalFlowRep.GetByIdAsync(input.Id);
     }
@@ -100,7 +106,7 @@ public class ApprovalFlowService : IDynamicApiController, ITransient
     /// </summary>
     /// <param name="code"></param>
     /// <returns></returns>
-    public async Task<ApprovalFlow> GetInfo([FromQuery] string code)
+    public async Task<Entity.ApprovalFlow> GetInfo([FromQuery] string code)
     {
         return await _approvalFlowRep.GetFirstAsync(u => u.Code == code);
     }

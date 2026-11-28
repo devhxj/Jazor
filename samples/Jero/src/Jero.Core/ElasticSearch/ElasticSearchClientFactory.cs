@@ -1,9 +1,7 @@
-﻿
-
-
+﻿using Jero.Core.Option;
 using Elastic.Clients.Elasticsearch;
 using Elastic.Transport;
-namespace Jero.Core;
+namespace Jero.Core.ElasticSearch;
 
 public class ElasticSearchClientFactory
 {

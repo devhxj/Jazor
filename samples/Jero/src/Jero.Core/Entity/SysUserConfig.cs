@@ -1,4 +1,4 @@
-namespace Jero.Core;
+namespace Jero.Core.Entity;
 
 /// <summary>
 /// 系统用户配置参数表

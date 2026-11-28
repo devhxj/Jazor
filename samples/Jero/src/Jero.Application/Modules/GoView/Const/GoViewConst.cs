@@ -1,4 +1,6 @@
-namespace Jero.Application.Modules.GoView;
+using Jero.Core.Attribute;
+
+namespace Jero.Application.Modules.GoView.Const;
 
 /// <summary>
 /// GoView 相关常量

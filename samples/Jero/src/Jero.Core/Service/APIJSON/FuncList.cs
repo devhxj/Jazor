@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 
-namespace Jero.Core.Service;
+namespace Jero.Core.Service.APIJSON;
 
 /// <summary>
 /// 自定义方法

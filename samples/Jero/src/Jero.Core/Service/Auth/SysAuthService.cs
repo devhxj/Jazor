@@ -1,68 +1,61 @@
-
-
-
+using Jero.Core.Const;
+using Jero.Core.Service.Auth.Dto;
+using Jero.Core.Service.Cache;
+using Jero.Core.Service.Config;
+using Jero.Core.Service.Menu;
+using Jero.Core.Service.Message;
+using Jero.Core.Service.Message.Dto;
+using Jero.Core.Service.OnlineUser;
+using Jero.Core.Service.Tenant;
+using Jero.Core.Service.User;
+using Jero.Core.Service.User.Dto;
+using Jero.Core.SqlSugar;
+using Jero.Core.Utils;
 using Furion.SpecificationDocument;
 using Lazy.Captcha.Core;
 using NewLife.Reflection;
-namespace Jero.Core.Service;
+namespace Jero.Core.Service.Auth;
 
 /// <summary>
 /// 系统登录授权服务 🧩
 /// </summary>
 [ApiDescriptionSettings(Order = 500)]
-public class SysAuthService : IDynamicApiController, ITransient
+public class SysAuthService(
+	SqlSugarRepository<SysUser> sysUserRep,
+	IHttpContextAccessor httpContextAccessor,
+	SysOnlineUserService sysOnlineUserService,
+	SysConfigService sysConfigService,
+	SysLdapService sysLdapService,
+	IEventPublisher eventPublisher,
+	SysSmsService sysSmsService,
+	SysCacheService sysCacheService,
+	SysMenuService sysMenuService,
+	SysUserService sysUserService,
+	SysTenantService sysTenantService,
+	UserManager userManager,
+	ICaptcha captcha) : IDynamicApiController, ITransient
 {
-    private readonly UserManager _userManager;
-    private readonly SqlSugarRepository<SysUser> _sysUserRep;
-    private readonly IHttpContextAccessor _httpContextAccessor;
-    private readonly SysMenuService _sysMenuService;
-    private readonly SysOnlineUserService _sysOnlineUserService;
-    private readonly SysConfigService _sysConfigService;
-    private readonly SysUserService _sysUserService;
-    private readonly SysTenantService _sysTenantService;
-    private readonly SysSmsService _sysSmsService;
-    private readonly SysLdapService _sysLdapService;
-    private readonly ICaptcha _captcha;
-    private readonly IEventPublisher _eventPublisher;
-    private readonly SysCacheService _sysCacheService;
+    private readonly UserManager _userManager = userManager;
+    private readonly SqlSugarRepository<SysUser> _sysUserRep = sysUserRep;
+    private readonly IHttpContextAccessor _httpContextAccessor = httpContextAccessor;
+    private readonly SysMenuService _sysMenuService = sysMenuService;
+    private readonly SysOnlineUserService _sysOnlineUserService = sysOnlineUserService;
+    private readonly SysConfigService _sysConfigService = sysConfigService;
+    private readonly SysUserService _sysUserService = sysUserService;
+    private readonly SysTenantService _sysTenantService = sysTenantService;
+    private readonly SysSmsService _sysSmsService = sysSmsService;
+    private readonly SysLdapService _sysLdapService = sysLdapService;
+    private readonly ICaptcha _captcha = captcha;
+    private readonly IEventPublisher _eventPublisher = eventPublisher;
+    private readonly SysCacheService _sysCacheService = sysCacheService;
 
-    public SysAuthService(
-        SqlSugarRepository<SysUser> sysUserRep,
-        IHttpContextAccessor httpContextAccessor,
-        SysOnlineUserService sysOnlineUserService,
-        SysConfigService sysConfigService,
-        SysLdapService sysLdapService,
-        IEventPublisher eventPublisher,
-        SysSmsService sysSmsService,
-        SysCacheService sysCacheService,
-        SysMenuService sysMenuService,
-        SysUserService sysUserService,
-        SysTenantService sysTenantService,
-        UserManager userManager,
-        ICaptcha captcha)
-    {
-        _captcha = captcha;
-        _sysUserRep = sysUserRep;
-        _userManager = userManager;
-        _sysSmsService = sysSmsService;
-        _eventPublisher = eventPublisher;
-        _sysUserService = sysUserService;
-        _sysTenantService = sysTenantService;
-        _sysMenuService = sysMenuService;
-        _sysCacheService = sysCacheService;
-        _sysConfigService = sysConfigService;
-        _httpContextAccessor = httpContextAccessor;
-        _sysOnlineUserService = sysOnlineUserService;
-        _sysLdapService = sysLdapService;
-    }
-
-    /// <summary>
-    /// 账号密码登录 🔖
-    /// </summary>
-    /// <param name="input"></param>
-    /// <remarks>用户名/密码：superadmin/123456</remarks>
-    /// <returns></returns>
-    [AllowAnonymous]
+	/// <summary>
+	/// 账号密码登录 🔖
+	/// </summary>
+	/// <param name="input"></param>
+	/// <remarks>用户名/密码：superadmin/123456</remarks>
+	/// <returns></returns>
+	[AllowAnonymous]
     [DisplayName("账号密码登录")]
     public virtual async Task<LoginOutput> Login([Required] LoginInput input)
     {
@@ -179,7 +172,7 @@ public class SysAuthService : IDynamicApiController, ITransient
         }
         catch (Exception ex)
         {
-            Log.Error("用户密码验证异常：", ex);
+            Furion.Logging.Log.Error("用户密码验证异常：", ex);
         }
 
         _sysCacheService.Set(keyPasswordErrorTimes, ++passwordErrorTimes, TimeSpan.FromMinutes(30));

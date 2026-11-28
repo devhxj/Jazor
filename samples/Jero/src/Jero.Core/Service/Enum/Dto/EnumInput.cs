@@ -1,4 +1,4 @@
-namespace Jero.Core.Service;
+namespace Jero.Core.Service.Enum.Dto;
 
 /// <summary>
 /// 枚举输入参数

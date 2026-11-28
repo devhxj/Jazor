@@ -1,4 +1,4 @@
-namespace Jero.Core.Service;
+namespace Jero.Core.Service.DataBase.Dto;
 
 /// <summary>
 /// 保存标注了JsonIgnore的Property的值信息

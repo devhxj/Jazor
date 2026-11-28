@@ -1,4 +1,6 @@
-﻿namespace Jero.Core;
+﻿using Jero.Core.Utils.GM;
+
+namespace Jero.Core.Utils;
 
 public class CryptogramUtil
 {

@@ -1,4 +1,7 @@
-namespace Jero.Core;
+using Jero.Core.Const;
+using Jero.Core.Service.Tenant;
+
+namespace Jero.Core.SqlSugar;
 
 /// <summary>
 /// SqlSugar 实体仓储

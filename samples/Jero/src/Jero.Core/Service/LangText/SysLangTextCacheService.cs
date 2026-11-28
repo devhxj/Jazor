@@ -1,4 +1,8 @@
-namespace Jero.Core.Service;
+using Jero.Core.Extension;
+using Jero.Core.Service.Cache;
+using Jero.Core.SqlSugar;
+
+namespace Jero.Core.Service.LangText;
 
 public class LangFieldMap<TEntity>
 {

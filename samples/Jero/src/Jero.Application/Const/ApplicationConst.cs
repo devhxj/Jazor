@@ -1,4 +1,4 @@
-﻿namespace Jero.Application;
+﻿namespace Jero.Application.Const;
 
 /// <summary>
 /// 业务应用相关常量

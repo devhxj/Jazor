@@ -1,3 +1,4 @@
+using Jero.Core.Option;
 using Jero.Application.Modules.ReZero.Service;
 using ReZero;
 using ReZero.SuperAPI;
@@ -12,7 +13,7 @@ public sealed class ReZeroModule : AppStartup
         if (!App.GetConfig<bool>("ReZero:Enabled"))
             return;
 
-        var reZeroOpt = App.GetConfig<ReZeroOptions>("ReZero", true);
+        var reZeroOpt = App.GetConfig<Option.ReZeroOptions>("ReZero", true);
 
         // 获取默认数据库配置（第一个）
         var dbOptions = App.GetConfig<DbConnectionOptions>("DbConnection", true);

@@ -1,6 +1,6 @@
 using Furion.ConfigurableOptions;
 
-namespace Jero.Application.Modules.DingTalk;
+namespace Jero.Application.Modules.DingTalk.Option;
 
 public sealed class DingTalkOptions : IConfigurableOptions
 {

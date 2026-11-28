@@ -1,4 +1,6 @@
-﻿namespace Jero.Core;
+﻿using Jero.Core.SqlSugar;
+
+namespace Jero.Core.Service;
 
 /// <summary>
 /// 实体操作基服务

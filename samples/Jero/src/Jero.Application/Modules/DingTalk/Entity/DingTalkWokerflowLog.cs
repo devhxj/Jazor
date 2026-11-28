@@ -1,6 +1,6 @@
 using SqlSugar;
 
-namespace Jero.Application.Modules.DingTalk;
+namespace Jero.Application.Modules.DingTalk.Entity;
 
 [SugarTable("ding_talk_wokerflow_log", "钉钉审批日志")]
 public class DingTalkWokerflowLog

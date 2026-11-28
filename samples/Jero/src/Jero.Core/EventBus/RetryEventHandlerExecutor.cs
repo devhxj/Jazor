@@ -1,4 +1,4 @@
-﻿namespace Jero.Core;
+﻿namespace Jero.Core.EventBus;
 
 /// <summary>
 /// 事件执行器-超时控制、失败重试熔断等等

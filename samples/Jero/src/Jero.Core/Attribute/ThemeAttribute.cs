@@ -1,16 +1,11 @@
-namespace Jero.Core;
+namespace Jero.Core.Attribute;
 
 /// <summary>
 /// 枚举拓展主题样式
 /// </summary>
 [SuppressSniffer]
 [AttributeUsage(AttributeTargets.Enum | AttributeTargets.Field)]
-public class ThemeAttribute : Attribute
+public class ThemeAttribute(string theme) : System.Attribute
 {
-    public string Theme { get; private set; }
-
-    public ThemeAttribute(string theme)
-    {
-        this.Theme = theme;
-    }
+	public string Theme { get; private set; } = theme;
 }

@@ -1,3 +1,7 @@
+using Jero.Application.Modules.GoView.Const;
+using Jero.Application.Modules.GoView.Entity;
+using Jero.Application.Modules.GoView.Service.GoViewPro.Dto;
+using Jero.Core.SqlSugar;
 using Furion.DatabaseAccessor;
 using Furion.FriendlyException;
 using Mapster;
@@ -7,7 +11,7 @@ using System.ComponentModel;
 using System.Data;
 using System.Linq.Dynamic.Core;
 
-namespace Jero.Application.Modules.GoView.Service;
+namespace Jero.Application.Modules.GoView.Service.GoViewPro;
 
 /// <summary>
 /// 项目管理服务 🧩
@@ -16,10 +20,10 @@ namespace Jero.Application.Modules.GoView.Service;
 [ApiDescriptionSettings(GoViewConst.GroupName, Module = "goview", Name = "project", Order = 100, Description = "项目管理")]
 public class GoViewProService : IDynamicApiController
 {
-    private readonly SqlSugarRepository<GoViewPro> _goViewProRep;
+    private readonly SqlSugarRepository<Entity.GoViewPro> _goViewProRep;
     private readonly SqlSugarRepository<GoViewProData> _goViewProDataRep;
 
-    public GoViewProService(SqlSugarRepository<GoViewPro> goViewProjectRep,
+    public GoViewProService(SqlSugarRepository<Entity.GoViewPro> goViewProjectRep,
         SqlSugarRepository<GoViewProData> goViewProjectDataRep)
     {
         _goViewProRep = goViewProjectRep;
@@ -50,7 +54,7 @@ public class GoViewProService : IDynamicApiController
     [DisplayName("新增项目")]
     public async Task<GoViewProCreateOutput> Create(GoViewProCreateInput input)
     {
-        var project = await _goViewProRep.AsInsertable(input.Adapt<GoViewPro>()).ExecuteReturnEntityAsync();
+        var project = await _goViewProRep.AsInsertable(input.Adapt<Entity.GoViewPro>()).ExecuteReturnEntityAsync();
         return new GoViewProCreateOutput
         {
             Id = project.Id
@@ -65,7 +69,7 @@ public class GoViewProService : IDynamicApiController
     [DisplayName("修改项目")]
     public async Task Edit(GoViewProEditInput input)
     {
-        await _goViewProRep.AsUpdateable(input.Adapt<GoViewPro>()).IgnoreColumns(true).ExecuteCommandAsync();
+        await _goViewProRep.AsUpdateable(input.Adapt<Entity.GoViewPro>()).IgnoreColumns(true).ExecuteCommandAsync();
     }
 
     /// <summary>
@@ -89,7 +93,7 @@ public class GoViewProService : IDynamicApiController
     public async Task Publish(GoViewProPublishInput input)
     {
         await _goViewProRep.AsUpdateable()
-            .SetColumns(u => new GoViewPro
+            .SetColumns(u => new Entity.GoViewPro
             {
                 StateEnum = input.StateEnum
             })

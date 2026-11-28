@@ -1,4 +1,6 @@
-namespace Jero.Core.Service;
+using Jero.Core.Utils;
+
+namespace Jero.Core.Service.File.Dto;
 
 /// <summary>
 /// 文件存储提供者分页查询输入参数

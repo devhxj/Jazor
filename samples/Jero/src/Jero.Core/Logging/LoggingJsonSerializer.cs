@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 
-namespace Jero.Core;
+namespace Jero.Core.Logging;
 
 internal static class LoggingJsonSerializer
 {

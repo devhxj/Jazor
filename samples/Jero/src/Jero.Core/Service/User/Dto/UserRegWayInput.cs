@@ -1,4 +1,6 @@
-namespace Jero.Core.Service;
+using Jero.Core.Utils;
+
+namespace Jero.Core.Service.User.Dto;
 
 /// <summary>
 /// 注册方案分页查询输入参数
@@ -30,7 +32,7 @@ public class AddUserRegWayInput : SysUserRegWay
     /// <summary>
     /// 账号类型
     /// </summary>
-    [Enum(ErrorMessage = "账号类型不正确")]
+    [Jero.Core.Attribute.Enum(ErrorMessage = "账号类型不正确")]
     public override AccountTypeEnum AccountType { get; set; }
 
     /// <summary>

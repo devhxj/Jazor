@@ -1,4 +1,6 @@
-namespace Jero.Core;
+using Jero.Core.Extension;
+
+namespace Jero.Core.SqlSugar;
 
 /// <summary>
 /// 分页泛型集合

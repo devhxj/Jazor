@@ -1,4 +1,4 @@
-namespace Jero.Core.Service;
+namespace Jero.Core.Service.Common.Dto;
 
 /// <summary>
 /// 接口/动态API输出

@@ -1,4 +1,6 @@
-namespace Jero.Core.Service;
+using Jero.Core.Utils;
+
+namespace Jero.Core.Service.Role.Dto;
 
 public class RoleInput : BaseIdInput
 {

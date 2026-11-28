@@ -6,7 +6,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Filters;
 using System.Collections;
 
-namespace Jero.Application.Modules.GoView;
+namespace Jero.Application.Modules.GoView.Util;
 
 /// <summary>
 /// GoView 规范化结果

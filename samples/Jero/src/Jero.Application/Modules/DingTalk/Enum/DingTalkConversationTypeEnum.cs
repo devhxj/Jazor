@@ -1,6 +1,6 @@
 using System.ComponentModel;
 
-namespace Jero.Application.Modules.DingTalk;
+namespace Jero.Application.Modules.DingTalk.Enum;
 
 /// <summary>
 /// 钉钉发送的会话类型枚举

@@ -1,9 +1,7 @@
-﻿
-
-
+﻿using Jero.Core.Extension;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-namespace Jero.Core;
+namespace Jero.Core.Attribute;
 
 /// <summary>
 /// 字符串掩码

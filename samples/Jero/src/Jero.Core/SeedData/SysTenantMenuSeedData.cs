@@ -1,4 +1,9 @@
-namespace Jero.Core;
+using Jero.Core.Const;
+using Jero.Core.Service.Tenant;
+using Jero.Core.SqlSugar;
+using Jero.Core.Utils;
+
+namespace Jero.Core.SeedData;
 
 /// <summary>
 /// 系统租户菜单表种子数据

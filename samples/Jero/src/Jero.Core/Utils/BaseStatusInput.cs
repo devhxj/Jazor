@@ -1,4 +1,4 @@
-﻿namespace Jero.Core;
+﻿namespace Jero.Core.Utils;
 
 /// <summary>
 /// 设置状态输入参数
@@ -8,6 +8,6 @@ public class BaseStatusInput : BaseIdInput
     /// <summary>
     /// 状态
     /// </summary>
-    [Enum]
+    [Jero.Core.Attribute.Enum]
     public StatusEnum Status { get; set; }
 }

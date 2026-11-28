@@ -1,4 +1,7 @@
-namespace Jero.Core;
+using Jero.Core.Const;
+using Jero.Core.SqlSugar;
+
+namespace Jero.Core.SeedData;
 
 /// <summary>
 /// 系统角色表种子数据

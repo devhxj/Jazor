@@ -1,4 +1,4 @@
-namespace Jero.Core;
+namespace Jero.Core.Service.Log.Dto;
 
 /// <summary>
 /// 导出日志数据

@@ -1,7 +1,7 @@
-﻿
-
-
-global using Jero.Core.Service;
+﻿global using Jero.Core.Attribute;
+global using Jero.Core.Entity;
+global using EntityBase = Jero.Core.Entity.EntityBase;
+global using Jero.Core.Enum;
 global using Furion;
 global using Furion.ConfigurableOptions;
 global using Furion.DatabaseAccessor;

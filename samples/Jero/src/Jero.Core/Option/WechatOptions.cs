@@ -1,4 +1,4 @@
-namespace Jero.Core;
+namespace Jero.Core.Option;
 
 /// <summary>
 /// 微信相关配置选项

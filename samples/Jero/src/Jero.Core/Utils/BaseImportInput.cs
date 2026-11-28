@@ -1,4 +1,4 @@
-namespace Jero.Core;
+namespace Jero.Core.Utils;
 
 /// <summary>
 /// 数据导入输入参数

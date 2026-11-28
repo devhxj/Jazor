@@ -1,4 +1,7 @@
-namespace Jero.Core.Service;
+using Jero.Core.Service.Wechat.Dto;
+using Jero.Core.SqlSugar;
+
+namespace Jero.Core.Service.Wechat;
 
 /// <summary>
 /// 微信账号服务 🧩

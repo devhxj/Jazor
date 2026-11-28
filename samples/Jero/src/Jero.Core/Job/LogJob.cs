@@ -1,4 +1,7 @@
-﻿namespace Jero.Core;
+﻿using Jero.Core.Const;
+using Jero.Core.Service.Config;
+
+namespace Jero.Core.Job;
 
 /// <summary>
 /// 清理日志作业任务

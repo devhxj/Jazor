@@ -1,4 +1,4 @@
-namespace Jero.Core;
+namespace Jero.Core.Entity;
 
 /// <summary>
 /// 系统租户表
@@ -36,7 +36,7 @@ public partial class SysTenant : EntityBase
     /// 数据库类型
     /// </summary>
     [SugarColumn(ColumnDescription = "数据库类型")]
-    public virtual SqlSugar.DbType DbType { get; set; }
+    public virtual global::SqlSugar.DbType DbType { get; set; }
 
     /// <summary>
     /// 数据库连接

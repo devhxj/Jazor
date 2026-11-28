@@ -1,4 +1,7 @@
-﻿namespace Jero.Application;
+﻿using Jero.Core.Service.User;
+using Jero.Core.SignatureAuth;
+
+namespace Jero.Application.OpenApi;
 
 /// <summary>
 /// 示例开放接口

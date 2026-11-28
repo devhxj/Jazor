@@ -1,7 +1,9 @@
+using Jero.Core.Const;
+using Jero.Core.Entity;
+using Jero.Core.Service.Job;
+using Jero.Core.SqlSugar;
 using System.Reflection;
 using SqlSugar;
-using Jero.Core;
-using Jero.Core.Service;
 using Xunit;
 
 namespace Jero.Test.Job;

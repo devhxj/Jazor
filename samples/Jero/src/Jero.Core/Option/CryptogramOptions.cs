@@ -1,4 +1,4 @@
-namespace Jero.Core;
+namespace Jero.Core.Option;
 
 /// <summary>
 /// 密码配置选项

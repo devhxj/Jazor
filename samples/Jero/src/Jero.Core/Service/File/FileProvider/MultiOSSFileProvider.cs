@@ -1,4 +1,7 @@
-namespace Jero.Core.Service;
+using Jero.Core.Option;
+using Jero.Core.Service.File.Dto;
+
+namespace Jero.Core.Service.File.FileProvider;
 
 /// <summary>
 /// 多OSS文件提供者
@@ -229,7 +232,7 @@ public class MultiOSSFileProvider : ICustomFileProvider, ITransient
             var provider = new SysFileProvider
             {
                 Id = 0, // 临时ID
-                Provider = Enum.GetName(_ossProviderOptions.Provider) ?? throw Oops.Oh("OSS提供者配置无效"),
+                Provider = System.Enum.GetName(_ossProviderOptions.Provider) ?? throw Oops.Oh("OSS提供者配置无效"),
                 BucketName = _ossProviderOptions.Bucket,
                 AccessKey = _ossProviderOptions.AccessKey,
                 SecretKey = _ossProviderOptions.SecretKey,

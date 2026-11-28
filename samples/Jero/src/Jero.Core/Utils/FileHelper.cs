@@ -1,4 +1,4 @@
-namespace Jero.Core;
+namespace Jero.Core.Utils;
 
 /// <summary>
 /// 文件帮助类

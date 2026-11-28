@@ -1,4 +1,4 @@
-namespace Jero.Core;
+namespace Jero.Core.Service.ExtendService.Models;
 
 /// <summary>
 /// 百度翻译结果

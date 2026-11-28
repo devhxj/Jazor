@@ -1,8 +1,9 @@
-
-
-
+using Jero.Core.Extension;
+using Jero.Core.Option;
+using Jero.Core.Service.Wechat.Dto;
+using Jero.Core.SqlSugar;
 using System.Text.Json;
-namespace Jero.Core.Service;
+namespace Jero.Core.Service.Wechat;
 
 /// <summary>
 /// 微信支付服务 🧩
@@ -45,7 +46,7 @@ public class SysWechatPayService : IDynamicApiController, ITransient
             MerchantId = _wechatPayOptions.MerchantId,
             MerchantV3Secret = _wechatPayOptions.MerchantV3Secret,
             MerchantCertificateSerialNumber = _wechatPayOptions.MerchantCertificateSerialNumber,
-            MerchantCertificatePrivateKey = File.Exists(cerFilePath) ? File.ReadAllText(cerFilePath) : "",
+            MerchantCertificatePrivateKey = System.IO.File.Exists(cerFilePath) ? System.IO.File.ReadAllText(cerFilePath) : "",
             PlatformCertificateManager = new InMemoryCertificateManager()
         };
         return new WechatTenpayClient(tenpayClientOptions);
@@ -190,7 +191,7 @@ public class SysWechatPayService : IDynamicApiController, ITransient
         var response = await _wechatTenpayClient.ExecuteCreatePayTransactionNativeAsync(request);
         if (!response.IsSuccessful())
         {
-            Log.Information("{Response}", JsonSerializer.Serialize(response, SystemTextJsonSerializer.GetDefaultSerializerOptions()));
+            Furion.Logging.Log.Information("{Response}", JsonSerializer.Serialize(response, SystemTextJsonSerializer.GetDefaultSerializerOptions()));
             throw Oops.Oh(response.ErrorMessage);
         }
         // 保存订单信息
@@ -471,7 +472,7 @@ public class SysWechatPayService : IDynamicApiController, ITransient
             }
             catch (Exception ex)
             {
-                Log.Error("微信支付回调时出错：", ex);
+                Furion.Logging.Log.Error("微信支付回调时出错：", ex);
             }
         }
         else if ("REFUND.SUCCESS".Equals(callbackModel.EventType))
@@ -493,12 +494,12 @@ public class SysWechatPayService : IDynamicApiController, ITransient
             }
             catch (Exception ex)
             {
-                Log.Error("微信退款回调时出错：", ex);
+                Furion.Logging.Log.Error("微信退款回调时出错：", ex);
             }
         }
         else
         {
-            Log.Information("{EventType}", callbackModel.EventType);
+            Furion.Logging.Log.Information("{EventType}", callbackModel.EventType);
         }
 
         return null;

@@ -1,7 +1,8 @@
+using Jero.Core.Const;
+using Jero.Core.Service.Plugin;
+using Jero.Core.Service.Tenant;
 
-
-
-namespace Jero.Core;
+namespace Jero.Core.Job;
 
 /// <summary>
 /// 清理在线用户作业任务

@@ -1,4 +1,4 @@
-﻿namespace Jero.Core;
+﻿namespace Jero.Core.SqlSugar;
 
 /// <summary>
 /// SqlSugar 事务和工作单元

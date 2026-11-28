@@ -1,8 +1,5 @@
-
-
-
 using Microsoft.AspNetCore.Authentication;
-namespace Jero.Core;
+namespace Jero.Core.SignatureAuth;
 
 /// <summary>
 /// 获取 AccessKey 关联 AccessSecret 方法的上下文

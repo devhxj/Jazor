@@ -1,4 +1,4 @@
-namespace Jero.Core.Service;
+namespace Jero.Core.Service.Wechat.Dto;
 
 /// <summary>
 /// 获取微信用户OpenId

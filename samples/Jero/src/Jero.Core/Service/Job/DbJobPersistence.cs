@@ -1,4 +1,6 @@
-namespace Jero.Core.Service;
+using Jero.Core.Job;
+
+namespace Jero.Core.Service.Job;
 
 /// <summary>
 /// 作业持久化（数据库）

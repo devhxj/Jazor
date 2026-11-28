@@ -1,4 +1,6 @@
-namespace Jero.Core.Service;
+using Jero.Core.Utils;
+
+namespace Jero.Core.Service.Log.Dto;
 
 public class PageOpLogInput : PageVisLogInput
 {

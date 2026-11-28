@@ -1,4 +1,8 @@
-namespace Jero.Core.Service;
+using Jero.Core.Service.Pos.Dto;
+using Jero.Core.Service.User;
+using Jero.Core.SqlSugar;
+
+namespace Jero.Core.Service.Pos;
 
 /// <summary>
 /// 系统职位服务 🧩

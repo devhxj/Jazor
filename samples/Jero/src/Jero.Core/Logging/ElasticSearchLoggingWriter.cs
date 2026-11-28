@@ -1,7 +1,11 @@
+using Jero.Core.Const;
+using Jero.Core.ElasticSearch;
+using Jero.Core.Service.Config;
+using Jero.Core.Utils;
 using Elastic.Clients.Elasticsearch;
 using System.Text.Json;
 
-namespace Jero.Core;
+namespace Jero.Core.Logging;
 
 /// <summary>
 /// ES日志写入器

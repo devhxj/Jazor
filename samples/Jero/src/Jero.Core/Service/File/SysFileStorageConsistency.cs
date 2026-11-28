@@ -1,6 +1,6 @@
 using System.Runtime.ExceptionServices;
 
-namespace Jero.Core.Service;
+namespace Jero.Core.Service.File;
 
 internal static class SysFileStorageConsistency
 {

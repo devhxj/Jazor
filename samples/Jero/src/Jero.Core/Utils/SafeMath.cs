@@ -1,8 +1,5 @@
-﻿
-
-
-using System.Globalization;
-namespace Jero.Core;
+﻿using System.Globalization;
+namespace Jero.Core.Utils;
 
 using System;
 

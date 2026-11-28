@@ -1,4 +1,4 @@
-namespace Jero.Application.Modules.ApprovalFlow.Service;
+namespace Jero.Application.Modules.ApprovalFlow.Service.ApprovalFlow.Dto;
 
 /// <summary>
 /// 审批流输出参数

@@ -1,6 +1,7 @@
+using Jero.Application.Modules.DingTalk.Enum;
 using System.ComponentModel.DataAnnotations;
 
-namespace Jero.Application.Modules.DingTalk;
+namespace Jero.Application.Modules.DingTalk.Service.Dto;
 
 public class DingTalkSendInteractiveCardsInput
 {

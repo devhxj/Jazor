@@ -1,4 +1,6 @@
-namespace Jero.Core.Service;
+using Jero.Core.Utils;
+
+namespace Jero.Core.Service.Template.Dto;
 
 public class PageTemplateInput : BasePageInput
 {
@@ -38,7 +40,7 @@ public class AddTemplateInput : SysTemplate
     /// <summary>
     /// 模板类型
     /// </summary>
-    [Enum]
+    [Jero.Core.Attribute.Enum]
     public override TemplateTypeEnum Type { get; set; }
 
     /// <summary>

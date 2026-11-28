@@ -1,4 +1,4 @@
-﻿namespace Jero.Core;
+﻿namespace Jero.Core.Const;
 
 /// <summary>
 /// 支付宝支付常量

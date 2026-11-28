@@ -1,4 +1,14 @@
-namespace Jero.Core.Service;
+using Jero.Core.Const;
+using Jero.Core.Service.Cache;
+using Jero.Core.Service.Config;
+using Jero.Core.Service.OnlineUser;
+using Jero.Core.Service.Org;
+using Jero.Core.Service.Org.Dto;
+using Jero.Core.Service.User.Dto;
+using Jero.Core.SqlSugar;
+using Jero.Core.Utils;
+
+namespace Jero.Core.Service.User;
 
 /// <summary>
 /// 系统用户服务 🧩
@@ -329,7 +339,7 @@ public class SysUserService : IDynamicApiController, ITransient
 
         var user = await _sysUserRep.GetByIdAsync(input.Id) ?? throw Oops.Oh(ErrorCodeEnum.D0009);
         user.ValidateIsSuperAdminAccountType(ErrorCodeEnum.D1015);
-        if (!Enum.IsDefined(typeof(StatusEnum), input.Status))
+        if (!System.Enum.IsDefined(typeof(StatusEnum), input.Status))
             throw Oops.Oh(ErrorCodeEnum.D3005);
 
         // 账号禁用则增加黑名单，账号启用则移除黑名单

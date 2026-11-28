@@ -1,4 +1,4 @@
-namespace Jero.Core.Service;
+namespace Jero.Core.Service.Update.Dto;
 
 /// <summary>
 /// 还原输入参数

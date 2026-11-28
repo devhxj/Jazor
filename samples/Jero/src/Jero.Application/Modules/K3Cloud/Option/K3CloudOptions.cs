@@ -1,6 +1,6 @@
 using Furion.ConfigurableOptions;
 
-namespace Jero.Application.Modules.K3Cloud;
+namespace Jero.Application.Modules.K3Cloud.Option;
 
 public sealed class K3CloudOptions : IConfigurableOptions
 {

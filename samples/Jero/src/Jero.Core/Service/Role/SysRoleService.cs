@@ -1,4 +1,12 @@
-﻿namespace Jero.Core.Service;
+﻿using Jero.Core.Const;
+using Jero.Core.Service.Cache;
+using Jero.Core.Service.Menu;
+using Jero.Core.Service.Org;
+using Jero.Core.Service.Role.Dto;
+using Jero.Core.Service.User;
+using Jero.Core.SqlSugar;
+
+namespace Jero.Core.Service.Role;
 
 /// <summary>
 /// 系统角色服务 🧩
@@ -248,7 +256,7 @@ public class SysRoleService : IDynamicApiController, ITransient
     [DisplayName("设置角色状态")]
     public async Task<int> SetStatus(RoleInput input)
     {
-        if (!Enum.IsDefined(typeof(StatusEnum), input.Status)) throw Oops.Oh(ErrorCodeEnum.D3005);
+        if (!System.Enum.IsDefined(typeof(StatusEnum), input.Status)) throw Oops.Oh(ErrorCodeEnum.D3005);
 
         return await _sysRoleRep.AsUpdateable()
             .SetColumns(u => u.Status == input.Status)

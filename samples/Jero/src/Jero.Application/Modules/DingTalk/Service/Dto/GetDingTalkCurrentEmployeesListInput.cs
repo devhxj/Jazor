@@ -1,4 +1,4 @@
-namespace Jero.Application.Modules.DingTalk;
+namespace Jero.Application.Modules.DingTalk.Service.Dto;
 
 /// <summary>
 /// 获取在职员工列表参数

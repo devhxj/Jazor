@@ -1,9 +1,7 @@
-﻿
-
-
+﻿using Jero.Core.Option;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using NewLife.Caching.Services;
-namespace Jero.Core;
+namespace Jero.Core.Cache;
 
 public static class CacheSetup
 {

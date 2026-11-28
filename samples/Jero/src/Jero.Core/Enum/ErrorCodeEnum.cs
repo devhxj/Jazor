@@ -1,4 +1,4 @@
-namespace Jero.Core;
+namespace Jero.Core.Enum;
 
 /// <summary>
 /// 系统错误码

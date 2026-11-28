@@ -1,4 +1,4 @@
-﻿namespace Jero.Core;
+﻿namespace Jero.Core.EventBus;
 
 /// <summary>
 /// Redis 消息扩展

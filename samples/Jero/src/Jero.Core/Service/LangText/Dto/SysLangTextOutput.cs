@@ -1,4 +1,4 @@
-namespace Jero.Core;
+namespace Jero.Core.Service.LangText.Dto;
 
 /// <summary>
 /// 翻译表输出参数

@@ -1,4 +1,6 @@
-namespace Jero.Core;
+using Jero.Core.Option;
+
+namespace Jero.Core.Entity;
 
 /// <summary>
 /// 系统用户表

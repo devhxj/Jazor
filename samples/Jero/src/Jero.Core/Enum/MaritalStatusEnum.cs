@@ -1,4 +1,4 @@
-namespace Jero.Core;
+namespace Jero.Core.Enum;
 
 /// <summary>
 /// 婚姻状况枚举

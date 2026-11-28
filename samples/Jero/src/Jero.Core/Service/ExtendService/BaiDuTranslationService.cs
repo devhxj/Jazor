@@ -1,6 +1,3 @@
-
-
-
 /*
  *━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
  *  文件名称：BaiDuTranslationService
@@ -13,8 +10,10 @@
  *━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
  */
 
+using Jero.Core.Service.ExtendService.Models;
+using Jero.Core.Utils;
 using System.Security.Cryptography;
-namespace Jero.Core;
+namespace Jero.Core.Service.ExtendService;
 
 /// <summary>
 /// 百度翻译
@@ -327,7 +326,7 @@ public class BaiDuTranslationService : IDynamicApiController, ITransient
     private static async Task<Dictionary<string, string>> ReadBaseLanguageFile(string i18nPath)
     {
         var baseFile = Path.Combine(i18nPath, "zh-CN.ts");
-        if (!File.Exists(baseFile))
+        if (!System.IO.File.Exists(baseFile))
         {
             throw Oops.Bah("【zh-CN.ts】文件未找到");
         }
@@ -361,7 +360,7 @@ public class BaiDuTranslationService : IDynamicApiController, ITransient
 
     private static async Task<Dictionary<string, string>> ReadLanguageFile(string filePath)
     {
-        if (!File.Exists(filePath))
+        if (!System.IO.File.Exists(filePath))
         {
             throw Oops.Bah($"【{filePath.Split('/').Last()}】文件未找到");
         }

@@ -1,6 +1,7 @@
+using Jero.Core.Utils;
 using System.ComponentModel.DataAnnotations;
 
-namespace Jero.Application.Modules.ApprovalFlow.Service;
+namespace Jero.Application.Modules.ApprovalFlow.Service.ApprovalFlow.Dto;
 
 /// <summary>
 /// 审批流基础输入参数

@@ -1,5 +1,5 @@
 using OnceMi.AspNetCore.OSS;
-namespace Jero.Core.Service;
+namespace Jero.Core.Service.File;
 
 /// <summary>
 /// OSS服务管理器接口
@@ -91,7 +91,7 @@ public class OSSServiceManager : IOSSServiceManager, ITransient
         try
         {
             // 使用现有的IOSSServiceFactory，但需要先注册配置
-            var providerName = Enum.GetName(options.Provider) ?? throw Oops.Oh("OSS提供者配置无效");
+            var providerName = System.Enum.GetName(options.Provider) ?? throw Oops.Oh("OSS提供者配置无效");
             var configSectionName = $"TempOSS_{Guid.NewGuid():N}";
 
             // 创建临时配置
@@ -168,7 +168,7 @@ public class OSSServiceManager : IOSSServiceManager, ITransient
 
         var ossOptions = new OSSOptions
         {
-            Provider = Enum.Parse<OSSProvider>(provider.Provider),
+            Provider = System.Enum.Parse<OSSProvider>(provider.Provider),
             Endpoint = provider.Endpoint,
             Region = provider.Region,
             IsEnableHttps = provider.IsEnableHttps ?? true,

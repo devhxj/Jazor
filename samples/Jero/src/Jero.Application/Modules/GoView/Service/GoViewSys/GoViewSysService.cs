@@ -1,8 +1,15 @@
-using Jero.Core.Service;
+using Jero.Application.Modules.GoView.Const;
+using Jero.Application.Modules.GoView.Service.GoViewSys.Dto;
+using Jero.Core.Const;
+using Jero.Core.Service.Auth;
+using Jero.Core.Service.Auth.Dto;
+using Jero.Core.Service.Cache;
+using Jero.Core.SqlSugar;
+using Jero.Core.Utils;
 using Furion.FriendlyException;
 using System.ComponentModel;
 
-namespace Jero.Application.Modules.GoView.Service;
+namespace Jero.Application.Modules.GoView.Service.GoViewSys;
 
 /// <summary>
 /// 系统登录服务 🧩

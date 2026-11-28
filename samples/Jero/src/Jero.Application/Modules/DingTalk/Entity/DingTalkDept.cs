@@ -1,7 +1,7 @@
 using SqlSugar;
 using System.ComponentModel.DataAnnotations;
 
-namespace Jero.Application.Modules.DingTalk;
+namespace Jero.Application.Modules.DingTalk.Entity;
 
 /// <summary>
 /// 钉钉部门信息

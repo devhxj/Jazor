@@ -1,4 +1,4 @@
-﻿namespace Jero.Core.Service;
+﻿namespace Jero.Core.Service.File.FileProvider;
 
 public class DefaultFileProvider : ICustomFileProvider, ITransient
 {
@@ -35,21 +35,21 @@ public class DefaultFileProvider : ICustomFileProvider, ITransient
     public Task DeleteFileAsync(SysFile sysFile)
     {
         var filePath = BuildFullFilePath(sysFile);
-        if (File.Exists(filePath))
-            File.Delete(filePath);
+        if (System.IO.File.Exists(filePath))
+            System.IO.File.Delete(filePath);
         return Task.CompletedTask;
     }
 
     public async Task<string> DownloadFileBase64Async(SysFile sysFile)
     {
         var realFile = BuildFullFilePath(sysFile);
-        if (!File.Exists(realFile))
+        if (!System.IO.File.Exists(realFile))
         {
-            Log.Error($"DownloadFileBase64:文件[{realFile}]不存在");
+            Furion.Logging.Log.Error($"DownloadFileBase64:文件[{realFile}]不存在");
             throw Oops.Oh($"文件[{sysFile.FilePath}]不存在");
         }
 
-        byte[] fileBytes = await File.ReadAllBytesAsync(realFile);
+        byte[] fileBytes = await System.IO.File.ReadAllBytesAsync(realFile);
         return Convert.ToBase64String(fileBytes);
     }
 
@@ -70,7 +70,7 @@ public class DefaultFileProvider : ICustomFileProvider, ITransient
         EnsureDirectoryExists(directoryPath);
 
         var realFile = Path.Combine(directoryPath, finalName);
-        await using var stream = File.Create(realFile);
+        await using var stream = System.IO.File.Create(realFile);
         await file.CopyToAsync(stream);
 
         newFile.Url = $"{newFile.FilePath}/{newFile.Id + newFile.Suffix}";

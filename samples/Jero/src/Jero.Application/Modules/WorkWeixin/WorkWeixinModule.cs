@@ -1,5 +1,7 @@
+using Jero.Application.Modules.WorkWeixin.Proxy.Auth;
+using Jero.Application.Modules.WorkWeixin.Proxy.Department;
+using Jero.Application.Modules.WorkWeixin.Proxy.Tag;
 using Jero.Application.Modules.WorkWeixin.Option;
-using Jero.Application.Modules.WorkWeixin.Proxy;
 using Jero.Application.Modules.WorkWeixin.Proxy.AppChat;
 
 namespace Jero.Application.Modules.WorkWeixin;

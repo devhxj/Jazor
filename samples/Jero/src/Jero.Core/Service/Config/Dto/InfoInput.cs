@@ -1,4 +1,6 @@
-namespace Jero.Core.Service;
+using Jero.Core.Utils;
+
+namespace Jero.Core.Service.Config.Dto;
 
 /// <summary>
 /// 系统信息保存输入参数

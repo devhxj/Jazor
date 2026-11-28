@@ -1,8 +1,9 @@
-
-
-
+using Jero.Core.Const;
+using Jero.Core.Extension;
+using Jero.Core.Option;
+using Jero.Core.Service.DataBase.Dto;
 using Npgsql;
-namespace Jero.Core.Service;
+namespace Jero.Core.Service.DataBase;
 
 /// <summary>
 /// 系统数据库管理服务 🧩
@@ -212,7 +213,7 @@ public class SysDatabaseService : IDynamicApiController, ITransient
 
         switch (dbType)
         {
-            case SqlSugar.DbType.MySql:
+            case global::SqlSugar.DbType.MySql:
                 MoveColumnInMySQL(db, input.TableName, input.ColumnName, input.AfterColumnName);
                 break;
 
@@ -398,7 +399,7 @@ public class SysDatabaseService : IDynamicApiController, ITransient
     [DisplayName("备份数据库（PostgreSQL）")]
     public async Task<IActionResult> BackupDatabase()
     {
-        if (_db.CurrentConnectionConfig.DbType != SqlSugar.DbType.PostgreSQL)
+        if (_db.CurrentConnectionConfig.DbType != global::SqlSugar.DbType.PostgreSQL)
             throw Oops.Oh("只支持 PostgreSQL 数据库 😁");
 
         var npgsqlConn = new NpgsqlConnectionStringBuilder(_db.CurrentConnectionConfig.ConnectionString);

@@ -1,4 +1,9 @@
-﻿namespace Jero.Core.Service;
+﻿using Jero.Core.Extension;
+using Jero.Core.Service.Log.Dto;
+using Jero.Core.Service.User;
+using Jero.Core.SqlSugar;
+
+namespace Jero.Core.Service.Log;
 
 /// <summary>
 /// 系统异常日志服务 🧩

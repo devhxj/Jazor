@@ -1,4 +1,6 @@
-﻿namespace Jero.Core.Service;
+﻿using Jero.Core.SqlSugar;
+
+namespace Jero.Core.Service.User;
 
 /// <summary>
 /// 系统用户扩展机构服务

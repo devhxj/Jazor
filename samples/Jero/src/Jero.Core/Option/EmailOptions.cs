@@ -1,4 +1,4 @@
-namespace Jero.Core;
+namespace Jero.Core.Option;
 
 /// <summary>
 /// 邮件配置选项

@@ -1,4 +1,6 @@
-namespace Jero.Core;
+using Jero.Core.Utils;
+
+namespace Jero.Core.Service.LangText.Dto;
 
 /// <summary>
 /// 翻译表基础输入参数

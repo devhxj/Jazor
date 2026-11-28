@@ -1,4 +1,4 @@
-namespace Jero.Core.Service;
+namespace Jero.Core.Service.User.Dto;
 
 /// <summary>
 /// 授权用户角色

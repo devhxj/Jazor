@@ -4,7 +4,7 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 
-namespace Jero.Core.Service;
+namespace Jero.Core.Service.Server;
 
 /// <summary>
 /// 服务器硬件与运行时信息采集器。

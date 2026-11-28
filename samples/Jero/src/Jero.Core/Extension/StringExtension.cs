@@ -1,4 +1,4 @@
-﻿namespace Jero.Core;
+﻿namespace Jero.Core.Extension;
 
 /// <summary>
 /// 字符串扩展方法

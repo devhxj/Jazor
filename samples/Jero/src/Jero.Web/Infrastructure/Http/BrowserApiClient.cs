@@ -42,7 +42,7 @@ public static class BrowserApiClient
     {
         var headers = new string[][]
         {
-            new[] { "authorization", "Bearer " + AuthToken },
+			new[] { "authorization", "Bearer " + AuthToken },
             new[] { "x-authorization", "Bearer " + RefreshToken }
         };
 
@@ -97,20 +97,26 @@ public static class BrowserApiClient
     private static IPromise<ApiOutcome> SendRequest(string path, RequestInit init)
         => Promise<Response>.Resolve(ECMAScript.Global.Window.Fetch(path, init)).Then(ReadResponse);
 
-    private static HeadersInit AuthHeaders(string token)
-        => (HeadersInit)new string[][] { new[] { "authorization", "Bearer " + token } };
+	private static HeadersInit AuthHeaders(string token)
+	{
+		return (HeadersInit)new string[][] { ["authorization", "Bearer " + token] };
+	}
 
-    private static HeadersInit JsonHeaders()
-        => (HeadersInit)new string[][] { new[] { "content-type", "application/json" } };
+	private static HeadersInit JsonHeaders()
+	{
+		return (HeadersInit)new string[][] { ["content-type", "application/json"] };
+	}
 
-    private static HeadersInit JsonAndAuthHeaders(string token)
-        => (HeadersInit)new string[][]
-        {
-            new[] { "content-type", "application/json" },
-            new[] { "authorization", "Bearer " + token }
-        };
+	private static HeadersInit JsonAndAuthHeaders(string token)
+	{
+		return (HeadersInit)new string[][]
+			{
+			["content-type", "application/json"],
+			["authorization", "Bearer " + token]
+			};
+	}
 
-    private static BodyInit Body(string json) => (BodyInit)(XMLHttpRequestBodyInit)json;
+	private static BodyInit Body(string json) => (BodyInit)(XMLHttpRequestBodyInit)json;
 
     private static IPromise<ApiOutcome> ReadResponse(Response response)
     {

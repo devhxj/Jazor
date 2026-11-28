@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 
-namespace Jero.Application.Modules.WorkWeixin;
+namespace Jero.Application.Modules.WorkWeixin.Utils;
 
 /// <summary>
 /// 企业微信接口输出基类

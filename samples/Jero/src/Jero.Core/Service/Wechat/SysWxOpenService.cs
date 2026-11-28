@@ -1,4 +1,12 @@
-﻿namespace Jero.Core.Service;
+﻿using Jero.Core.Const;
+using Jero.Core.Extension;
+using Jero.Core.Service.Config;
+using Jero.Core.Service.File;
+using Jero.Core.Service.File.Dto;
+using Jero.Core.Service.Wechat.Dto;
+using Jero.Core.SqlSugar;
+
+namespace Jero.Core.Service.Wechat;
 
 /// <summary>
 /// 微信小程序服务 🧩
@@ -300,11 +308,11 @@ public class SysWxOpenService : IDynamicApiController, ITransient
             // 将二维码图片数据保存为文件
             var fileName = $"{input.ImageName.ToUpper()}.png";
             var filePath = Path.Combine(QRImagePath, fileName);
-            if (File.Exists(filePath))
+            if (System.IO.File.Exists(filePath))
             {
-                File.Delete(filePath);
+                System.IO.File.Delete(filePath);
             }
-            File.WriteAllBytes(filePath, response.GetRawBytes());
+            System.IO.File.WriteAllBytes(filePath, response.GetRawBytes());
 
             generateQRImageOutInput.Success = true;
             generateQRImageOutInput.ImgPath = filePath;
@@ -377,11 +385,11 @@ public class SysWxOpenService : IDynamicApiController, ITransient
             // 将二维码图片数据保存为文件
             var fileName = $"{input.ImageName.ToUpper()}.png";
             var filePath = Path.Combine(QRImagePath, fileName);
-            if (File.Exists(filePath))
+            if (System.IO.File.Exists(filePath))
             {
-                File.Delete(filePath);
+                System.IO.File.Delete(filePath);
             }
-            File.WriteAllBytes(filePath, response.GetRawBytes());
+            System.IO.File.WriteAllBytes(filePath, response.GetRawBytes());
 
             generateQRImageOutInput.Success = true;
             generateQRImageOutInput.ImgPath = filePath;

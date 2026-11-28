@@ -1,4 +1,4 @@
-﻿namespace Jero.Core;
+﻿namespace Jero.Core.Extension;
 
 /// <summary>
 /// 控制台logo

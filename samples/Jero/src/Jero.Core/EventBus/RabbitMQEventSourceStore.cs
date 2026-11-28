@@ -1,10 +1,7 @@
-﻿
-
-
-using RabbitMQ.Client;
+﻿using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
 using System.Threading.Channels;
-namespace Jero.Core;
+namespace Jero.Core.EventBus;
 
 /// <summary>
 /// RabbitMQ自定义事件源存储器

@@ -1,8 +1,5 @@
-
-
-
 using MiniExcelLibs;
-namespace Jero.Core;
+namespace Jero.Core.Utils;
 
 public static class MiniExcelUtil
 {

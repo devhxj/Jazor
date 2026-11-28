@@ -1,25 +1,23 @@
-namespace Jero.Core;
+namespace Jero.Core.Attribute;
 
 /// <summary>
 /// 最小值校验
 /// </summary>
+/// <remarks>
+/// 最小值
+/// </remarks>
+/// <param name="value"></param>
 [SuppressSniffer]
-public class MinValueAttribute : ValidationAttribute
+public class MinValueAttribute(double value) : ValidationAttribute
 {
-    private double MinValue { get; set; }
+	private double MinValue { get; set; } = value;
 
-    /// <summary>
-    /// 最小值
-    /// </summary>
-    /// <param name="value"></param>
-    public MinValueAttribute(double value) => this.MinValue = value;
-
-    /// <summary>
-    /// 最小值校验
-    /// </summary>
-    /// <param name="value"></param>
-    /// <returns></returns>
-    public override bool IsValid(object? value)
+	/// <summary>
+	/// 最小值校验
+	/// </summary>
+	/// <param name="value"></param>
+	/// <returns></returns>
+	public override bool IsValid(object? value)
     {
         return value == null || Convert.ToDouble(value) > this.MinValue;
     }

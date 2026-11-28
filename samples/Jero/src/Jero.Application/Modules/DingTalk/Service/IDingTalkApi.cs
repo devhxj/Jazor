@@ -1,7 +1,8 @@
+using Jero.Application.Modules.DingTalk.Service.Dto;
 using Furion.HttpRemote;
 using System.ComponentModel.DataAnnotations;
 
-namespace Jero.Application.Modules.DingTalk;
+namespace Jero.Application.Modules.DingTalk.Service;
 
 public interface IDingTalkApi : IHttpDeclarative
 {

@@ -1,6 +1,6 @@
 using System.ComponentModel;
 
-namespace Jero.Application.Modules.GoView;
+namespace Jero.Application.Modules.GoView.Enum;
 
 /// <summary>
 /// GoView 项目状态

@@ -1,4 +1,4 @@
-namespace Jero.Core;
+namespace Jero.Core.Service.Lang.Dto;
 
 /// <summary>
 /// 语言输出参数

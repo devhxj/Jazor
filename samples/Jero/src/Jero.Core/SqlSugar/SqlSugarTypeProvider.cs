@@ -1,8 +1,5 @@
-﻿
-
-
-using System.Linq.Dynamic.Core.CustomTypeProviders;
-namespace Jero.Core;
+﻿using System.Linq.Dynamic.Core.CustomTypeProviders;
+namespace Jero.Core.SqlSugar;
 
 /// <summary>
 /// 扩展支持 SqlFunc，不支持 Subqueryable

@@ -1,4 +1,4 @@
-﻿namespace Jero.Core;
+﻿namespace Jero.Core.Utils;
 
 /// <summary>
 /// Gitee接口帮助类

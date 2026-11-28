@@ -1,4 +1,4 @@
-namespace Jero.Core.Service;
+namespace Jero.Core.Service.OpenAccess.Dto;
 
 public class OpenAccessOutput : SysOpenAccess
 {

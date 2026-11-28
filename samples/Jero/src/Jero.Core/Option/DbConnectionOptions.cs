@@ -1,4 +1,6 @@
-namespace Jero.Core;
+using Jero.Core.Const;
+
+namespace Jero.Core.Option;
 
 /// <summary>
 /// 数据库配置选项

@@ -1,4 +1,4 @@
-﻿namespace Jero.Core;
+﻿namespace Jero.Core.Const;
 
 /// <summary>
 /// SqlSugar相关常量

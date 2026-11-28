@@ -1,4 +1,4 @@
-namespace Jero.Core.Service;
+namespace Jero.Core.Service.DataBase.Dto;
 
 public sealed record DatabaseEntityTable(string TableName, string? TableComment, string EntityName);
 

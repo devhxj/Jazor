@@ -137,7 +137,6 @@ internal static class LockView
 }
 
 [ECMAScript("element-plus")]
-[Style("element-plus/dist/index.css")]
 internal static class ShellConfig
 {
     [Description("@#ElConfigProvider")]

@@ -1,8 +1,5 @@
-﻿
-
-
-using Aop.Api.Response;
-namespace Jero.Core.Service;
+﻿using Aop.Api.Response;
+namespace Jero.Core.Service.Alipay;
 
 /// <summary>
 /// 支付宝回调接口

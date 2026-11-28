@@ -1,4 +1,4 @@
-﻿namespace Jero.Core;
+﻿namespace Jero.Core.Utils;
 
 /// <summary>
 /// 正则校验

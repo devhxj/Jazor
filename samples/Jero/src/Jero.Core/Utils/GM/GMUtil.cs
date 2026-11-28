@@ -1,10 +1,7 @@
-﻿
-
-
-using Org.BouncyCastle.Crypto;
+﻿using Org.BouncyCastle.Crypto;
 using Org.BouncyCastle.Math;
 using Org.BouncyCastle.Utilities.Encoders;
-namespace Jero.Core;
+namespace Jero.Core.Utils.GM;
 
 /// <summary>
 /// GM工具类

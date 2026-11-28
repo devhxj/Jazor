@@ -1,8 +1,6 @@
-﻿
-
-
+﻿using Jero.Core.Enum;
 using Furion.EventBus;
-namespace Jero.Application;
+namespace Jero.Application.EventBus;
 
 /// <summary>
 /// 系统用户操作事件订阅

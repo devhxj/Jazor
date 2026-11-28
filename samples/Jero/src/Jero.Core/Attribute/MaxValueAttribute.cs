@@ -1,25 +1,23 @@
-namespace Jero.Core;
+namespace Jero.Core.Attribute;
 
 /// <summary>
 /// 最大值校验
 /// </summary>
+/// <remarks>
+/// 最大值
+/// </remarks>
+/// <param name="value"></param>
 [SuppressSniffer]
-public class MaxValueAttribute : ValidationAttribute
+public class MaxValueAttribute(double value) : ValidationAttribute
 {
-    private double MaxValue { get; }
+	private double MaxValue { get; } = value;
 
-    /// <summary>
-    /// 最大值
-    /// </summary>
-    /// <param name="value"></param>
-    public MaxValueAttribute(double value) => this.MaxValue = value;
-
-    /// <summary>
-    /// 最大值校验
-    /// </summary>
-    /// <param name="value"></param>
-    /// <returns></returns>
-    public override bool IsValid(object? value)
+	/// <summary>
+	/// 最大值校验
+	/// </summary>
+	/// <param name="value"></param>
+	/// <returns></returns>
+	public override bool IsValid(object? value)
     {
         return value == null || Convert.ToDouble(value) <= this.MaxValue;
     }

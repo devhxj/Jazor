@@ -1,4 +1,6 @@
-namespace Jero.Application.Modules.ApprovalFlow;
+using Jero.Core.Attribute;
+
+namespace Jero.Application.Modules.ApprovalFlow.Const;
 
 /// <summary>
 /// 审批流程相关常量

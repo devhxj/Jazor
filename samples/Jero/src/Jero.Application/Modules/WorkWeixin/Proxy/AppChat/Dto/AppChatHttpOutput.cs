@@ -1,6 +1,7 @@
+using Jero.Application.Modules.WorkWeixin.Utils;
 using System.Text.Json.Serialization;
 
-namespace Jero.Application.Modules.WorkWeixin.Proxy;
+namespace Jero.Application.Modules.WorkWeixin.Proxy.AppChat.Dto;
 
 public class CreatAppChatOutput : BaseWorkOutput
 {

@@ -1,4 +1,9 @@
-namespace Jero.Core;
+using Jero.Core.Const;
+using Jero.Core.Logging;
+using Jero.Core.Service.Message;
+using Jero.Core.SqlSugar;
+
+namespace Jero.Core.EventBus;
 
 /// <summary>
 /// 事件订阅

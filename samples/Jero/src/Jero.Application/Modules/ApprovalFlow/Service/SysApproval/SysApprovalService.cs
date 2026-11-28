@@ -1,7 +1,10 @@
+using Jero.Application.Modules.ApprovalFlow.Entity;
+using Jero.Application.Modules.ApprovalFlow.Service.ApprovalFlow;
+using Jero.Core.SqlSugar;
 using SqlSugar;
 using Microsoft.AspNetCore.Http;
 
-namespace Jero.Application.Modules.ApprovalFlow.Service;
+namespace Jero.Application.Modules.ApprovalFlow.Service.SysApproval;
 
 public class SysApprovalService : ITransient
 {

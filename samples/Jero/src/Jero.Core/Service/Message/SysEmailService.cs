@@ -1,10 +1,10 @@
-﻿
-
-
+﻿using Jero.Core.Const;
+using Jero.Core.Option;
+using Jero.Core.SqlSugar;
 using MailKit.Net.Smtp;
 using MailKit;
 using MimeKit;
-namespace Jero.Core.Service;
+namespace Jero.Core.Service.Message;
 
 /// <summary>
 /// 系统邮件发送服务 🧩

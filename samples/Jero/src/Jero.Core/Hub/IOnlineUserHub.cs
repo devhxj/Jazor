@@ -1,4 +1,6 @@
-﻿namespace Jero.Core;
+﻿using Jero.Core.Hub.Dto;
+
+namespace Jero.Core.Hub;
 
 public interface IOnlineUserHub
 {

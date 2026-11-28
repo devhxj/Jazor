@@ -1,4 +1,9 @@
-namespace Jero.Core;
+using Jero.Core.Const;
+using Jero.Core.Extension;
+using Jero.Core.Service.Cache;
+using Jero.Core.Service.Org;
+
+namespace Jero.Core.SqlSugar;
 
 public static class SqlSugarFilter
 {

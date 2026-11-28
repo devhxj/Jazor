@@ -1,6 +1,7 @@
+using Jero.Core.Attribute;
 using SqlSugar;
 
-namespace Jero.Application.Modules.GoView;
+namespace Jero.Application.Modules.GoView.Entity;
 
 /// <summary>
 /// GoView 项目数据表

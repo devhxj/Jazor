@@ -1,4 +1,6 @@
-namespace Jero.Core;
+using Jero.Core.Const;
+
+namespace Jero.Core.Logging;
 
 public static class LoggingSetup
 {

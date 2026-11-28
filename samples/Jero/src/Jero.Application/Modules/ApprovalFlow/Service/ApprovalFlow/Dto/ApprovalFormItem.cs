@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 
-namespace Jero.Application.Modules.ApprovalFlow.Service;
+namespace Jero.Application.Modules.ApprovalFlow.Service.ApprovalFlow.Dto;
 
 public class ApprovalFormItem
 {

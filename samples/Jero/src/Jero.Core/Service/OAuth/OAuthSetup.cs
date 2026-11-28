@@ -1,11 +1,9 @@
-﻿
-
-
+﻿using Jero.Core.Option;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
-namespace Jero.Core;
+namespace Jero.Core.Service.OAuth;
 
 public static class OAuthSetup
 {

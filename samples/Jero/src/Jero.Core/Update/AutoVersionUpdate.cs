@@ -3,6 +3,7 @@
 
 #if NET10_0_OR_GREATER
 
+using Jero.Core.Option;
 using Microsoft.AspNetCore.Builder;
 
 namespace Jero.Core.Update;

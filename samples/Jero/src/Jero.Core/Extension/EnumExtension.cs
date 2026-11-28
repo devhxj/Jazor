@@ -1,4 +1,6 @@
-namespace Jero.Core;
+using Jero.Core.Utils;
+
+namespace Jero.Core.Extension;
 
 /// <summary>
 /// 枚举拓展
@@ -144,7 +146,7 @@ public static class EnumExtension
     /// </summary>
     /// <param name="value"></param>
     /// <returns></returns>
-    public static string? GetEnumDescription(this Enum value)
+    public static string? GetEnumDescription(this System.Enum value)
     {
         return value.GetType().GetField(value.ToString())?.GetCustomAttribute<DescriptionAttribute>()?.Description;
     }
@@ -165,13 +167,13 @@ public static class EnumExtension
     /// <typeparam name="T">枚举类型</typeparam>
     /// <param name="description">枚举描述</param>
     /// <returns>枚举值</returns>
-    public static T GetValueByDescription<T>(this string description) where T : struct, Enum
+    public static T GetValueByDescription<T>(this string description) where T : struct, System.Enum
     {
         var type = typeof(T);
         var dict = GetEnumDescDictionary(type);
 
         if (dict.ContainsValue(description))
-            return (T)Enum.ToObject(type, dict.FirstOrDefault(x => x.Value == description).Key);
+            return (T)System.Enum.ToObject(type, dict.FirstOrDefault(x => x.Value == description).Key);
         else
             return default;
     }
@@ -190,7 +192,7 @@ public static class EnumExtension
         var dict = GetEnumDescDictionary(enumType);
         var value = dict.FirstOrDefault(x => x.Value == description).Key;
 
-        return Enum.ToObject(enumType, value);
+        return System.Enum.ToObject(enumType, value);
     }
 
     /// <summary>
@@ -212,10 +214,10 @@ public static class EnumExtension
     {
         if (!type.IsEnum)
             throw new ArgumentException("Type '" + type.Name + "' is not an enum.");
-        var arr = Enum.GetNames(type);
+        var arr = System.Enum.GetNames(type);
         return arr.Select(sl =>
         {
-            var item = Enum.Parse(type, sl);
+            var item = System.Enum.Parse(type, sl);
             return new EnumEntity
             {
                 Name = item.ToString() ?? string.Empty,
@@ -236,8 +238,8 @@ public static class EnumExtension
     {
         if (!type.IsEnum)
             throw new ArgumentException("Type '" + type.Name + "' is not an enum.");
-        var arr = Enum.GetNames(type);
-        return arr.Select(name => (T)Enum.Parse(type, name)).ToList();
+        var arr = System.Enum.GetNames(type);
+        return arr.Select(name => (T)System.Enum.Parse(type, name)).ToList();
     }
 }
 

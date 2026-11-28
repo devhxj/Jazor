@@ -1,4 +1,4 @@
-namespace Jero.Core;
+namespace Jero.Core.Hub.Dto;
 
 public class OnlineUserHubInput
 {

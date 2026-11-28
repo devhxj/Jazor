@@ -1,4 +1,4 @@
-﻿namespace Jero.Core;
+﻿namespace Jero.Core.Extension;
 
 public static class SqlSugarFilterExtension
 {
@@ -8,8 +8,8 @@ public static class SqlSugarFilterExtension
     /// <typeparam name="T"></typeparam>
     /// <param name="type"></param>
     /// <returns></returns>
-    private static List<string> GetPropertyNames<T>(this Type type) where T : Attribute
-    {
+    private static List<string> GetPropertyNames<T>(this Type type) where T : System.Attribute
+	{
         return type.GetProperties()
             .Where(p => p.CustomAttributes.Any(x => x.AttributeType == typeof(T)))
             .Select(x => x.Name).ToList();
@@ -22,8 +22,8 @@ public static class SqlSugarFilterExtension
     /// <param name="type"></param>
     /// <param name="owners"></param>
     /// <returns></returns>
-    public static LambdaExpression GetConditionExpression<T>(this Type type, List<long> owners) where T : Attribute
-    {
+    public static LambdaExpression GetConditionExpression<T>(this Type type, List<long> owners) where T : System.Attribute
+	{
         var fieldNames = type.GetPropertyNames<T>();
         ParameterExpression parameter = Expression.Parameter(type, "c");
 

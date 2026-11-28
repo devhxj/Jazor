@@ -1,4 +1,4 @@
-namespace Jero.Core;
+namespace Jero.Core.Enum;
 
 /// <summary>
 /// 打印类型枚举

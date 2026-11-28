@@ -1,6 +1,8 @@
+using Jero.Application.Modules.WorkWeixin.Proxy.Department.Dto;
+using Jero.Application.Modules.WorkWeixin.Utils;
 using Furion.HttpRemote;
 
-namespace Jero.Application.Modules.WorkWeixin.Proxy.AppChat;
+namespace Jero.Application.Modules.WorkWeixin.Proxy.Department;
 
 /// <summary>
 /// 部门远程调用服务

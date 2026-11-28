@@ -1,6 +1,6 @@
 using SqlSugar;
 
-namespace Jero.Application.Modules.ApprovalFlow;
+namespace Jero.Application.Modules.ApprovalFlow.Entity;
 
 /// <summary>
 /// 审批流流程记录

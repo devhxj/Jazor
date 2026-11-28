@@ -1,4 +1,4 @@
-namespace Jero.Core.Service;
+namespace Jero.Core.Service.Wechat.Dto;
 
 /// <summary>
 /// 生成网页授权Url

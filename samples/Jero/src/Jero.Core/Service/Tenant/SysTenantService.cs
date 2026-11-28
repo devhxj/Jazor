@@ -1,4 +1,19 @@
-namespace Jero.Core.Service;
+using Jero.Core.Const;
+using Jero.Core.Extension;
+using Jero.Core.Option;
+using Jero.Core.SeedData;
+using Jero.Core.Service.Auth;
+using Jero.Core.Service.Auth.Dto;
+using Jero.Core.Service.Cache;
+using Jero.Core.Service.Config;
+using Jero.Core.Service.Menu;
+using Jero.Core.Service.Role;
+using Jero.Core.Service.Role.Dto;
+using Jero.Core.Service.Tenant.Dto;
+using Jero.Core.SqlSugar;
+using Jero.Core.Utils;
+
+namespace Jero.Core.Service.Tenant;
 
 /// <summary>
 /// 系统租户管理服务 🧩
@@ -237,7 +252,7 @@ public class SysTenantService : IDynamicApiController, ITransient
         var absoluteFilePath = Path.Combine(path, fileName);
 
         // 删除已存在文件
-        if (File.Exists(oldSysLogoAbsoluteFilePath)) File.Delete(oldSysLogoAbsoluteFilePath);
+        if (System.IO.File.Exists(oldSysLogoAbsoluteFilePath)) System.IO.File.Delete(oldSysLogoAbsoluteFilePath);
 
         // 创建文件夹
         var absoluteFileDir = Path.GetDirectoryName(absoluteFilePath);
@@ -245,7 +260,7 @@ public class SysTenantService : IDynamicApiController, ITransient
         Directory.CreateDirectory(absoluteFileDir);
 
         // 保存图标文件
-        File.WriteAllBytes(absoluteFilePath, binData);
+        System.IO.File.WriteAllBytes(absoluteFilePath, binData);
 
         // 保存图标配置
         tenant.Logo = $"/upload/{fileName}";
@@ -262,7 +277,7 @@ public class SysTenantService : IDynamicApiController, ITransient
         var tenant = await _sysTenantRep.GetFirstAsync(u => u.Id == input.Id);
         if (tenant == null || tenant.ConfigId == SqlSugarConst.MainConfigId) throw Oops.Oh(ErrorCodeEnum.Z1001);
 
-        if (!Enum.IsDefined(typeof(StatusEnum), input.Status)) throw Oops.Oh(ErrorCodeEnum.D3005);
+        if (!System.Enum.IsDefined(typeof(StatusEnum), input.Status)) throw Oops.Oh(ErrorCodeEnum.D3005);
 
         tenant.Status = input.Status;
         return await _sysTenantRep.AsUpdateable(tenant).UpdateColumns(u => new { u.Status }).ExecuteCommandAsync();
@@ -722,7 +737,7 @@ public class SysTenantService : IDynamicApiController, ITransient
         var tenant = await _sysTenantRep.GetSingleAsync(u => u.Id == input.Id);
         if (tenant == null) return;
 
-        if (tenant.DbType == SqlSugar.DbType.Oracle)
+        if (tenant.DbType == global::SqlSugar.DbType.Oracle)
             throw Oops.Oh(ErrorCodeEnum.Z1002);
 
         if (string.IsNullOrWhiteSpace(tenant.Connection) || tenant.Connection.Length < 10)

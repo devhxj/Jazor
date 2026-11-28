@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 
-namespace Jero.Application.Modules.WorkWeixin.Proxy;
+namespace Jero.Application.Modules.WorkWeixin.Proxy.Department.Dto;
 
 /// <summary>
 /// 创建部门输入参数

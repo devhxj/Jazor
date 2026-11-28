@@ -1,4 +1,6 @@
-namespace Jero.Core.Service;
+using Jero.Core.Utils;
+
+namespace Jero.Core.Service.Org.Dto;
 
 public class OrgInput : BaseIdInput
 {

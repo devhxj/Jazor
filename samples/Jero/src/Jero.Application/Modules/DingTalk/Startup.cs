@@ -1,3 +1,5 @@
+using Jero.Application.Modules.DingTalk.Option;
+using Jero.Application.Modules.DingTalk.Service;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 

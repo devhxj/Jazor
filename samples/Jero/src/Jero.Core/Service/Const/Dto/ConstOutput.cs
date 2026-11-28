@@ -1,4 +1,4 @@
-namespace Jero.Core.Service;
+namespace Jero.Core.Service.Const.Dto;
 
 public class ConstOutput
 {

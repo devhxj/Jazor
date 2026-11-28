@@ -1,10 +1,8 @@
-﻿
-
-
+﻿using Jero.Core.Option;
 using Microsoft.AspNetCore.DataProtection;
 using System.Text.Json;
 using StackExchange.Redis;
-namespace Jero.Core;
+namespace Jero.Core.SignalR;
 
 public static class SignalRSetup
 {

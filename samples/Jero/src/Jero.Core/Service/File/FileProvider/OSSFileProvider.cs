@@ -1,8 +1,6 @@
-﻿
-
-
+﻿using Jero.Core.Option;
 using OnceMi.AspNetCore.OSS;
-namespace Jero.Core.Service;
+namespace Jero.Core.Service.File.FileProvider;
 
 public class OSSFileProvider : ICustomFileProvider, ITransient
 {
@@ -13,7 +11,7 @@ public class OSSFileProvider : ICustomFileProvider, ITransient
     {
         _OSSProviderOptions = oSSProviderOptions.Value;
         if (_OSSProviderOptions.Enabled)
-            _OSSService = ossServiceFactory.Create(Enum.GetName(_OSSProviderOptions.Provider) ?? throw Oops.Oh("OSS提供者配置无效"));
+            _OSSService = ossServiceFactory.Create(System.Enum.GetName(_OSSProviderOptions.Provider) ?? throw Oops.Oh("OSS提供者配置无效"));
     }
 
     private IOSSService OSSService => _OSSService ?? throw new InvalidOperationException("OSS 存储未启用或配置无效");
@@ -49,7 +47,7 @@ public class OSSFileProvider : ICustomFileProvider, ITransient
 
     public async Task<SysFile> UploadFileAsync(IFormFile file, SysFile sysFile, string path, string finalName)
     {
-        sysFile.Provider = Enum.GetName(_OSSProviderOptions.Provider) ?? throw Oops.Oh("OSS提供者配置无效");
+        sysFile.Provider = System.Enum.GetName(_OSSProviderOptions.Provider) ?? throw Oops.Oh("OSS提供者配置无效");
         var filePath = string.Concat(path, "/", finalName);
         await OSSService.PutObjectAsync(GetRequiredBucketName(sysFile), filePath, file.OpenReadStream());
         //  http://<你的bucket名字>.oss.aliyuncs.com/<你的object名字>

@@ -1,4 +1,4 @@
-namespace Jero.Application.Modules.GoView.Service;
+namespace Jero.Application.Modules.GoView.Service.GoViewSys.Dto;
 
 /// <summary>
 /// 登录输出

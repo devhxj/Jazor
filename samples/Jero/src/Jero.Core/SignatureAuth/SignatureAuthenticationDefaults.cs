@@ -1,4 +1,4 @@
-﻿namespace Jero.Core;
+﻿namespace Jero.Core.SignatureAuth;
 
 /// <summary>
 /// Signature 身份验证处理程序相关的默认值

@@ -1,3 +1,10 @@
+using Jero.Application.Modules.DingTalk.Const;
+using Jero.Application.Modules.DingTalk.Entity;
+using Jero.Application.Modules.DingTalk.Option;
+using Jero.Application.Modules.DingTalk.Service;
+using Jero.Application.Modules.DingTalk.Service.Dto;
+using Jero.Core.Const;
+using Jero.Core.SqlSugar;
 using Furion.FriendlyException;
 using Microsoft.Extensions.Options;
 using SqlSugar;

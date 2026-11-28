@@ -1,11 +1,13 @@
-
-
-
+using Jero.Core.Const;
+using Jero.Core.Option;
+using Jero.Core.Service.Cache;
+using Jero.Core.Service.Update.Dto;
+using Jero.Core.Utils;
 using System.IO.Compression;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
-namespace Jero.Core.Service;
+namespace Jero.Core.Service.Update;
 
 /// <summary>
 /// 系统更新管理服务 🧩
@@ -78,7 +80,7 @@ public class SysUpdateService : IDynamicApiController, ITransient
             }
 
             PrintfLog("正在还原...");
-            using ZipArchive archive = new(File.OpenRead(file.FilePath), ZipArchiveMode.Read, leaveOpen: false);
+            using ZipArchive archive = new(System.IO.File.OpenRead(file.FilePath), ZipArchiveMode.Read, leaveOpen: false);
             archive.ExtractToDirectory(_cdConfigOptions.BackendOutput, true);
             PrintfLog("还原成功...");
         }
@@ -169,7 +171,7 @@ public class SysUpdateService : IDynamicApiController, ITransient
 
             PrintfLog("备份原项目文件...");
             string backupPath = Path.Combine(rootPath, $"{_cdConfigOptions.Repo}_{DateTime.Now:yyyy_MM_dd}.zip");
-            if (File.Exists(backupPath)) File.Delete(backupPath);
+            if (System.IO.File.Exists(backupPath)) System.IO.File.Delete(backupPath);
             ZipFile.CreateFromDirectory(_cdConfigOptions.BackendOutput, backupPath);
 
             // Vite hashes chunk names, so copying over the previous bundle would retain stale files.
@@ -453,11 +455,11 @@ public class SysUpdateService : IDynamicApiController, ITransient
 
         var jeroDll = Path.Combine(outputDirectory, "Jero.Web.dll");
         var jeroExe = Path.Combine(outputDirectory, "Jero.Web.exe");
-        if (!File.Exists(jeroDll) && !File.Exists(jeroExe))
+        if (!System.IO.File.Exists(jeroDll) && !System.IO.File.Exists(jeroExe))
             throw Oops.Oh($"发布目录缺少 Jero.Web.dll/Jero.Web.exe: {outputDirectory}");
 
         var frontendEntry = Path.Combine(outputDirectory, "App", "dist", "index.html");
-        if (!File.Exists(frontendEntry))
+        if (!System.IO.File.Exists(frontendEntry))
             throw Oops.Oh($"发布目录缺少 Jazor 前端入口文件: {frontendEntry}");
     }
 }

@@ -1,8 +1,8 @@
-﻿
-
-
+﻿using Jero.Core.Attribute;
+using Jero.Core.Extension;
+using Jero.Core.SqlSugar;
 using SqlSugar;
-namespace Jero.Application;
+namespace Jero.Application.Entity;
 
 /// <summary>
 /// 用户表视图（必须加IgnoreTable，防止被生成为表）

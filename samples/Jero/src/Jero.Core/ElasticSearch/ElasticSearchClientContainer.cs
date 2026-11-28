@@ -1,8 +1,5 @@
-﻿
-
-
-using Elastic.Clients.Elasticsearch;
-namespace Jero.Core;
+﻿using Elastic.Clients.Elasticsearch;
+namespace Jero.Core.ElasticSearch;
 
 /// <summary>
 /// ES客户端容器

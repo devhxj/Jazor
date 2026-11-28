@@ -1,8 +1,9 @@
-
-
-
+using Jero.Core.Service.Cache;
+using Jero.Core.Service.File.Dto;
+using Jero.Core.Service.User;
+using Jero.Core.SqlSugar;
 using OnceMi.AspNetCore.OSS;
-namespace Jero.Core.Service;
+namespace Jero.Core.Service.File;
 
 /// <summary>
 /// 系统文件存储提供者服务 🧩
@@ -84,7 +85,7 @@ public class SysFileProviderService : IDynamicApiController, ITransient
             throw Oops.Oh("存储桶名称不能为空").StatusCode(400);
 
         // 验证提供者类型
-        if (!Enum.TryParse<OSSProvider>(input.Provider, true, out _))
+        if (!System.Enum.TryParse<OSSProvider>(input.Provider, true, out _))
             throw Oops.Oh($"不支持的存储提供者类型: {input.Provider}").StatusCode(400);
 
         var isExist = await _sysFileProviderRep.AsQueryable()

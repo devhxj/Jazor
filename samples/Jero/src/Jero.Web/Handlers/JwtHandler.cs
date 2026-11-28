@@ -1,10 +1,14 @@
-﻿using Furion;
+﻿using Jero.Core.Const;
+using Jero.Core.Enum;
+using Jero.Core.Service.Cache;
+using Jero.Core.Service.Config;
+using Jero.Core.Service.Menu;
+using Jero.Core.SignatureAuth;
+using Furion;
 using Furion.Authorization;
 using Furion.DataEncryption;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
-using Jero.Core;
-using Jero.Core.Service;
 namespace Jero.Web.Handlers;
 
 public class JwtHandler : AppAuthorizeHandler
@@ -19,7 +23,7 @@ public class JwtHandler : AppAuthorizeHandler
     public override async Task HandleAsync(AuthorizationHandlerContext context, DefaultHttpContext httpContext)
     {
         var userId = context.User.FindFirst(ClaimConst.UserId)?.Value;
-        var token = httpContext.Request.Headers["Authorization"].ToString().Replace("Bearer ", "");
+        var token = httpContext.Request.Headers.Authorization.ToString().Replace("Bearer ", "");
 
         // 🛡️ 黑名单校验（包括用户和token）
         if (_sysCacheService.ExistKey($"{CacheConst.KeyBlacklist}{userId}") ||

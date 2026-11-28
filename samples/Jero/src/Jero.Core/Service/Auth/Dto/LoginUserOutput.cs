@@ -1,4 +1,6 @@
-namespace Jero.Core.Service;
+using Jero.Core.Utils;
+
+namespace Jero.Core.Service.Auth.Dto;
 
 /// <summary>
 /// 用户登录信息

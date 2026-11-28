@@ -1,4 +1,7 @@
-﻿namespace Jero.Core.Service;
+﻿using Jero.Core.Const;
+using Jero.Core.Service.Config;
+
+namespace Jero.Core.Service.Job;
 
 /// <summary>
 /// 作业执行监视器

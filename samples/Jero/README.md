@@ -6,17 +6,19 @@ Jero 是一个用 C# 开发的后台管理 SPA。ASP.NET Core、Furion 和 SqlSu
 
 在本仓库中打开 [src/Jero.slnx](src/Jero.slnx)，使用 [global.json](src/global.json) 指定的 .NET 11 SDK。将 **Jero.Web** 设为启动项目，选择 **Jero.Web** 配置后按 **F5**。默认地址为 `http://localhost:5095`。该示例直接引用当前仓库的 Jazor 和 Jolt 源码，首次构建需要还原 NuGet 和锁文件中指定的 npm 依赖。
 
-命令行从 `samples/Jero/src` 启动同一个开发配置：
+在 `samples/Jero/src` 运行以下命令，会启动同一个 Web 应用，并监听服务端 C# 修改。
 
 ```sh
-dotnet run --project Jero.Web/Jero.Web.csproj --launch-profile Jero.Web
+dotnet watch --project Jero.Web/Jero.Web.csproj --launch-profile Jero.Web
 ```
 
-Debug 构建会检查 `.jazor`，错误定位到组件中的行和列。开发宿主启动 Jolt 并代理 Vite 的 HTTP 请求和热更新。打开宿主地址即可同时调试页面和同源 `/api`。[启动配置](src/Jero.Web/Startup.cs)
+Debug 构建会检查 `.jazor`，错误定位到组件中的行和列。启动时 Jolt 复用输入与输出均匹配的组件。修改服务端 C# 方法体由 .NET 热更新，修改 `.jazor` 由 Jolt 和 Vite 更新页面。打开宿主地址即可同时调试页面和同源 `/api`。[启动配置](src/Jero.Web/Startup.cs)
 
 Jazor Emit 与 Jolt 共用项目下的 `.jazor/` 作为生成根。举例来说，`AppBootstrap` 声明的模块名是 `components/app-bootstrap.js`，磁盘文件是 `.jazor/components/app-bootstrap.js`，HTML 入口写 `src="/components/app-bootstrap.js"`。覆盖 MSBuild 的 `JazorDir` 即可改变磁盘位置，组件、C# 导入和 HTML 继续使用相同的模块路径。[模块声明](src/Jero.Web/Composition/AppBootstrap.cs) · [HTML 入口](src/Jero.Web/index.html)
 
 数据库连接及种子设置在 `Jero.Application/Configuration/Database.json`，默认使用 SQLite。首次开发启动会为缺失的 JWT 签名密钥和 SM2 密钥对生成本机值并保存在用户配置目录，重启后复用。
+
+复用旧的 SQLite 数据库时，内置作业按原作业 ID 匹配并同步类型信息。数据库里通过作业管理保存的 C# 脚本会在启动时重新编译。如果脚本引用了迁移前的 Jero 命名空间，请更新脚本后再启动。例如 `using Jero.Core;` 中用于引用 `SysUser` 的导入应改为 `using Jero.Core.Entity;`，全限定名 `Jero.Core.SysUser` 应改为 `Jero.Core.Entity.SysUser`。
 
 ## 目录和依赖
 

@@ -1,4 +1,4 @@
-namespace Jero.Core.Service;
+namespace Jero.Core.Service.Role.Dto;
 
 /// <summary>
 /// 角色列表输出参数

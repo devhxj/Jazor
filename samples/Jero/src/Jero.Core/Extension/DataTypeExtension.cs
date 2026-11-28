@@ -1,4 +1,4 @@
-namespace Jero.Core;
+namespace Jero.Core.Extension;
 
 /// <summary>
 /// 基本数据类型扩展（作为NewLife.Core的Utility的补充）

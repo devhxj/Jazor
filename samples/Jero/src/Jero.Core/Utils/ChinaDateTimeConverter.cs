@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace Jero.Core;
+namespace Jero.Core.Utils;
 
 /// <summary>
 /// JSON时间序列化 yyyy-MM-dd HH:mm:ss

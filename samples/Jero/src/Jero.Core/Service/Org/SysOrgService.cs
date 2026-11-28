@@ -1,4 +1,11 @@
-namespace Jero.Core.Service;
+using Jero.Core.Const;
+using Jero.Core.Service.Cache;
+using Jero.Core.Service.Org.Dto;
+using Jero.Core.Service.Role;
+using Jero.Core.Service.User;
+using Jero.Core.SqlSugar;
+
+namespace Jero.Core.Service.Org;
 
 /// <summary>
 /// 系统机构服务 🧩

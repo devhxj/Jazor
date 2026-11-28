@@ -1,6 +1,9 @@
+using Jero.Application.Modules.WorkWeixin.Proxy.Department.Dto;
+using Jero.Application.Modules.WorkWeixin.Proxy.Tag.Dto;
+using Jero.Application.Modules.WorkWeixin.Utils;
 using Furion.HttpRemote;
 
-namespace Jero.Application.Modules.WorkWeixin.Proxy;
+namespace Jero.Application.Modules.WorkWeixin.Proxy.Tag;
 
 /// <summary>
 /// 标签远程调用服务

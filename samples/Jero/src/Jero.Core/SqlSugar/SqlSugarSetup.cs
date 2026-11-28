@@ -1,9 +1,11 @@
-
-
-
+using Jero.Core.Cache;
+using Jero.Core.Const;
+using Jero.Core.Extension;
+using Jero.Core.Option;
+using Jero.Core.Utils;
 using Microsoft.Data.Sqlite;
-using DbType = SqlSugar.DbType;
-namespace Jero.Core;
+using DbType = global::SqlSugar.DbType;
+namespace Jero.Core.SqlSugar;
 
 public static class SqlSugarSetup
 {
@@ -16,8 +18,8 @@ public static class SqlSugarSetup
         set => _tenant = value;
     }
 
-    // 是否正在处理种子数据
-    private static bool _isHandlingSeedData = false;
+    // 仅当前初始化任务及其子任务跳过实体审计，其他宿主和请求仍执行正常的写入逻辑。
+    private static readonly AsyncLocal<bool> _isHandlingSeedData = new();
 
     /// <summary>
     /// SqlSugar 上下文初始化
@@ -33,7 +35,7 @@ public static class SqlSugarSetup
         SnowFlakeSingle.WorkId = snowIdOpt.WorkerId;
         StaticConfig.CustomSnowFlakeFunc = YitIdHelper.NextId;
         // 注册 MongoDb
-        InstanceFactory.CustomAssemblies = [typeof(SqlSugar.MongoDb.MongoDbProvider).Assembly];
+        InstanceFactory.CustomAssemblies = [typeof(global::SqlSugar.MongoDb.MongoDbProvider).Assembly];
         // 动态表达式 SqlFunc 支持，https://www.donet5.com/Home/Doc?typeId=2569
         StaticConfig.DynamicExpressionParserType = typeof(DynamicExpressionParser);
         StaticConfig.DynamicExpressionParsingConfig = new ParsingConfig
@@ -184,7 +186,7 @@ public static class SqlSugarSetup
         db.Aop.DataExecuting = (_, entityInfo) =>
         {
             // 若正在处理种子数据则直接返回
-            if (_isHandlingSeedData) return;
+            if (_isHandlingSeedData.Value) return;
 
             // 新增/插入
             if (entityInfo.OperationType == DataFilterType.InsertByObject)
@@ -600,24 +602,40 @@ public static class SqlSugarSetup
     private static void InitSeedData(SqlSugarScope db, DbConnectionConfig config)
     {
         var dbProvider = db.GetConnectionScope(config.ConfigId);
-        _isHandlingSeedData = true;
-
         Log.Information($"初始化种子数据 {config.DbType} - {config.ConfigId}");
         var seedDataTypes = GetSeedDataTypes(config);
 
         int count = 0, sum = seedDataTypes.Count;
-        // SQLite 的种子写入按 SeedData 顺序执行，避免初始化任务并发写入同一个数据库。
-        if (config.DbType == DbType.Sqlite)
+        var previous = _isHandlingSeedData.Value;
+        _isHandlingSeedData.Value = true;
+        try
         {
-            foreach (var seedType in seedDataTypes)
-                ApplySeed(seedType);
+            if (config.DbType == DbType.Sqlite)
+            {
+                // SQLite 单写入者。按种子依赖顺序共用一次提交，失败时整批回滚。
+                dbProvider.Ado.BeginTran();
+                try
+                {
+                    foreach (var seedType in seedDataTypes)
+                        ApplySeed(seedType);
+                    dbProvider.Ado.CommitTran();
+                }
+                catch
+                {
+                    dbProvider.Ado.RollbackTran();
+                    throw;
+                }
+            }
+            else
+            {
+                var tasks = seedDataTypes.Select(seedType => Task.Run(() => ApplySeed(seedType)));
+                Task.WhenAll(tasks).GetAwaiter().GetResult();
+            }
         }
-        else
+        finally
         {
-            var tasks = seedDataTypes.Select(seedType => Task.Run(() => ApplySeed(seedType)));
-            Task.WhenAll(tasks).GetAwaiter().GetResult();
+            _isHandlingSeedData.Value = previous;
         }
-        _isHandlingSeedData = false;
 
         void ApplySeed(Type seedType)
         {

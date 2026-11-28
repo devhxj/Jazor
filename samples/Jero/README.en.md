@@ -6,17 +6,19 @@ Jero is a C# administration SPA. ASP.NET Core, Furion, and SqlSugar provide the 
 
 Open [src/Jero.slnx](src/Jero.slnx) in Visual Studio using the .NET 11 SDK selected by [global.json](src/global.json). Set **Jero.Web** as the startup project, choose the **Jero.Web** launch profile, and press **F5**. The default address is `http://localhost:5095`. The sample references Jazor and Jolt from this checkout. Its first build restores NuGet packages and locked npm dependencies.
 
-To start the same profile from the command line, run this from `samples/Jero/src`.
+Run the following command from `samples/Jero/src` to start the same web application and watch for server-side C# changes.
 
 ```sh
-dotnet run --project Jero.Web/Jero.Web.csproj --launch-profile Jero.Web
+dotnet watch --project Jero.Web/Jero.Web.csproj --launch-profile Jero.Web
 ```
 
-Debug builds check `.jazor` files and report component errors with line and column numbers. In Development the host starts Jolt and proxies Vite HTTP requests and hot updates. Access both the SPA and the same-origin API through the web host. [Startup](src/Jero.Web/Startup.cs)
+Debug builds check `.jazor` files and report component errors with line and column numbers. On startup Jolt reuses components whose inputs and outputs match the build. .NET Hot Reload applies server-side method body edits. Jolt and Vite handle `.jazor` edits. Access both the SPA and the same-origin API through the web host. [Startup](src/Jero.Web/Startup.cs)
 
 Jazor Emit and Jolt share the project's `.jazor/` directory. For example, `AppBootstrap` declares the module `components/app-bootstrap.js`. The generated file is `.jazor/components/app-bootstrap.js`, and the HTML entry uses `src="/components/app-bootstrap.js"`. Setting the MSBuild property `JazorDir` moves the generated files. The same import paths work in components, C# and HTML. [Module declaration](src/Jero.Web/Composition/AppBootstrap.cs) · [HTML entry](src/Jero.Web/index.html)
 
 SQLite connection and seed settings live in `Jero.Application/Configuration/Database.json`. The first development start generates any missing JWT signing key and SM2 key pair and saves them in the developer's user profile for subsequent starts.
+
+When reusing an existing SQLite database, Jero matches built-in jobs by their existing job IDs and refreshes their type metadata. Jero recompiles C# job scripts saved in the database at startup. Update any scripts that reference moved Jero types before starting the upgraded app. For example, change `using Jero.Core;` to `using Jero.Core.Entity;` when importing `SysUser`, or change `Jero.Core.SysUser` to `Jero.Core.Entity.SysUser` in fully qualified references.
 
 ## Layout
 

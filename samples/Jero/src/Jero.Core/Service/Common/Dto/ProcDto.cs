@@ -1,9 +1,7 @@
-
-
-
+using Jero.Core.Const;
 using Magicodes.ExporterAndImporter.Core.Filters;
 using Magicodes.ExporterAndImporter.Core.Models;
-namespace Jero.Core.Service;
+namespace Jero.Core.Service.Common.Dto;
 
 /// <summary>
 /// 基础存储过程输入类

@@ -1,8 +1,8 @@
-using Jero.Application.Modules.ApprovalFlow.Service;
+using Jero.Application.Modules.ApprovalFlow.Service.SysApproval;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 
-namespace Jero.Application.Modules.ApprovalFlow;
+namespace Jero.Application.Modules.ApprovalFlow.Middleware;
 
 /// <summary>
 /// 扩展审批流中间件

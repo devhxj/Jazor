@@ -1,8 +1,5 @@
-
-
-
 using Aop.Api;
-namespace Jero.Core;
+namespace Jero.Core.Option;
 
 /// <summary>
 /// 支付宝支付配置选项

@@ -1,10 +1,8 @@
-
-
-
+using Jero.Core.Option;
 using NewLife.Caching.Queues;
 using System.Text.Json;
 using System.Threading.Channels;
-namespace Jero.Core;
+namespace Jero.Core.EventBus;
 
 /// <summary>
 /// Redis自定义事件源存储器

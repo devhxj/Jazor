@@ -1,4 +1,4 @@
-﻿namespace Jero.Core;
+﻿namespace Jero.Core.Utils;
 
 /// <summary>
 /// 主键Id输入参数

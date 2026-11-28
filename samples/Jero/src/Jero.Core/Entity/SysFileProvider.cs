@@ -1,7 +1,4 @@
-
-
-
-namespace Jero.Core;
+namespace Jero.Core.Entity;
 
 /// <summary>
 /// 系统文件存储提供者表

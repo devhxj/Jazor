@@ -1,4 +1,4 @@
-﻿namespace Jero.Core;
+﻿namespace Jero.Core.Attribute;
 
 /// <summary>
 /// 枚举值合规性校验特性
@@ -42,7 +42,7 @@ public class EnumAttribute : ValidationAttribute, ITransient
         if (value == null && Nullable.GetUnderlyingType(property.PropertyType) == null)
             return new ValidationResult($"提示：{ErrorMessage}|枚举值不能为 null！");
 
-        if (value != null && !Enum.IsDefined(propertyType, value))
+        if (value != null && !System.Enum.IsDefined(propertyType, value))
             return new ValidationResult($"提示：{ErrorMessage}|枚举值【{value}】不是有效的【{propertyType.Name}】枚举类型值！");
 
         return ValidationResult.Success;

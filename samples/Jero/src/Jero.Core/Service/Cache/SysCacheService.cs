@@ -1,9 +1,7 @@
-
-
-
+using Jero.Core.Option;
 using System.Text.Encodings.Web;
 using System.Text.Json;
-namespace Jero.Core.Service;
+namespace Jero.Core.Service.Cache;
 
 /// <summary>
 /// 系统缓存服务 🧩
@@ -48,7 +46,7 @@ public class SysCacheService : IDynamicApiController, ISingleton
     [DisplayName("获取缓存键名集合")]
     public List<string> GetKeyList()
     {
-        return _cacheProvider.Cache == Cache.Default
+        return _cacheProvider.Cache == NewLife.Caching.Cache.Default
             ? [.. _cacheProvider.Cache.Keys.Where(u => u.StartsWith(_cacheOptions.Prefix)).Select(u => u[_cacheOptions.Prefix.Length..]).OrderBy(u => u)]
             : [.. ((FullRedis)_cacheProvider.Cache).Search($"{_cacheOptions.Prefix}*", 0, int.MaxValue).Select(u => u[_cacheOptions.Prefix.Length..]).OrderBy(u => u)];
     }
@@ -217,7 +215,7 @@ public class SysCacheService : IDynamicApiController, ISingleton
     {
         _cacheProvider.Cache.Clear();
 
-        Cache.Default.Clear();
+        NewLife.Caching.Cache.Default.Clear();
     }
 
     /// <summary>
@@ -240,7 +238,7 @@ public class SysCacheService : IDynamicApiController, ISingleton
     [DisplayName("根据键名前缀删除缓存")]
     public int RemoveByPrefixKey(string prefixKey)
     {
-        var delKeys = _cacheProvider.Cache == Cache.Default
+        var delKeys = _cacheProvider.Cache == NewLife.Caching.Cache.Default
             ? _cacheProvider.Cache.Keys.Where(u => u.StartsWith($"{_cacheOptions.Prefix}{prefixKey}")).ToArray()
             : ((FullRedis)_cacheProvider.Cache).Search($"{_cacheOptions.Prefix}{prefixKey}*", 0, int.MaxValue).ToArray();
         return _cacheProvider.Cache.Remove(delKeys);
@@ -254,7 +252,7 @@ public class SysCacheService : IDynamicApiController, ISingleton
     [DisplayName("根据键名前缀获取键名集合")]
     public List<string> GetKeysByPrefixKey(string prefixKey)
     {
-        return _cacheProvider.Cache == Cache.Default
+        return _cacheProvider.Cache == NewLife.Caching.Cache.Default
             ? _cacheProvider.Cache.Keys.Where(u => u.StartsWith($"{_cacheOptions.Prefix}{prefixKey}")).Select(u => u[_cacheOptions.Prefix.Length..]).ToList()
             : ((FullRedis)_cacheProvider.Cache).Search($"{_cacheOptions.Prefix}{prefixKey}*", 0, int.MaxValue).Select(u => u[_cacheOptions.Prefix.Length..]).ToList();
     }
@@ -274,7 +272,7 @@ public class SysCacheService : IDynamicApiController, ISingleton
 
         var fullKey = $"{_cacheOptions.Prefix}{key}";
 
-        if (_cacheProvider.Cache == Cache.Default)
+        if (_cacheProvider.Cache == NewLife.Caching.Cache.Default)
             return _cacheProvider.Cache.Get<object>(fullKey);
 
         if (_cacheProvider.Cache is FullRedis redisCache)

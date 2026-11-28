@@ -1,4 +1,4 @@
-﻿namespace Jero.Core;
+﻿namespace Jero.Core.Extension;
 
 /// <summary>
 /// 数据集合拓展类

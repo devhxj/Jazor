@@ -1,6 +1,6 @@
+using Jero.Core.Entity;
+using Jero.Core.Service.Job;
 using System.Reflection;
-using Jero.Core;
-using Jero.Core.Service;
 using Xunit;
 
 namespace Jero.Test.Job;

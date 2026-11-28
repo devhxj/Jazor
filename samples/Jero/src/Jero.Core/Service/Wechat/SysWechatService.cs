@@ -1,4 +1,10 @@
-namespace Jero.Core.Service;
+using Jero.Core.Const;
+using Jero.Core.Service.Cache;
+using Jero.Core.Service.Config;
+using Jero.Core.Service.Wechat.Dto;
+using Jero.Core.SqlSugar;
+
+namespace Jero.Core.Service.Wechat;
 
 /// <summary>
 /// 微信公众号服务 🧩

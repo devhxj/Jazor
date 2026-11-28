@@ -1,8 +1,5 @@
-﻿
-
-
-using Microsoft.AspNetCore.Authentication;
-namespace Jero.Core;
+﻿using Microsoft.AspNetCore.Authentication;
+namespace Jero.Core.SignatureAuth;
 
 /// <summary>
 /// Signature 身份验证选项

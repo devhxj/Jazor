@@ -1,4 +1,6 @@
-﻿namespace Jero.Core.Service;
+﻿using Jero.Core.Service.Common.Dto;
+
+namespace Jero.Core.Service.Common;
 
 /// <summary>
 /// 系统存储过程服务 🧩

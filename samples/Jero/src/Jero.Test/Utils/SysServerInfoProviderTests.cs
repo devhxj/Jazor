@@ -1,4 +1,4 @@
-using Jero.Core.Service;
+using Jero.Core.Service.Server;
 using Xunit;
 
 namespace Jero.Test.Utils;

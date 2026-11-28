@@ -1,15 +1,11 @@
-namespace Jero.Core;
+namespace Jero.Core.Attribute;
 
 /// <summary>
 /// 自定义规范化结果特性
 /// </summary>
 [SuppressSniffer]
 [AttributeUsage(AttributeTargets.All, AllowMultiple = true, Inherited = true)]
-public class CustomUnifyResultAttribute : Attribute
+public class CustomUnifyResultAttribute(string name) : System.Attribute
 {
-    public string Name { get; set; } = string.Empty;
-    public CustomUnifyResultAttribute(string name)
-    {
-        Name = name;
-    }
+	public string Name { get; set; } = name;
 }

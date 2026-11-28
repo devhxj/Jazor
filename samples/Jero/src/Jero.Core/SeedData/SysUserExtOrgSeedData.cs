@@ -1,4 +1,6 @@
-﻿namespace Jero.Core;
+﻿using Jero.Core.SqlSugar;
+
+namespace Jero.Core.SeedData;
 
 /// <summary>
 /// 系统用户扩展机构表种子数据

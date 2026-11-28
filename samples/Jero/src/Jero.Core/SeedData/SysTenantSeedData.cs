@@ -1,4 +1,8 @@
-namespace Jero.Core;
+using Jero.Core.Const;
+using Jero.Core.Option;
+using Jero.Core.SqlSugar;
+
+namespace Jero.Core.SeedData;
 
 /// <summary>
 /// 系统租户表种子数据

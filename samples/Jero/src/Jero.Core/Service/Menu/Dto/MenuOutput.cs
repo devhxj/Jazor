@@ -1,4 +1,4 @@
-namespace Jero.Core.Service;
+namespace Jero.Core.Service.Menu.Dto;
 
 /// <summary>
 /// 系统菜单返回结果

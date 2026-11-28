@@ -1,4 +1,5 @@
-using Jero.Core;
+using Jero.Core.SeedData;
+using Jero.Core.Attribute;
 using Xunit;
 
 namespace Jero.Test.Utils;

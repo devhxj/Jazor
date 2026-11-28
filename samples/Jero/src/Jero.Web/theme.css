@@ -1,3 +1,5 @@
+/* 公开登录页也使用 Element Plus。先加载组件主题，再应用暗色变量和 Jero 的覆盖样式。 */
+@import "element-plus/dist/index.css";
 @import "element-plus/theme-chalk/dark/css-vars.css";
 
 /* Shared by public forms and the authenticated layout. Component-level variables

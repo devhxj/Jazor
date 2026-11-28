@@ -1,10 +1,10 @@
-namespace Jero.Core;
+namespace Jero.Core.Attribute;
 
 /// <summary>
 /// 属性字典配置
 /// </summary>
 [AttributeUsage(AttributeTargets.Property)]
-public class ImportDictAttribute : Attribute
+public class ImportDictAttribute : System.Attribute
 {
     /// <summary>
     /// 字典Code

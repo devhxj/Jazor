@@ -1,4 +1,4 @@
-namespace Jero.Core;
+namespace Jero.Core.Service.Message.Dto;
 
 public class MessageInput
 {

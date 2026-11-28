@@ -1,4 +1,4 @@
-﻿namespace Jero.Core.Service;
+﻿namespace Jero.Core.Service.Alipay;
 
 /// <summary>
 /// 支付宝支付错误码

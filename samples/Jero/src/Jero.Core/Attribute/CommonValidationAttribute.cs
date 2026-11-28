@@ -1,4 +1,4 @@
-﻿namespace Jero.Core;
+﻿namespace Jero.Core.Attribute;
 
 /// <summary>
 /// 通用接口参数验证特性类
@@ -7,7 +7,7 @@
 public class CommonValidationAttribute : ValidationAttribute
 {
     private readonly Dictionary<string, string> _conditions;
-    private static readonly Dictionary<string, Delegate> CompiledConditions = new();
+    private static readonly Dictionary<string, Delegate> CompiledConditions = [];
 
     /// <summary>
     /// </summary>
@@ -62,7 +62,7 @@ public class CommonValidationAttribute : ValidationAttribute
         return ValidationResult.Success;
     }
 
-    private Delegate CreateCondition(Type modelType, string expression)
+    private static Delegate CreateCondition(Type modelType, string expression)
     {
         try
         {

@@ -1,8 +1,10 @@
-
-
-
+using Jero.Core.Extension;
+using Jero.Core.Option;
+using Jero.Core.Service.LangText.Dto;
+using Jero.Core.SqlSugar;
+using Jero.Core.Utils;
 using System.Text.Json;
-namespace Jero.Core.Service;
+namespace Jero.Core.Service.LangText;
 
 /// <summary>
 /// 翻译服务 🧩

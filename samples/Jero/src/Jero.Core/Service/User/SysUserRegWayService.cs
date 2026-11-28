@@ -1,4 +1,9 @@
-﻿namespace Jero.Core.Service;
+﻿using Jero.Core.Extension;
+using Jero.Core.Service.User.Dto;
+using Jero.Core.SqlSugar;
+using Jero.Core.Utils;
+
+namespace Jero.Core.Service.User;
 
 /// <summary>
 /// 系统用户注册方案服务 🧩

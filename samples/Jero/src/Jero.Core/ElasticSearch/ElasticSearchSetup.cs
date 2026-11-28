@@ -1,6 +1,4 @@
-﻿
-
-
+﻿using Jero.Core.Option;
 using Elastic.Clients.Elasticsearch;
 namespace Jero.Core.ElasticSearch;
 

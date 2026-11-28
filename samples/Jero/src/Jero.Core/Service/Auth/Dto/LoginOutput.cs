@@ -1,4 +1,4 @@
-namespace Jero.Core.Service;
+namespace Jero.Core.Service.Auth.Dto;
 
 /// <summary>
 /// 用户登录结果

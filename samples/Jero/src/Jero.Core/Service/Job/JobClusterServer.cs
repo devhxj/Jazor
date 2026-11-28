@@ -1,4 +1,6 @@
-﻿namespace Jero.Core.Service;
+﻿using Jero.Core.SqlSugar;
+
+namespace Jero.Core.Service.Job;
 
 /// <summary>
 /// 作业集群控制

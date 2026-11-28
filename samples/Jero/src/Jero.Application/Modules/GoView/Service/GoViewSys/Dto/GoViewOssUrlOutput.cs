@@ -1,4 +1,4 @@
-namespace Jero.Application.Modules.GoView.Service;
+namespace Jero.Application.Modules.GoView.Service.GoViewSys.Dto;
 
 /// <summary>
 /// 获取 OSS 上传接口输出

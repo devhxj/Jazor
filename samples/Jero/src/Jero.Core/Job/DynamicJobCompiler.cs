@@ -1,4 +1,4 @@
-﻿namespace Jero.Core;
+﻿namespace Jero.Core.Job;
 
 /// <summary>
 /// 动态作业编译

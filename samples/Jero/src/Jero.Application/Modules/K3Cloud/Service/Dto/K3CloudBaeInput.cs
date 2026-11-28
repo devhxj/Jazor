@@ -1,6 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 
-namespace Jero.Application.Modules.K3Cloud.Service;
+namespace Jero.Application.Modules.K3Cloud.Service.Dto;
 
 /// <summary>
 /// ERP基础入参

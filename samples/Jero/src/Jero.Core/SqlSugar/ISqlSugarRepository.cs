@@ -1,4 +1,4 @@
-﻿namespace Jero.Core;
+﻿namespace Jero.Core.SqlSugar;
 
 /// <summary>
 /// 分表操作仓储接口

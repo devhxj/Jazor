@@ -1,16 +1,15 @@
-
-
-
+using Jero.Core.Const;
+using Jero.Core.Service.Cache;
 using System.Text.Json;
 using System.Security.Claims;
-namespace Jero.Core;
+namespace Jero.Core.Attribute;
 
 /// <summary>
 /// 防止重复请求过滤器特性(此特性使用了分布式锁，需确保系统支持分布式锁)
 /// </summary>
 [SuppressSniffer]
 [AttributeUsage(AttributeTargets.All, AllowMultiple = true, Inherited = true)]
-public class IdempotentAttribute : Attribute, IAsyncActionFilter
+public class IdempotentAttribute : System.Attribute, IAsyncActionFilter
 {
     /// <summary>
     /// 请求间隔时间/秒

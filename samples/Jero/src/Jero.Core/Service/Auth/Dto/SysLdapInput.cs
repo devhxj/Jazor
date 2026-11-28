@@ -1,4 +1,6 @@
-﻿namespace Jero.Core.Service;
+﻿using Jero.Core.Utils;
+
+namespace Jero.Core.Service.Auth.Dto;
 
 /// <summary>
 /// 系统域登录信息配置输入参数

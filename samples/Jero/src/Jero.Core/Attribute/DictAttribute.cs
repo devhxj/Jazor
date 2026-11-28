@@ -1,4 +1,6 @@
-namespace Jero.Core;
+using Jero.Core.Service.Dict;
+
+namespace Jero.Core.Attribute;
 
 /// <summary>
 /// 字典值合规性校验特性
@@ -83,7 +85,7 @@ public class DictAttribute : ValidationAttribute, ITransient
                 {
                     if (item == null && AllowNullValue) continue;
 
-                    if (!Enum.IsDefined(underlyingElementType, item!))
+                    if (!System.Enum.IsDefined(underlyingElementType, item!))
                         return new ValidationResult($"提示：{ErrorMessage}|枚举值【{item}】不是有效的【{underlyingElementType.Name}】枚举类型值！", [importHeaderName]);
                 }
                 return ValidationResult.Success;
@@ -112,7 +114,7 @@ public class DictAttribute : ValidationAttribute, ITransient
         // 枚举类型验证
         if (propertyType.IsEnum)
         {
-            if (!Enum.IsDefined(propertyType, value!)) return new ValidationResult($"提示：{ErrorMessage}|枚举值【{value}】不是有效的【{propertyType.Name}】枚举类型值！", [importHeaderName]);
+            if (!System.Enum.IsDefined(propertyType, value!)) return new ValidationResult($"提示：{ErrorMessage}|枚举值【{value}】不是有效的【{propertyType.Name}】枚举类型值！", [importHeaderName]);
             return ValidationResult.Success;
         }
 

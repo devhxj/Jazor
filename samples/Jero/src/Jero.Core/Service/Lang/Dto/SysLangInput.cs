@@ -1,4 +1,6 @@
-namespace Jero.Core;
+using Jero.Core.Utils;
+
+namespace Jero.Core.Service.Lang.Dto;
 
 /// <summary>
 /// 语言基础输入参数

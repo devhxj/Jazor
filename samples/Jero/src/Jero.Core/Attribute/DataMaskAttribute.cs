@@ -1,10 +1,10 @@
-﻿namespace Jero.Core;
+﻿namespace Jero.Core.Attribute;
 
 /// <summary>
 /// 数据脱敏特性（支持自定义脱敏位置和脱敏字符）
 /// </summary>
 [AttributeUsage(AttributeTargets.Property)]
-public class DataMaskAttribute : Attribute
+public class DataMaskAttribute : System.Attribute
 {
     /// <summary>
     /// 脱敏起始位置（从0开始）
@@ -28,10 +28,10 @@ public class DataMaskAttribute : Attribute
 
     public DataMaskAttribute(int startIndex, int length)
     {
-        if (startIndex < 0) throw new ArgumentOutOfRangeException(nameof(startIndex));
-        if (length <= 0) throw new ArgumentOutOfRangeException(nameof(length));
+		ArgumentOutOfRangeException.ThrowIfNegative(startIndex);
+		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(length);
 
-        StartIndex = startIndex;
+		StartIndex = startIndex;
         Length = length;
     }
 
@@ -46,8 +46,7 @@ public class DataMaskAttribute : Attribute
         var maskedLength = Math.Min(Length, input.Length - StartIndex);
         var maskStr = new string(MaskChar, KeepLength ? maskedLength : Math.Min(4, maskedLength));
 
-        return input.Substring(0, StartIndex) + maskStr +
-               (StartIndex + maskedLength < input.Length ?
-                   input.Substring(StartIndex + maskedLength) : "");
+        return string.Concat(input.AsSpan(0, StartIndex), maskStr, StartIndex + maskedLength < input.Length ?
+                   input[(StartIndex + maskedLength)..] : "");
     }
 }

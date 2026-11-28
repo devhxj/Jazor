@@ -1,6 +1,6 @@
 using Furion.ConfigurableOptions;
 
-namespace Jero.Application.Modules.ReZero;
+namespace Jero.Application.Modules.ReZero.Option;
 
 public sealed class ReZeroOptions : IConfigurableOptions
 {

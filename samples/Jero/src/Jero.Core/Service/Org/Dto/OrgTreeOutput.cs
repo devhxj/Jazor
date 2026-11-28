@@ -1,4 +1,4 @@
-namespace Jero.Core.Service;
+namespace Jero.Core.Service.Org.Dto;
 
 /// <summary>
 /// 机构树形输出

@@ -1,4 +1,4 @@
-﻿namespace Jero.Core;
+﻿namespace Jero.Core.EventBus;
 
 public class EventHandlerMonitor : IEventHandlerMonitor
 {

@@ -1,4 +1,6 @@
-namespace Jero.Application.Modules.GoView.Service;
+using Jero.Application.Modules.GoView.Enum;
+
+namespace Jero.Application.Modules.GoView.Service.GoViewPro.Dto;
 
 /// <summary>
 /// GoView 新增项目

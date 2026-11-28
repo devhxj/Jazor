@@ -4,9 +4,14 @@
 //
 // 不得利用本项目从事危害国家安全、扰乱社会秩序、侵犯他人合法权益等法律法规禁止的活动！任何基于本项目二次开发而产生的一切法律纠纷和责任，我们不承担任何责任！
 
+using Jero.Core.Const;
+using Jero.Core.Extension;
+using Jero.Core.Service.Config;
+using Jero.Core.Service.Region.Dto;
+using Jero.Core.SqlSugar;
 using NewLife.Http;
 using NewLife.Serialization;
-namespace Jero.Core.Service;
+namespace Jero.Core.Service.Region;
 
 /// <summary>
 /// 系统行政区域服务 🧩
@@ -356,7 +361,7 @@ public class SysRegionService : IDynamicApiController, ITransient
 
             // 按省份同步快速写入提升同步效率，全部一次性写入容易出现从统计局获取数据失败
             // 仅当数据量大于1000或非Oracle数据库时采用大数据量写入方式（SqlSugar官方已说明，数据量小于1000时，其性能不如普通插入, oracle此方法不支持事务）
-            if (list.Count > 1000 && _sysRegionRep.Context.CurrentConnectionConfig.DbType != SqlSugar.DbType.Oracle)
+            if (list.Count > 1000 && _sysRegionRep.Context.CurrentConnectionConfig.DbType != global::SqlSugar.DbType.Oracle)
             {
                 // 执行大数据量写入
                 try

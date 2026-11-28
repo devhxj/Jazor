@@ -1,10 +1,7 @@
-
-
-
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-namespace Jero.Core;
+namespace Jero.Core.Extension;
 
 /// <summary>
 /// 对象拓展

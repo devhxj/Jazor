@@ -1,4 +1,8 @@
-namespace Jero.Core;
+using Jero.Core.Extension;
+using Jero.Core.SqlSugar;
+using Jero.Core.Utils;
+
+namespace Jero.Core.SeedData;
 
 /// <summary>
 /// 系统角色菜单表种子数据

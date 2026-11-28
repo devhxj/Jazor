@@ -1,4 +1,7 @@
-namespace Jero.Application.Modules.ApprovalFlow;
+using Jero.Core.Enum;
+using Jero.Core.SqlSugar;
+
+namespace Jero.Application.Modules.ApprovalFlow.SeedData;
 
 /// <summary>
 /// 审批流程菜单表种子数据

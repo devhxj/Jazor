@@ -1,7 +1,4 @@
-
-
-
-global using Jero.Core;
+global using Jero.Core.Entity;
 global using Furion;
 global using Furion.DependencyInjection;
 global using Furion.DynamicApiController;

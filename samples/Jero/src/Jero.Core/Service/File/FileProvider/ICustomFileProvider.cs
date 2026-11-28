@@ -1,4 +1,4 @@
-﻿namespace Jero.Core.Service;
+﻿namespace Jero.Core.Service.File.FileProvider;
 
 /// <summary>
 /// 自定义文件提供器接口

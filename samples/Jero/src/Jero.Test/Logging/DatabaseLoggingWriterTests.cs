@@ -1,5 +1,5 @@
+using Jero.Core.Logging;
 using Xunit;
-using Jero.Core;
 using System.Text.Json;
 
 namespace Jero.Test.Logging;

@@ -1,8 +1,6 @@
-﻿
-
-
+﻿using Jero.Core.Option;
 using System.Security.Claims;
-namespace Jero.Core.Service;
+namespace Jero.Core.Service.APIJSON;
 
 /// <summary>
 /// 权限验证

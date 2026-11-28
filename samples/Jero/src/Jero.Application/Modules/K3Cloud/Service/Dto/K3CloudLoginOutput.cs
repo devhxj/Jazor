@@ -1,4 +1,4 @@
-namespace Jero.Application.Modules.K3Cloud.Service;
+namespace Jero.Application.Modules.K3Cloud.Service.Dto;
 
 public class K3CloudLoginOutput
 {

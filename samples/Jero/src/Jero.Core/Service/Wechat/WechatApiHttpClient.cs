@@ -1,8 +1,7 @@
+using Jero.Core.Option;
+using Jero.Core.Service.Cache;
 
-
-
-
-namespace Jero.Core.Service;
+namespace Jero.Core.Service.Wechat;
 
 /// <summary>
 /// 微信API客户端

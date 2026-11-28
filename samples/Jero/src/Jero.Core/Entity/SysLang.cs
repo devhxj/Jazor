@@ -1,4 +1,4 @@
-namespace Jero.Core;
+namespace Jero.Core.Entity;
 
 [SugarTable(null, "语言配置")]
 [SysTable]

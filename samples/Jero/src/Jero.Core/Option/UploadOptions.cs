@@ -1,8 +1,5 @@
-
-
-
 using OnceMi.AspNetCore.OSS;
-namespace Jero.Core;
+namespace Jero.Core.Option;
 
 /// <summary>
 /// 文件上传配置选项

@@ -1,4 +1,4 @@
-namespace Jero.Core;
+namespace Jero.Core.Option;
 
 public sealed class LocalizationSettingsOptions : IConfigurableOptions
 {

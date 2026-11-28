@@ -1,4 +1,4 @@
-﻿namespace Jero.Core;
+﻿namespace Jero.Core.Utils;
 
 /// <summary>
 /// 反射工具类
@@ -11,8 +11,8 @@ public static class ReflectionUtil
     /// <param name="field"></param>
     /// <typeparam name="T"></typeparam>
     /// <returns></returns>
-    public static T? GetDescriptionValue<T>(this FieldInfo field) where T : Attribute
-    {
+    public static T? GetDescriptionValue<T>(this FieldInfo field) where T : System.Attribute
+	{
         // 获取字段的指定特性，不包含继承中的特性
         object[] customAttributes = field.GetCustomAttributes(typeof(T), false);
 

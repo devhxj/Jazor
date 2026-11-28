@@ -1,3 +1,4 @@
+using Jero.Core.Option;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -6,7 +7,7 @@ using System.Text.Json.Nodes;
 
 using AspectCore.Extensions.Reflection;
 using System.Dynamic;
-namespace Jero.Core.Service;
+namespace Jero.Core.Service.APIJSON;
 
 /// <summary>
 ///
@@ -477,7 +478,7 @@ public class SelectTable : ISingleton
             {
                 // 字段名加引号，防止和SQL关键字冲突(mysql为反引号)
                 string qm = "\"";
-                if (tb.Context.CurrentConnectionConfig.DbType is SqlSugar.DbType.MySql)
+                if (tb.Context.CurrentConnectionConfig.DbType is global::SqlSugar.DbType.MySql)
                     qm = "`";
 
                 if (ziduan.Length > 1)

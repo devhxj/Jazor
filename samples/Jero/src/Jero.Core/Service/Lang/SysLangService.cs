@@ -1,4 +1,8 @@
-﻿namespace Jero.Core.Service;
+﻿using Jero.Core.Extension;
+using Jero.Core.Service.Lang.Dto;
+using Jero.Core.SqlSugar;
+
+namespace Jero.Core.Service.Lang;
 
 /// <summary>
 /// 语言服务 🧩

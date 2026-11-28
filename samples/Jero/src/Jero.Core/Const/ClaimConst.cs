@@ -1,4 +1,4 @@
-﻿namespace Jero.Core;
+﻿namespace Jero.Core.Const;
 
 /// <summary>
 /// Claim相关常量

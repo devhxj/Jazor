@@ -1,4 +1,11 @@
-namespace Jero.Core.Service;
+using Jero.Core.Const;
+using Jero.Core.Service.Cache;
+using Jero.Core.Service.Dict.Dto;
+using Jero.Core.Service.LangText;
+using Jero.Core.Service.User;
+using Jero.Core.SqlSugar;
+
+namespace Jero.Core.Service.Dict;
 
 /// <summary>
 /// 系统字典类型服务 🧩
