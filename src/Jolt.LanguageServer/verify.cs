@@ -1472,10 +1472,23 @@ async Task VerifySharedCSharpAsync()
     {
         textDocument = new { uri = sourceUri, version = 1, languageId = "csharp", text = integer },
     });
+    object ReplaceInOriginal(int start, int end, string replacement) => new
+    {
+        range = new { start = new { line = 0, character = start }, end = new { line = 0, character = end } },
+        text = replacement,
+    };
+    var signatureStart = integer.IndexOf("int Value", StringComparison.Ordinal);
+    var memberStart = integer.IndexOf("public static int", StringComparison.Ordinal);
     await Send("textDocument/didChange", new
     {
         textDocument = new { uri = sourceUri, version = 2 },
-        contentChanges = new[] { new { text } },
+        // VS Code forwards one edit's original ranges from the end of the document to the start.
+        contentChanges = new[]
+        {
+            ReplaceInOriginal(signatureStart, integer.IndexOf(" =>", StringComparison.Ordinal), "string Value(string argument = \"text\")"),
+            ReplaceInOriginal(memberStart, memberStart, "/* 🐈 */ "),
+            ReplaceInOriginal("namespace Contracts;".Length, "namespace Contracts; ".Length, "\r\n"),
+        },
     });
     await ExpectHoverAsync(2002, "string");
     await ExpectDefinitionAsync(2010, source, text);
@@ -1723,6 +1736,21 @@ async Task VerifyEditorAsync(JsonElement legend)
     }, 22);
     if (!ReadTokens(await Response(22)).SequenceEqual([(4, "Count", "field name")]))
         throw new InvalidOperationException("The semantic range returned tokens outside the requested author line.");
+
+    // Scrolling can leave only the closing tag visible. A range that cuts the name must omit it.
+    var closingStart = lines[2].IndexOf("EditorChild", StringComparison.Ordinal);
+    var closingEnd = closingStart + "EditorChild".Length;
+    foreach (var start in new[] { closingStart, closingStart + 1 })
+    {
+        await Send("textDocument/semanticTokens/range", new
+        {
+            textDocument = editorDocument,
+            range = new { start = new { line = 2, character = start }, end = new { line = 2, character = closingEnd } },
+        }, 220);
+        var actual = ReadTokens(await Response(220));
+        if (start == closingStart ? !actual.SequenceEqual([(2, "EditorChild", "class name")]) : actual.Count != 0)
+            throw new InvalidOperationException($"Incorrect closing tag tokens for columns {start}..{closingEnd}: {string.Join(", ", actual)}");
+    }
 
     await Send("textDocument/completion", new
     {

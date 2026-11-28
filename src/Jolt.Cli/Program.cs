@@ -29,10 +29,11 @@ try
     var stopOnStdinClose = false;
     using var externalDeclarations = args[0] == "dev" ? new JoltExternalDeclarations(project) : null;
     var devMetadata = externalDeclarations is null ? null : JoltProjectLoader.CreateDevMetadataProvider(externalDeclarations.Observe);
-    var devCompilation = devMetadata is null ? null : new JoltDevCompilation();
+    await using var devCompilation = devMetadata is null ? null : new JoltDevCompilation();
     IReadOnlyList<JoltSource>? previousDevSources = null;
     using var moduleRefresh = args[0] == "dev" && Environment.GetEnvironmentVariable("JOLT_DEVELOPMENT_CONFIGURATION") is { } configuration
         ? new JoltDevelopmentModules(project, generatedRoot, configuration) : null;
+    var initialHostedCompile = moduleRefresh is not null;
     string? serverEntry = null;
     if (args[0] is "build" or "library" && args.Length == index + 2 && args[index] == "--output")
     {
@@ -91,7 +92,8 @@ try
                     moduleRefresh.Changed = notify;
             }, port: port,
                 cancellationToken: stop.Token, reportError: ex => Console.Error.WriteLine(ex.Message),
-                basePath: Environment.GetEnvironmentVariable("JOLT_VITE_BASE")))
+                basePath: Environment.GetEnvironmentVariable("JOLT_VITE_BASE"),
+                onStarted: devCompilation!.WarmVerifiedBuild))
             {
                 Console.WriteLine(server.Origin);
                 await Task.Delay(Timeout.Infinite, stop.Token);
@@ -104,13 +106,24 @@ try
     async Task<bool> Compile(CancellationToken cancellationToken)
     {
         externalDeclarations?.Begin();
+        var fromBuild = initialHostedCompile;
+        initialHostedCompile = false;
         JoltWorkspace workspace;
         var loaded = false;
         try
         {
-            workspace = devMetadata is null
-                ? await JoltProjectLoader.LoadAsync(project, cancellationToken: cancellationToken)
-                : await JoltProjectLoader.LoadAsync(project, devMetadata, cancellationToken: cancellationToken, previousSources: previousDevSources);
+            // 新增 Compile 项、引用或定义由隔离构建解析，再交给组件绑定。
+            if (!fromBuild && moduleRefresh is not null && !await moduleRefresh.UpdateAsync(cancellationToken))
+                return false;
+            var aliasCache = Path.Combine(generatedRoot, "cache", "jolt", "npm-aliases.json");
+            var loadWorkspace = devMetadata is null
+                ? JoltProjectLoader.LoadAsync(project, aliasCache, cancellationToken)
+                : JoltProjectLoader.LoadAsync(project, devMetadata, cancellationToken: cancellationToken, previousSources: previousDevSources,
+                    aliasCache: aliasCache, projectInputs: moduleRefresh?.ProjectInputs);
+            // 首次建监听图只读 MSBuild 输入，可以和读取组件、npm 声明并行。
+            if (fromBuild)
+                await Task.WhenAll(loadWorkspace, moduleRefresh!.UpdateAsync(cancellationToken));
+            workspace = await loadWorkspace;
             if (devMetadata is not null)
                 previousDevSources = workspace.Sources;
             loaded = !workspace.Diagnostics.Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
@@ -119,13 +132,42 @@ try
         {
             externalDeclarations?.Complete(loaded);
         }
-        var result = await CompileModules(workspace, output, cancellationToken);
+        var options = workspace.Options with { VueSourceRootRelative = Path.GetRelativePath(output, project) };
+        if (HasErrors(workspace.Diagnostics))
+            return false;
+        // Vite 的配置或入口变动仍要重新打包；它们可以复用同一组已验证的组件与声明。
+        var commandBuild = args[0] is "build" or "bundle";
+        var inputs = commandBuild || moduleRefresh is not null
+            ? new JoltCompilationCache.Inputs(project, options.OptionsFingerprint(), workspace.Sources) : null;
+        var compilation = devCompilation;
+        if ((commandBuild || fromBuild) && inputs is not null &&
+            await JoltCompilationCache.ReadAsync(output, inputs, cancellationToken,
+                allowStaticEdit: commandBuild, restoreCurrent: fromBuild,
+                parseOptions: commandBuild ? JoltProjectCompiler.ProjectParseOptions(options) : null) is { } verified)
+        {
+            if (verified.IsCurrent)
+            {
+                if (fromBuild)
+                    compilation!.UseVerifiedBuild(workspace.Sources, options, verified.Result!);
+                Console.WriteLine("Reusing built Jolt components.");
+                return true;
+            }
+            compilation = new JoltDevCompilation();
+            compilation.UseVerifiedBuild(verified.Sources, options, verified.Result!);
+        }
+        var previous = compilation?.LastSuccessfulResult;
+        var result = await CompileModules(workspace, options, cancellationToken, compilation);
         if (result is null)
             return false;
-        if (moduleRefresh is not null && !await moduleRefresh.UpdateAsync(cancellationToken))
-            return false;
-        await JoltOutput.WriteAsync(project, output, result.Modules, cancellationToken, result.RouterModule);
-        Console.WriteLine($"Compiled {result.Modules.Count} component(s) to {output}");
+        await JoltOutput.WriteAsync(project, output, result.Modules, cancellationToken, result.RouterModule,
+            result.Diagnostics.Count == 0 ? inputs : null);
+        if (previous is null)
+            Console.WriteLine($"Compiled {result.Modules.Count} component(s) to {output}");
+        else
+        {
+            var compiled = result.Modules.Except(previous.Modules, ReferenceEqualityComparer.Instance).Count();
+            Console.WriteLine($"Compiled {compiled} of {result.Modules.Count} component(s) to {output}");
+        }
         return true;
     }
 
@@ -134,11 +176,13 @@ try
         var manifest = await JoltLibrary.ReadManifestAsync(project, cancellationToken);
         await JoltViteToolchain.RestoreAsync(project, cancellationToken: cancellationToken);
         var workspace = await JoltProjectLoader.LoadAsync(project, cancellationToken: cancellationToken);
+        if (HasErrors(workspace.Diagnostics))
+            return false;
         var temporary = Path.Combine(generatedRoot, "library-" + Guid.NewGuid().ToString("N"));
         var generated = Path.Combine(temporary, "generated");
         try
         {
-            var result = await CompileModules(workspace, generated, cancellationToken);
+            var result = await CompileModules(workspace, workspace.Options with { VueSourceRootRelative = Path.GetRelativePath(generated, project) }, cancellationToken);
             if (result is null)
                 return false;
             var modules = result.Modules;
@@ -162,14 +206,12 @@ try
         }
     }
 
-    async Task<JoltCompileResult?> CompileModules(JoltWorkspace workspace, string outputDirectory, CancellationToken cancellationToken)
+    async Task<JoltCompileResult?> CompileModules(JoltWorkspace workspace, JoltCompileOptions options,
+        CancellationToken cancellationToken, JoltDevCompilation? compilation = null)
     {
-        if (HasErrors(workspace.Diagnostics))
-            return null;
-        var options = workspace.Options with { VueSourceRootRelative = Path.GetRelativePath(outputDirectory, project) };
-        var result = devCompilation is null
+        var result = compilation is null
             ? await JoltProjectCompiler.CompileAsync(workspace.Sources, options, cancellationToken)
-            : await devCompilation.CompileAsync(workspace.Sources, options, cancellationToken);
+            : await compilation.CompileAsync(workspace.Sources, options, cancellationToken);
         return HasErrors(result.Diagnostics) ? null : result;
     }
 }

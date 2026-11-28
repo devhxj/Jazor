@@ -18,7 +18,11 @@ public sealed partial class NpmValueMetadataProvider(string? storeDirectory = nu
         _engineCacheDirectory = engineCacheDirectory;
         _defaultStoreOwner = defaultStoreOwner;
     }
-    internal static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    internal static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        // TS 类型节点只有少数分支有值。缺省的可选字段在读取快照时仍还原为 null。
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+    };
     internal static readonly ConcurrentDictionary<string, SemaphoreSlim> ProjectGates = new();
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> ToolGates = new();
     private static readonly ConcurrentDictionary<(Type Owner, string Prefix), string> ToolVersions = new();
@@ -202,7 +206,7 @@ public sealed partial class NpmValueMetadataProvider(string? storeDirectory = nu
             // Only a recognized Composer with static message literals needs Intlify.
             var tools = await RestoreToolsAsync(store, cancellationToken, typeof(NpmValueMetadataProvider), "locale.");
             json = await RunMetadataAsync(project, "metadata.mjs", [.. arguments, Path.Combine(tools, "package.json")], cancellationToken);
-            metadata = JsonSerializer.Deserialize<ValueSnapshot>(json, JsonOptions)!;
+            metadata = JsonSerializer.Deserialize<ValueSnapshot>(json, JsonOptions)! with { UsesLocaleTool = true };
         }
         if (metadata.Value is { } valueWithVariants)
             metadata = metadata with { Value = RemoveCollidingVariants(valueWithVariants, metadata.Exports!) };
@@ -429,7 +433,7 @@ public sealed partial class NpmValueMetadataProvider(string? storeDirectory = nu
 
     private sealed record ValueSnapshot(NpmValueExport? Value, IReadOnlyList<NpmValueExport>? Values,
         IReadOnlyList<string>? Exports, string[] Inputs, Dictionary<string, string>? Errors, string? ModulePath,
-        Dictionary<string, string>? Realpaths, bool NeedsLocaleTool = false) : IQuerySnapshot
+        Dictionary<string, string>? Realpaths, bool NeedsLocaleTool = false, bool UsesLocaleTool = false) : IQuerySnapshot
     {
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public Dictionary<string, string?>? ObservedInputs { get; set; }

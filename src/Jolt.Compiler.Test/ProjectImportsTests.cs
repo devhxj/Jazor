@@ -456,17 +456,68 @@ public sealed class ProjectImportsTests
             var analysis = JoltProjectCompiler.Analyze(workspace.Sources, workspace.Options);
             Assert.IsEmpty(analysis.Diagnostics, string.Join(Environment.NewLine, analysis.Diagnostics));
 
-            const string invalid = "<p>@Text.Title(\"ok\") @Text.Unsupported(1) @Text.Unsupported(2)</p>";
-            var unsupported = await JoltProjectLoader.LoadAsync(root.FullName, provider, new Dictionary<string, string> { [page] = invalid });
+            var devProvider = JoltProjectLoader.CreateDevMetadataProvider(_ => { });
+            var otherPage = Path.Combine(root.FullName, "Other.jazor");
+            await File.WriteAllTextAsync(otherPage, "<p>Original text</p>");
+            var beforeEdit = await JoltProjectLoader.LoadSourcesAsync(root.FullName, null, CancellationToken.None);
+            var aliasCache = Path.Combine(root.FullName, ".jazor", "cache", "jolt", "npm-aliases.json");
+            await CheckDevExports(beforeEdit, "title", "default", "theme");
+            var afterEdit = await JoltProjectLoader.LoadSourcesAsync(root.FullName,
+                new Dictionary<string, string> { [otherPage] = "<p>Edited text</p>" }, CancellationToken.None);
+            await CheckDevExports(afterEdit, "title", "default", "theme");
+            var missing = await CheckDevExports(afterEdit with { Packages = ["value-fixture/text"] },
+                "title", "default");
+            Assert.AreEqual("JOLT1001", missing.Diagnostics.Single().Id);
+            StringAssert.Contains(missing.Diagnostics.Single().GetMessage(), "Npm.ValueFixture.Editor.EditorApiJs");
+            await CheckDevExports(afterEdit, "title", "default", "theme");
+
+            async Task<JoltWorkspace> CheckDevExports(JoltWorkspace inputs, params string[] expected)
+            {
+                var loaded = await JoltProjectLoader.LoadNpmAsync(root.FullName, inputs, devProvider, CancellationToken.None, aliasCache: aliasCache);
+                CollectionAssert.AreEquivalent(expected, loaded.Options.NpmValues.Select(value => value.ExportName).ToArray());
+                if (expected.Length == 3)
+                    Assert.IsEmpty(loaded.Diagnostics, string.Join(Environment.NewLine, loaded.Diagnostics));
+                return loaded;
+            }
+
+            await File.WriteAllTextAsync(Path.Combine(pages.FullName, "LoginCard.jazor"), """
+                <p>@Title</p>
+                @code { [Parameter] public string Title { get; set; } = ""; }
+                """);
+            const string invalid = """
+                <LoginCard Title="Login"><p>Original @Text.Title("ok") @Text.Unsupported(1) @Text.Unsupported(2)</p></LoginCard>
+                """;
+            var overlay = new Dictionary<string, string> { [page] = invalid };
+            var first = await JoltProjectLoader.LoadAsync(root.FullName, provider, overlay, aliasCache: aliasCache);
+            var previousWrite = File.GetLastWriteTimeUtc(aliasCache).AddDays(-1);
+            File.SetLastWriteTimeUtc(aliasCache, previousWrite);
+            previousWrite = File.GetLastWriteTimeUtc(aliasCache);
+            // 新 provider 重用磁盘缓存。标题和正文的长度变化都应重定位后续诊断。
+            var literalEdit = invalid.Replace("Title=\"Login\"", "Title=\"Sign in to Jero\"", StringComparison.Ordinal)
+                .Replace("Original ", "Edited heading\n", StringComparison.Ordinal);
+            var reopened = new NpmVueMetadataProvider(Path.Combine(root.FullName, ".pnpm-store"), engineCache);
+            var unsupported = await JoltProjectLoader.LoadAsync(root.FullName, reopened,
+                new Dictionary<string, string> { [page] = literalEdit }, aliasCache: aliasCache);
+            Assert.AreEqual(previousWrite, File.GetLastWriteTimeUtc(aliasCache));
+            Assert.AreEqual(first.Diagnostics.Count, unsupported.Diagnostics.Count);
             Assert.IsTrue(unsupported.Options.NpmValues.Any(value => value.ExportName == "title"));
-            Assert.AreEqual(2, unsupported.Diagnostics.Select(item => item.Location.SourceSpan).Distinct().Count());
+            var firstAccess = literalEdit.IndexOf("Unsupported", StringComparison.Ordinal);
+            var secondAccess = literalEdit.IndexOf("Unsupported", firstAccess + 1, StringComparison.Ordinal);
+            CollectionAssert.AreEqual(new[] { firstAccess, secondAccess },
+                unsupported.Diagnostics.Select(item => item.Location.SourceSpan.Start).Order().ToArray());
             foreach (var diagnostic in unsupported.Diagnostics)
             {
                 Assert.AreEqual("JOLT1001", diagnostic.Id);
                 Assert.AreEqual("Pages/Page.jazor", diagnostic.Location.GetMappedLineSpan().Path);
-                Assert.AreEqual("Unsupported", invalid.Substring(diagnostic.Location.SourceSpan.Start, diagnostic.Location.SourceSpan.Length));
+                Assert.AreEqual(1, diagnostic.Location.GetMappedLineSpan().StartLinePosition.Line);
+                Assert.AreEqual("Unsupported", literalEdit.Substring(diagnostic.Location.SourceSpan.Start, diagnostic.Location.SourceSpan.Length));
                 StringAssert.Contains(diagnostic.GetMessage(), "unsupported");
             }
+            var expressionEdit = literalEdit.Replace("Title=\"Sign in to Jero\"", "Title=\"@Text.Unsupported(0)\"", StringComparison.Ordinal);
+            var rebound = await JoltProjectLoader.LoadAsync(root.FullName, reopened,
+                new Dictionary<string, string> { [page] = expressionEdit }, aliasCache: aliasCache);
+            Assert.AreNotEqual(previousWrite, File.GetLastWriteTimeUtc(aliasCache));
+            Assert.AreEqual(3, rebound.Diagnostics.Count);
         }
         finally
         {

@@ -472,7 +472,7 @@ public sealed class ClrRuntimeCatalogReaderTests
             .ToArray();
     }
 
-    private static string FindEcmascriptManifest()
+    internal static string FindEcmascriptManifest()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
         while (directory is not null)

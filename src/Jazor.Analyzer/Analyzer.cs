@@ -587,19 +587,12 @@ public partial class Analyzer : DiagnosticAnalyzer
 
 	private void CheckDirectType(Action<Diagnostic> report, ITypeSymbol typeSymbol, Location location)
 	{
-		if (ImportedLibraries?.ContainsType(typeSymbol) == true) return;
-		var fullName = typeSymbol.OriginalDefinition.ToDisplayString(Format.NameFormat);
-		if (IsWhiteListedType(typeSymbol))
+		// 普通 DLL 的实现按需恢复。已由源码、宿主或白名单支持的类型无需启动整次导入分析。
+		if (IsSourceOrHostType(typeSymbol) || IsWhiteListedType(typeSymbol) ||
+			StructuralRecordSupport.IsStructuralRecordType(typeSymbol) || IsLibraryComponent(typeSymbol) ||
+			ImportedLibraries?.ContainsType(typeSymbol) == true)
 			return;
-
-		if (StructuralRecordSupport.IsStructuralRecordType(typeSymbol))
-			return;
-
-		if (IsLibraryComponent(typeSymbol))
-			return;
-
-		if (!IsSourceOrHostType(typeSymbol.OriginalDefinition))
-			report(Diagnostic.Create(Rule, location, fullName));
+		report(Diagnostic.Create(Rule, location, typeSymbol.ToDisplayString(Format.NameFormat)));
 	}
 
 	private void CheckMethodSignature(Action<Diagnostic> report, IMethodSymbol method, Location location)
@@ -727,14 +720,12 @@ public partial class Analyzer : DiagnosticAnalyzer
 					var location = creation.Syntax.GetLocation();
 					CheckType(ctx.ReportDiagnostic, type, location);
 					// 特性和[ECMAScript]标注类型不需要检查
-					if (!IsAttribute(type) && !StructuralRecordSupport.IsStructuralRecordType(type) && !IsSourceOrHostType(type) && ImportedLibraries?.ContainsMember(creation.Constructor!) != true)
+					if (creation.Constructor is { } constructor && !IsAttribute(type) &&
+						!StructuralRecordSupport.IsStructuralRecordType(type) && !IsSourceOrHostType(type) &&
+						!IsWhiteListedMember(constructor) && ImportedLibraries?.ContainsMember(constructor) != true)
 					{
-						// 添加构造函数检查
-						var ctorKey = creation.Constructor!.OriginalDefinition.ToDisplayString(Format.NameFormat);
-						if (!IsWhiteListedMember(creation.Constructor))
-							ctx.ReportDiagnostic(Diagnostic.Create(Rule,
-								location,
-								ctorKey));
+						ctx.ReportDiagnostic(Diagnostic.Create(Rule, location,
+							constructor.OriginalDefinition.ToDisplayString(Format.NameFormat)));
 					}
 				}
 				break;
@@ -764,7 +755,8 @@ public partial class Analyzer : DiagnosticAnalyzer
 					// A mapped invocation owns its JavaScript result shape. Its C# return type may only
 					// carry compiler protocol metadata (for example Task.Yield's YieldAwaitable), so it
 					// must not be diagnosed as an independently materialized runtime type.
-					if (!IsWhiteListedMember(invocation.TargetMethod))
+					var isMapped = IsWhiteListedMember(invocation.TargetMethod);
+					if (!isMapped)
 						CheckType(ctx.ReportDiagnostic, invocation.Type, invocation.Syntax.GetLocation());
 					// 检查 Instance 是否是委托类型（适用于 myDelegate() 或 event?.Invoke()）
 					if (invocation.Instance?.Type?.TypeKind == TypeKind.Delegate)
@@ -803,7 +795,7 @@ public partial class Analyzer : DiagnosticAnalyzer
 					}
 
 					if (IsRenderTreeBuilderEventModifier(invocation.TargetMethod) ||
-						IsWhiteListedMember(invocation.TargetMethod))
+						isMapped)
 						return;
 
 					if (IsSourceOrHostType(invocation.TargetMethod.ContainingType) || ImportedLibraries?.ContainsMember(invocation.TargetMethod) == true)
@@ -854,8 +846,8 @@ public partial class Analyzer : DiagnosticAnalyzer
 					// 枚举字段、特性、白名单内不检查
 					if (operation.Field.ContainingType.TypeKind == TypeKind.Enum ||
 						StructuralRecordSupport.IsStructuralRecordMember(operation.Field) ||
-						IsSourceOrHostType(operation.Field.ContainingType) || ImportedLibraries?.ContainsMember(operation.Field) == true ||
-						IsWhiteListedMember(operation.Field))
+						IsSourceOrHostType(operation.Field.ContainingType) || IsWhiteListedMember(operation.Field) ||
+						ImportedLibraries?.ContainsMember(operation.Field) == true)
 						return;
 
 					ctx.ReportDiagnostic(Diagnostic.Create(Rule,
@@ -892,8 +884,8 @@ public partial class Analyzer : DiagnosticAnalyzer
 					// 匿名类型、特性、白名单内不检查
 					if (operation.Property.ContainingType.IsAnonymousType ||
 						StructuralRecordSupport.IsStructuralRecordMember(operation.Property) ||
-						IsSourceOrHostType(operation.Property.ContainingType) || ImportedLibraries?.ContainsMember(operation.Property) == true ||
-						IsWhiteListedProperty(operation))
+						IsSourceOrHostType(operation.Property.ContainingType) || IsWhiteListedProperty(operation) ||
+						ImportedLibraries?.ContainsMember(operation.Property) == true)
 						return;
 
 					ctx.ReportDiagnostic(Diagnostic.Create(Rule,

@@ -14,9 +14,8 @@ internal sealed partial class Projection
         }
         // Open bags have no statically known keys. EmitProperties still checks
         // required component props against the explicit attributes.
-        string method = IntrinsicPrefix + Intrinsics.Count;
         int start = _code.Length;
-        Call(new(IntrinsicKind.Attributes, expression.CodeSpan), "object", "global::ECMAScript.Vue.VueProps bag");
+        var method = Call(new(IntrinsicKind.Attributes, expression.CodeSpan), "object", "global::ECMAScript.Vue.VueProps bag", hasOverloads: true);
         _methods.Add($"private static object {method}(global::ECMAScript.Vue.VueAttributeBag bag) => throw new global::System.NotImplementedException();\n");
         Copy(expression.CodeSpan);
         _anchors.Add((TextSpan.FromBounds(start, _code.Length), expression.CodeSpan));

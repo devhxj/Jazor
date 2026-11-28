@@ -44,7 +44,12 @@ if (args is ["--jolt-debug", var debugJolt, var debugBrowser])
     await VerifyJoltDebugAsync(repoRoot, temporaryRoot, Path.GetFullPath(debugJolt, repoRoot), Path.GetFullPath(debugBrowser, repoRoot));
     return;
 }
-throw new ArgumentException("Usage: verify-development-hmr.cs --jolt-force-stop <feed> <version> | --jolt-proxy <jolt> <chromium> <feed> <version> | --jolt-debug <jolt> <chromium>");
+if (args is ["--jolt-inputs", var inputsJolt])
+{
+    await VerifyJoltDebugAsync(repoRoot, temporaryRoot, Path.GetFullPath(inputsJolt, repoRoot), null);
+    return;
+}
+throw new ArgumentException("Usage: verify-development-hmr.cs --jolt-force-stop <feed> <version> | --jolt-proxy <jolt> <chromium> <feed> <version> | --jolt-debug <jolt> <chromium> | --jolt-inputs <jolt>");
 
 static async Task VerifyJoltForceStopAsync(string repo, string temporaryRoot, string feed, string version)
 {
@@ -494,8 +499,8 @@ static async Task VerifyJoltProxyAsync(string repo, string temporaryRoot, string
                 } }]
             });
             """, token);
-        await File.WriteAllTextAsync(Path.Combine(frontend, "lazy-proof.js"),
-            "export const message = 'from the lazy chunk';", token);
+        var lazySource = Path.Combine(frontend, "lazy-proof.mts");
+        await File.WriteAllTextAsync(lazySource, "export const message: string = 'first build';", token);
         await File.AppendAllTextAsync(Path.Combine(frontend, "main.js"), """
 
             const load = document.createElement('button');
@@ -503,7 +508,7 @@ static async Task VerifyJoltProxyAsync(string repo, string temporaryRoot, string
             load.textContent = 'Load optional module';
             document.body.append(load);
             load.onclick = async () => {
-                const { message } = await import('./lazy-proof.js');
+                const { message } = await import('./lazy-proof.mts');
                 load.textContent = message;
             };
             """, token);
@@ -511,6 +516,11 @@ static async Task VerifyJoltProxyAsync(string repo, string temporaryRoot, string
         await RunAsync(project, "dotnet", "publish", csproj, "--nologo", "-o", publish);
         if (!(await File.ReadAllLinesAsync(buildLog, token)).SequenceEqual(["build"]))
             throw new InvalidOperationException("Expected dotnet publish to run exactly one Vite build.");
+        // 只有 .mts 输入变化时再次发布，浏览器必须加载更新后的延迟模块。
+        await File.WriteAllTextAsync(lazySource, "export const message: string = 'from the lazy chunk';", token);
+        await RunAsync(project, "dotnet", "publish", csproj, "--nologo", "--no-restore", "-o", publish);
+        if (!(await File.ReadAllLinesAsync(buildLog, token)).SequenceEqual(["build", "build"]))
+            throw new InvalidOperationException("Editing only the .mts source must rebuild the published bundle once.");
         var dist = Path.Combine(publish, "wwwroot");
         var expected = Directory.EnumerateFiles(Path.Combine(frontend, ".jazor", "dist"), "*", SearchOption.AllDirectories)
             .Select(path => Path.GetRelativePath(Path.Combine(frontend, ".jazor", "dist"), path)).ToHashSet(StringComparer.Ordinal);
@@ -536,7 +546,7 @@ static async Task VerifyJoltProxyAsync(string repo, string temporaryRoot, string
         {
             await StopProcessAsync(server);
         }
-        Console.WriteLine("One Vite build produced the published SPA. Chromium clicked the counter and loaded the lazy chunk on demand.");
+        Console.WriteLine("Each publish ran Vite once. Chromium clicked the counter and loaded the edited .mts lazy chunk on demand.");
     }
 
     Task VerifyBrowserAsync() => RunAsync(root, "dotnet", "run", "--file", Path.Combine(sample, "verify-browser.cs"), "--",
@@ -615,7 +625,7 @@ static async Task VerifyJoltProxyAsync(string repo, string temporaryRoot, string
     }
 }
 
-static async Task VerifyJoltDebugAsync(string repo, string temporaryRoot, string jolt, string chromium)
+static async Task VerifyJoltDebugAsync(string repo, string temporaryRoot, string jolt, string? chromium)
 {
     var root = Directory.CreateDirectory(Path.Combine(temporaryRoot, "debug-" + Guid.NewGuid().ToString("N"))).FullName;
     var sample = Path.Combine(repo, "samples", "Jolt.AspNetCore");
@@ -636,12 +646,25 @@ static async Task VerifyJoltDebugAsync(string repo, string temporaryRoot, string
         }
         """;
     await File.WriteAllTextAsync(module, original);
+    var retired = Path.Combine(root, "RetiredStep.cs");
+    await File.WriteAllTextAsync(retired, """
+        [ECMAScript.ECMAScriptModule("retired-step.js")]
+        public static class RetiredStep { public static int Value() => 1; }
+        """);
     var helper = Path.Combine(Directory.CreateDirectory(Path.Combine(root, "Logic")).FullName, "IncrementStep.Local.cs");
     const string helperSource = "public static partial class IncrementStep { private static int Local() => 1; }";
     await File.WriteAllTextAsync(helper, helperSource);
     var component = Path.Combine(root, "Counter.jazor");
     var source = (await File.ReadAllTextAsync(component)).Replace("Count++;", "Count += IncrementStep.Value();", StringComparison.Ordinal);
     await File.WriteAllTextAsync(component, source);
+    await File.WriteAllTextAsync(Path.Combine(root, "SidePanel.jazor"), """
+        <aside>@Matches</aside>
+        <style scoped>aside { color: green; }</style>
+        @code {
+            [Parameter] public string Label { get; set; } = "";
+            private bool Matches => Label.StartsWith("panel", StringComparison.OrdinalIgnoreCase);
+        }
+        """);
     var sourceLine = Array.FindIndex(source.ReplaceLineEndings("\n").Split('\n'), line => line.Contains("Count += ", StringComparison.Ordinal));
     var host = new Uri($"http://127.0.0.1:{AllocateLoopbackPort()}/");
     var vitePort = AllocateLoopbackPort();
@@ -678,24 +701,56 @@ static async Task VerifyJoltDebugAsync(string repo, string temporaryRoot, string
         {{analyzer}}
         </Project>
         """);
+    var featureDirectory = Directory.CreateDirectory(root + "-configuration").FullName;
+    var feature = Path.Combine(featureDirectory, "Feature.props");
+    var featureValue = Path.Combine(featureDirectory, "FeatureValue.targets");
+    await File.WriteAllTextAsync(feature, """<Project><Import Project="FeatureValue.targets" /></Project>""");
+    await File.WriteAllTextAsync(featureValue, "<Project />");
+    await File.WriteAllTextAsync(Path.Combine(root, "ConfiguredValue.cs"), """
+        using ECMAScript;
+        [ECMAScriptModule("configured-value.js")]
+        public static class ConfiguredValue {
+            public static string Value() =>
+        #if JOLT_IMPORTED_FEATURE
+                "Enabled configuration";
+        #else
+                "Disabled configuration";
+        #endif
+        }
+        """);
     var project = Path.Combine(root, "DebugFixture.csproj");
     await File.WriteAllTextAsync(project, $$"""
         <Project Sdk="Microsoft.NET.Sdk.Web">
           <Import Project="{{sourceRoot}}Jazor/build/Jazor.props" />
+          <Import Project="{{feature}}" />
           <PropertyGroup>
             <TargetFramework>net11.0</TargetFramework>
             <ImplicitUsings>enable</ImplicitUsings>
             <_JazorVueProject>true</_JazorVueProject>
+            <_JoltHost>{{System.Security.SecurityElement.Escape(jolt)}}</_JoltHost>
             <DefaultItemExcludes>$(DefaultItemExcludes);node_modules/**;.jazor/**</DefaultItemExcludes>
           </PropertyGroup>
           <ItemGroup>
-            <AssemblyMetadata Include="JoltHost" Value="{{System.Security.SecurityElement.Escape(jolt)}}" />
             <ProjectReference Include="{{referencedProject}}" />
             <ProjectReference Include="{{sourceRoot}}Jazor.AspNetCore.Dev/Jazor.AspNetCore.Dev.csproj" />
             <ProjectReference Include="{{sourceRoot}}Jazor.Emit/Jazor.Emit.csproj" ReferenceOutputAssembly="false" />
           </ItemGroup>
         {{analyzer}}
           <Import Project="{{sourceRoot}}Jazor/build/Jazor.targets" />
+          <Target Name="SimulateFailedModuleBuild" BeforeTargets="CoreCompile"
+                  Condition="'$(_JoltRefreshModules)' == 'true' and Exists('.jazor/fail-refresh')">
+            <WriteLinesToFile File=".jazor/refresh-failed" Lines="attempted" Overwrite="true" />
+            <Error Text="Expected transient failure in HMR verification." />
+          </Target>
+          <Target Name="VerifyWatchListTemp" BeforeTargets="GenerateWatchList">
+            <Error Condition="!Exists('$(ProjectAssetsFile)')"
+                   Text="The watch query could not see the restored host inputs at $(ProjectAssetsFile)." />
+            <!-- 验证 SDK 实际选中的临时文件。测试宿主的 TEMP 本身可写，不能用它掩盖 F5 回归。 -->
+            <FindUnderPath Path="$(_JazorGeneratedRoot)" Files="$(_DotNetWatchListFile)">
+              <Output TaskParameter="InPath" ItemName="_FixtureLocalWatchList" />
+            </FindUnderPath>
+            <Error Condition="'@(_FixtureLocalWatchList)' == ''" Text="MSBuild wrote its watch list outside the generated root: $(_DotNetWatchListFile)" />
+          </Target>
         </Project>
         """);
     var program = (await File.ReadAllTextAsync(Path.Combine(sample, "Program.cs"))).Replace(":15658", $":{vitePort}", StringComparison.Ordinal);
@@ -703,13 +758,40 @@ static async Task VerifyJoltDebugAsync(string repo, string temporaryRoot, string
     using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
     var token = timeout.Token;
     Console.WriteLine($"Debug fixture: {root}");
-    using (var build = StartProcess("dotnet", "build", project, "--artifacts-path", Path.Combine(root, ".jazor", "initial-build"),
-        "-p:_JoltRefreshModules=true"))
+    using (var build = StartProcess("dotnet", "build", project, "--artifacts-path", Path.Combine(root, ".jazor", "initial-build")))
     {
         await build.WaitForExitAsync(token);
         if (build.ExitCode != 0)
             throw new InvalidOperationException($"Debug fixture build failed with {build.ExitCode}.");
     }
+    var builtMap = Path.Combine(root, ".jazor", "Counter.mjs.map");
+    var builtModule = Path.Combine(root, ".jazor", "Counter.mjs");
+    var retiredModule = Path.Combine(root, ".jazor", "retired-step.js");
+    if (!File.Exists(retiredModule))
+        throw new InvalidOperationException("Initial build did not emit retired-step.js.");
+    var siblingArtifacts = new[] { "SidePanel.mjs", "SidePanel.mjs.map", "SidePanel.jolt.css",
+        "SidePanel.d.mts", "SidePanel.d.mts.map", "SidePanel.d.jazor.ts", "SidePanel.d.jazor.ts.map", "clr/System/StringModule.js" }
+        .Select(relative => Path.Combine(root, ".jazor", relative)).ToDictionary(path => path, File.ReadAllBytes);
+    var originalMap = await File.ReadAllBytesAsync(builtMap, token);
+    var originalModule = await File.ReadAllBytesAsync(builtModule, token);
+    await CheckBuildReuseAsync(expected: true);
+    await File.WriteAllTextAsync(builtMap, "stale map", token);
+    // 内容相同但编码不同也会破坏浏览器模块。两个构建应协调恢复同一批产物。
+    await File.WriteAllTextAsync(builtModule, Encoding.UTF8.GetString(originalModule), Encoding.Unicode, token);
+    var reused = await Task.WhenAll(CheckBuildReuseAsync(), CheckBuildReuseAsync());
+    if (reused.All(hit => hit) || !(await File.ReadAllBytesAsync(builtMap, token)).SequenceEqual(originalMap) ||
+        !(await File.ReadAllBytesAsync(builtModule, token)).SequenceEqual(originalModule))
+        throw new InvalidOperationException("Concurrent builds did not restore the original module and source map bytes.");
+    var entry = Path.Combine(root, "index.html");
+    const string bundleTitle = "<title>Updated bundle entry</title>";
+    await File.WriteAllTextAsync(entry, (await File.ReadAllTextAsync(entry, token))
+        .Replace("<title>Jolt counter</title>", bundleTitle, StringComparison.Ordinal), token);
+    await CheckBuildReuseAsync(expected: true, command: "bundle");
+    var bundled = await File.ReadAllTextAsync(Path.Combine(root, ".jazor", "dist", "index.html"), token);
+    if (!bundled.Contains(bundleTitle, StringComparison.Ordinal))
+        throw new InvalidOperationException("Bundle did not publish the edited HTML entry after reusing components.");
+    var hostInputs = Path.Combine(root, ".jazor", "project.inputs");
+    var initialHostInputs = await File.ReadAllBytesAsync(hostInputs, token);
     using var app = StartProcess("dotnet", Path.Combine(root, ".jazor", "initial-build", "bin", "DebugFixture", "debug", "DebugFixture.dll"),
         "--environment", "Development", "--urls", host.AbsoluteUri);
     using var health = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
@@ -727,6 +809,39 @@ static async Task VerifyJoltDebugAsync(string repo, string temporaryRoot, string
         catch (HttpRequestException) { return false; }
         catch (TaskCanceledException) when (!token.IsCancellationRequested) { return false; }
     });
+    if (chromium is null)
+    {
+        await AddComponentInputsAsync(source.Replace("Jolt counter", "Updated inputs", StringComparison.Ordinal));
+        using var client = new HttpClient();
+        var frontend = new Uri(host, "/portal/frontend/");
+        await WaitAsync(async () =>
+        {
+            using var response = await client.GetAsync(new Uri(frontend, "Counter.mjs"), token);
+            if (!response.IsSuccessStatusCode)
+                return false;
+            var javascript = await response.Content.ReadAsStringAsync(token);
+            return javascript.Contains("Updated inputs", StringComparison.Ordinal) &&
+                javascript.Contains("added-step.js", StringComparison.Ordinal) &&
+                javascript.Contains("extra-step.js", StringComparison.Ordinal);
+        });
+        var failRefresh = Path.Combine(root, ".jazor", "fail-refresh");
+        await File.WriteAllTextAsync(failRefresh, "", token);
+        await File.WriteAllTextAsync(featureValue, """
+            <Project><PropertyGroup><DefineConstants>$(DefineConstants);JOLT_IMPORTED_FEATURE</DefineConstants></PropertyGroup></Project>
+            """, token);
+        await WaitAsync(() => Task.FromResult(File.Exists(Path.Combine(root, ".jazor", "refresh-failed"))));
+        var configuredModule = new Uri(frontend, "configured-value.js");
+        if (!(await client.GetStringAsync(configuredModule, token)).Contains("Disabled configuration", StringComparison.Ordinal))
+            throw new InvalidOperationException("A failed configuration refresh replaced the last successful module.");
+        File.Delete(failRefresh);
+        await File.AppendAllTextAsync(component, "\n", token);
+        await WaitAsync(async () => (await client.GetStringAsync(configuredModule, token)).Contains("Enabled configuration", StringComparison.Ordinal));
+        await File.WriteAllTextAsync(featureValue, "<Project />", token);
+        await WaitAsync(async () => (await client.GetStringAsync(configuredModule, token)).Contains("Disabled configuration", StringComparison.Ordinal));
+        VerifyOriginalInputs();
+        Console.WriteLine("Hosted HMR resolved new C# inputs and transitive MSBuild defines. A failed refresh preserved the previous module and a template save retried it.");
+        return;
+    }
     var profile = Path.Combine(temporaryRoot, Path.GetFileName(root) + "-chromium");
     var launch = new ProcessStartInfo(chromium) { UseShellExecute = false };
     foreach (var argument in new[] { "--headless", "--disable-gpu", "--remote-debugging-port=0", $"--user-data-dir={profile}", "about:blank" })
@@ -799,6 +914,14 @@ static async Task VerifyJoltDebugAsync(string repo, string temporaryRoot, string
         await WaitAsync(() => EvaluateAsync("document.querySelector('#count')?.textContent === '1'"));
 
         await EvaluateAsync("(window.debugHmrPage = true) && ((window.joltUpdateCount = 0) === 0)");
+        await File.WriteAllTextAsync(component, source.Replace("Jolt counter", "First save", StringComparison.Ordinal), token);
+        await WaitAsync(() => EvaluateAsync("document.querySelector('h1')?.textContent === 'First save' && document.querySelector('#count')?.textContent === '1' && window.debugHmrPage === true"));
+        foreach (var (path, bytes) in siblingArtifacts)
+            if (!(await File.ReadAllBytesAsync(path, token)).AsSpan().SequenceEqual(bytes))
+                throw new InvalidOperationException($"First template save changed an unedited component's output: {path}");
+        await CheckBuildReuseAsync(expected: true);
+        await EvaluateAsync("window.joltUpdateCount = 0");
+        File.Delete(retired);
         File.Delete(helper);
         var replacementDirectory = Directory.CreateDirectory(Path.Combine(root, "ReplacementLogic")).FullName;
         await File.WriteAllTextAsync(Path.Combine(replacementDirectory, "IncrementStep.Local.cs"),
@@ -810,11 +933,22 @@ static async Task VerifyJoltDebugAsync(string repo, string temporaryRoot, string
             """));
         await EvaluateAsync("document.querySelector('#increment').click()");
         await WaitAsync(() => EvaluateAsync("document.querySelector('#count')?.textContent === '3' && window.debugHmrPage === true"));
+        if (File.Exists(retiredModule) || File.Exists(retiredModule + ".map"))
+            throw new InvalidOperationException("The isolated HMR build did not retire the initial build's module and map.");
         await EvaluateAsync("window.joltUpdateCount = 0");
+        var failRefresh = Path.Combine(root, ".jazor", "fail-refresh");
+        await File.WriteAllTextAsync(failRefresh, "", token);
         File.Delete(referencedSourcePath);
-        var referenceReplacement = Directory.CreateDirectory(Path.Combine(referencedDirectory, "Nested")).FullName;
-        await File.WriteAllTextAsync(Path.Combine(referenceReplacement, "ReferencedStep.cs"),
+        var linkedStep = Path.Combine(Directory.CreateDirectory(referencedDirectory + "-linked").FullName, "ReferencedStep.cs");
+        await File.WriteAllTextAsync(linkedStep,
             referencedSource.Replace("=> 0;", "=> 4;", StringComparison.Ordinal), token);
+        var updatedProject = XDocument.Load(referencedProject);
+        updatedProject.Root!.Add(new XElement("ItemGroup", new XElement("Compile", new XAttribute("Include", linkedStep))));
+        updatedProject.Save(referencedProject);
+        await WaitAsync(() => Task.FromResult(File.Exists(Path.Combine(root, ".jazor", "refresh-failed"))));
+        File.Delete(failRefresh);
+        // 重试由模板保存触发，引用库本身没有第二次 C# 保存。
+        await File.WriteAllTextAsync(component, source.Replace("Jolt counter", "Retry Jolt counter", StringComparison.Ordinal), token);
         await WaitAsync(() => EvaluateAsync("""
             window.joltUpdateCount > 0 && performance.getEntriesByType('resource').some(entry =>
                 entry.name.includes('/referenced-step.js?') && new URL(entry.name).searchParams.has('t'))
@@ -823,6 +957,23 @@ static async Task VerifyJoltDebugAsync(string repo, string temporaryRoot, string
         await WaitAsync(() => EvaluateAsync("document.querySelector('#count')?.textContent === '9' && window.debugHmrPage === true"));
         await File.WriteAllTextAsync(component, source.Replace("Jolt counter", "Updated Jolt counter", StringComparison.Ordinal), token);
         await WaitAsync(() => EvaluateAsync("document.querySelector('h1')?.textContent === 'Updated Jolt counter' && document.querySelector('#count')?.textContent === '9' && window.debugHmrPage === true"));
+        // 重试构建新增了指向项目目录外的 Compile，后续单独保存该源文件也必须生效。
+        var seenReferences = await EvaluateAsync("((window.previousRefs = performance.getEntriesByType('resource').filter(e => e.name.includes('/referenced-step.js?')).length) > 0)");
+        if (!seenReferences) throw new InvalidOperationException("No referenced module was loaded.");
+        await File.WriteAllTextAsync(linkedStep, referencedSource.Replace("=> 0;", "=> 5;", StringComparison.Ordinal), token);
+        await WaitAsync(() => EvaluateAsync("performance.getEntriesByType('resource').filter(e => e.name.includes('/referenced-step.js?')).length > window.previousRefs"));
+        await EvaluateAsync("document.querySelector('#increment').click()");
+        await WaitAsync(() => EvaluateAsync("document.querySelector('#count')?.textContent === '16' && window.debugHmrPage === true"));
+        await AddComponentInputsAsync(source.Replace("Jolt counter", "Updated inputs", StringComparison.Ordinal));
+        await WaitAsync(() => EvaluateAsync("""
+            document.querySelector('h1')?.textContent === 'Updated inputs' &&
+            document.querySelector('#new-csharp')?.textContent === '18' &&
+            document.querySelector('#count')?.textContent === '16' && window.debugHmrPage === true
+            """));
+        VerifyOriginalInputs();
+        foreach (var directory in new[] { root, referencedDirectory })
+            if (File.Exists(Path.Combine(directory, "obj", "project.assets.json")))
+                throw new InvalidOperationException($"Watch graph discovery restored outside the host's artifacts directory: {directory}");
         Console.WriteLine("Host helper, referenced C# module and .jazor saves reached Chromium over same-origin HMR; count and page identity were preserved.");
 
         bool IsComponent(SourceMapSegment segment) =>
@@ -908,6 +1059,53 @@ static async Task VerifyJoltDebugAsync(string repo, string temporaryRoot, string
         if (!app.HasExited)
             app.Kill(entireProcessTree: true);
         await app.WaitForExitAsync();
+    }
+
+
+    void VerifyOriginalInputs()
+    {
+        if (!File.ReadAllBytes(hostInputs).AsSpan().SequenceEqual(initialHostInputs))
+            throw new InvalidOperationException("The isolated HMR build replaced the running host's project inputs.");
+    }
+
+    async Task AddComponentInputsAsync(string editedSource)
+    {
+        var addedReference = Path.Combine(Directory.CreateDirectory(root + "-added-reference").FullName, "ExtraStep.csproj");
+        await File.WriteAllTextAsync(addedReference, $$"""
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup>
+            {{analyzer}}
+            </Project>
+            """, token);
+        await File.WriteAllTextAsync(Path.ChangeExtension(addedReference, ".cs"), """
+            using ECMAScript;
+            [ECMAScriptModule("extra-step.js")]
+            public static class ExtraStep { public static int Value() => 7; }
+            """, token);
+        var updatedHost = XDocument.Load(project);
+        updatedHost.Root!.Add(new XElement("ItemGroup", new XElement("ProjectReference", new XAttribute("Include", addedReference))));
+        updatedHost.Save(project);
+        await File.WriteAllTextAsync(Path.Combine(root, "AddedStep.cs"), """
+            using ECMAScript;
+            [ECMAScriptModule("added-step.js")]
+            public static class AddedStep { public static int Value() => ExtraStep.Value() + 4; }
+            """, token);
+        var edited = editedSource.Replace("</main>", "<span id=\"new-csharp\">@(AddedStep.Value() + ExtraStep.Value())</span></main>", StringComparison.Ordinal);
+        await File.WriteAllTextAsync(component, edited, token);
+    }
+
+    async Task<bool> CheckBuildReuseAsync(bool? expected = null, string command = "build")
+    {
+        var start = new ProcessStartInfo(jolt) { WorkingDirectory = root, UseShellExecute = false, RedirectStandardOutput = true };
+        start.ArgumentList.Add(command);
+        start.ArgumentList.Add(root);
+        using var check = Process.Start(start)!;
+        var output = await check.StandardOutput.ReadToEndAsync(token);
+        await check.WaitForExitAsync(token);
+        var hit = output.Contains("Reusing built Jolt components.", StringComparison.Ordinal);
+        if (check.ExitCode != 0 || expected.HasValue && hit != expected.Value)
+            throw new InvalidOperationException($"Unexpected component reuse during {command} (expected {expected}): {output}");
+        return hit;
     }
 
     Process StartProcess(string file, params string[] arguments)

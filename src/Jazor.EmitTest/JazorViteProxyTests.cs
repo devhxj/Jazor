@@ -91,6 +91,20 @@ public sealed class JazorViteProxyTests
             var modulePath = Path.Combine(root, "app.js");
             await File.WriteAllTextAsync(modulePath, module, timeout.Token);
             await File.WriteAllTextAsync(Path.Combine(root, "query-probe.txt"), "query preserved", timeout.Token);
+            await File.WriteAllTextAsync(Path.Combine(root, "vite.config.mjs"), """
+                export default { plugins: [{
+                    name: 'cold-entry',
+                    configureServer(server) {
+                        let requests = 0;
+                        server.middlewares.use((request, response, next) => {
+                            if (request.url !== '/docs/jazor/entry.js') return next();
+                            response.setHeader('X-Entry-Request', String(++requests));
+                            if (requests === 1) setTimeout(next, 1250);
+                            else next();
+                        });
+                    },
+                }] };
+                """, timeout.Token);
 
             var vitePort = ReserveLoopbackPort();
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions
@@ -108,10 +122,25 @@ public sealed class JazorViteProxyTests
 
             await using var host = builder.Build();
             host.UseJazorPathBase();
+            var disconnected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            host.Use(async (context, next) =>
+            {
+                if (!context.Request.Headers.ContainsKey("X-Test-Abort"))
+                {
+                    await next(context);
+                    return;
+                }
+                try { await next(context); disconnected.SetResult(); }
+                catch (Exception error) { disconnected.SetException(error); throw; }
+            });
             host.UseJazorSPA();
             await host.StartAsync(timeout.Token);
 
             using var http = new HttpClient { BaseAddress = new Uri(host.Urls.Single()) };
+            using var entry = await http.GetAsync("/docs/jazor/entry.js", timeout.Token);
+            entry.EnsureSuccessStatusCode();
+            // 宿主应等完第一次转换，浏览器到达时应恰好是第二个请求。
+            Assert.AreEqual("2", entry.Headers.GetValues("X-Entry-Request").Single());
             using var response = await http.GetAsync("/docs/jazor/app.js", timeout.Token);
             response.EnsureSuccessStatusCode();
             var transformed = await response.Content.ReadAsStringAsync(timeout.Token);
@@ -149,6 +178,15 @@ public sealed class JazorViteProxyTests
             Assert.AreEqual("/app.js", update.RootElement.GetProperty("updates")[0].GetProperty("path").GetString());
             StringAssert.Contains(await http.GetStringAsync("/docs/jazor/app.js?t=2", timeout.Token), "value = 2");
             await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "test complete", timeout.Token);
+
+            using var aborted = new ClientWebSocket();
+            aborted.Options.SetRequestHeader("X-Test-Abort", "1");
+            aborted.Options.AddSubProtocol("vite-hmr");
+            await aborted.ConnectAsync(socketUri, timeout.Token);
+            using var reconnected = JsonDocument.Parse(await ReceiveAsync(aborted, timeout.Token));
+            Assert.AreEqual("connected", reconnected.RootElement.GetProperty("type").GetString());
+            aborted.Abort();
+            await disconnected.Task.WaitAsync(timeout.Token);
 
             await host.StopAsync(timeout.Token);
             Assert.IsTrue(

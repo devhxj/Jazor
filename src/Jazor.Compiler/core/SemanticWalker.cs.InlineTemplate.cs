@@ -42,8 +42,8 @@ public sealed partial class SemanticWalker
     /// 实例化 Inline AST 模板。
     /// <para/>
     /// 这里的关键约束是：
-    /// 1. 模板本身只 parse 一次并缓存；
-    /// 2. 调用阶段只做 AST 级占位符替换；
+    /// 1. 缓存解析后的模板和占位符分析，每次调用拥有独立的输出根节点；
+    /// 2. 占位符通过 AST 节点替换；
     /// 3. 参数始终以 Expression AST 参与替换，不会先序列化成字符串。
     /// <para/>
     /// 这让 Inline 保持“声明式模板”的写法，同时避免旧方案里
@@ -63,8 +63,24 @@ public sealed partial class SemanticWalker
             throw new InvalidOperationException($"Inline template '{signature}' expects at least {parsedTemplate.PlaceholderCount} arguments, but received {arguments.Count}.");
 
         Expression Rewrite(IReadOnlyList<Expression> replacements)
-            => (Expression) (new InlinePlaceholderRewriter(replacements, importedIdentifierName, importedBinding).Visit(parsedTemplate.Ast)
-                ?? throw new InvalidOperationException($"Inline template '{signature}' produced a null AST."));
+        {
+            var result = (Expression)new InlinePlaceholderRewriter(replacements, importedIdentifierName, importedBinding)
+                .Visit(parsedTemplate.Ast)!;
+            if (!ReferenceEquals(result, parsedTemplate.Ast))
+                return result;
+
+            // 没有替换时 AstRewriter 会原样返回模板。Visit 要写根节点的 SourceOrigin，
+            // 即使是 string.Empty 也不能让两个调用点共享一个可写的调试锚点。
+            return result switch
+            {
+                StringLiteral literal => new StringLiteral(literal.Value, literal.Raw),
+                NumericLiteral literal => new NumericLiteral(literal.Value, literal.Raw),
+                BooleanLiteral literal => new BooleanLiteral(literal.Value, literal.Raw),
+                NullLiteral literal => new NullLiteral(literal.Raw),
+                Identifier identifier => new Identifier(identifier.Name),
+                _ => new Parser().ParseExpression(template, null, true)
+            };
+        }
 
         if (!RequiresInlineEvaluationBoundary(parsedTemplate, arguments))
             return Rewrite(arguments);
@@ -123,8 +139,7 @@ public sealed partial class SemanticWalker
     /// 模板外部语法使用 __arg1 / __arg2 ...。模板先原样解析，随后仅把 AST 中作为
     /// 表达式出现的完整 Identifier 识别为占位符；字符串内容和标识符子串不会被改写。
     /// <para/>
-    /// 这里仍然保留 Parser，但只用于“模板预解析一次”。
-    /// 每次调用不会重复 parse。
+    /// 占位符校验和求值顺序分析只执行一次。
     /// </summary>
     private static InlineTemplate ParseInlineTemplate(string signature, string template)
     {

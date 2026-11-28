@@ -77,18 +77,30 @@ internal static class JoltLibrary
                 code = code.Remove(suffix, ".jolt".Length);
             }
             var sourcePath = Path.ChangeExtension(module.Path, ".jazor");
+            var moduleDirectory = Path.GetDirectoryName(Path.GetFullPath(modulePath, output))!;
             var packagedSource = assets.ContainsKey(sourcePath)
-                ? Path.GetRelativePath(Path.GetDirectoryName(Path.GetFullPath(modulePath, output))!,
-                    Path.GetFullPath(sourcePath, output)).Replace(Path.DirectorySeparatorChar, '/')
+                ? RelativeToModule(sourcePath)
                 : null;
             if (bundled is null)
             {
                 files.Add(modulePath, code);
                 var map = JsonNode.Parse(module.SourceMap)!.AsObject();
-                map["sources"] = new JsonArray(JsonValue.Create(packagedSource ?? Path.GetFileName(sourcePath)));
+                var sources = map["sources"]!.AsArray();
+                // VLQ segments and sourcesContent share these source indices. Omitted
+                // files keep a virtual path under components/ for their embedded text.
+                for (var index = 0; index < sources.Count; index++)
+                {
+                    var source = sources[index]!.GetValue<string>();
+                    var relative = Relative(Path.GetFullPath(source, project));
+                    if (!Path.IsPathRooted(relative) && relative.Split('/')[0] != "..")
+                        sources[index] = RelativeToModule(assets.ContainsKey(relative) ? relative : "components/" + relative);
+                }
                 files.Add(modulePath + ".map", map.ToJsonString());
             }
             JoltOutput.AddDeclaration(files, declarationPath, module, packagedSource);
+
+            string RelativeToModule(string path) => Path.GetRelativePath(moduleDirectory, Path.GetFullPath(path, output))
+                .Replace(Path.DirectorySeparatorChar, '/');
         }
         if (bundled is null)
         {

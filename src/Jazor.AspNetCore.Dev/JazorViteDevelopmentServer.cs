@@ -22,30 +22,38 @@ internal sealed class JazorViteDevelopmentServer(
         if (!environment.IsDevelopment())
             return;
 
-        var readyUri = _options.GetReadyUri();
         var tool = _options.JoltHost is null && _options.JoltTool is null
             ? null : new JoltDevelopmentTool(_options.JoltHost, _options.JoltTool);
-        Uri? ViteClient() => tool is null ? null : new Uri(_options.GetServerOrigin(), _options.GetPublicBasePath() + "@vite/client");
-        // A ready listener only identifies an external session when the host was configured to attach.
-        if ((tool is null || !_options.Vite.LaunchServer) &&
-            await IsReadyAsync(readyUri, ViteClient(), cancellationToken).ConfigureAwait(false))
+        using var client = httpClientFactory.CreateClient(HttpClientName);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(_options.Vite.StartupTimeout);
+        if (tool is null || !_options.Vite.LaunchServer)
         {
-            logger.LogInformation("Using the existing Vite development server at {ServerOrigin}.", _options.Vite.ServerOrigin);
-            return;
+            // 普通 ES 模块宿主自启前只短暂尝试复用端口。显式附接允许外部 Vite 完成首次转换。
+            using var attach = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+            if (_options.Vite.LaunchServer)
+                attach.CancelAfter(TimeSpan.FromSeconds(1));
+            try
+            {
+                if (await IsReadyAsync(client, attach.Token).ConfigureAwait(false))
+                {
+                    logger.LogInformation("Using the existing Vite development server at {ServerOrigin}.", _options.Vite.ServerOrigin);
+                    return;
+                }
+            }
+            catch (OperationCanceledException) when (attach.IsCancellationRequested && !cancellationToken.IsCancellationRequested) { }
+            if (!_options.Vite.LaunchServer)
+                throw new InvalidOperationException($"The configured Vite development server is not ready at '{_options.GetReadyUri()}', and LaunchServer is disabled.");
         }
-        if (!_options.Vite.LaunchServer)
-            throw new InvalidOperationException($"The configured Vite development server is not ready at '{readyUri}', and LaunchServer is disabled.");
 
         var projectRoot = _options.ResolveProjectRoot(environment.ContentRootPath);
         if (!File.Exists(Path.Combine(projectRoot, "package.json")) ||
             !File.Exists(Path.Combine(projectRoot, _options.DevelopmentEntryRelativePath)))
             throw new InvalidOperationException($"Jazor frontend project '{projectRoot}' requires package.json and '{_options.DevelopmentEntryRelativePath}'. Build the Jazor host before starting it.");
 
-        cancellationToken.ThrowIfCancellationRequested();
+        timeout.Token.ThrowIfCancellationRequested();
         try
         {
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(_options.Vite.StartupTimeout);
             // Cancellation closes and joins the environment, including an
             // unfinished startup; it cannot leave a detached listener behind.
             if (tool is null)
@@ -60,10 +68,8 @@ internal sealed class JazorViteDevelopmentServer(
                 var port = origin == JazorViteServerOptions.DefaultServerOrigin ? 0 : origin.Port;
                 _jolt = JoltDevelopmentSession.Start(tool, environment.ContentRootPath, projectRoot, _options, port, timeout.Token);
                 _options.OwnedServerOrigin = await _jolt.WaitForOriginAsync(timeout.Token).ConfigureAwait(false);
-                readyUri = _options.GetReadyUri();
             }
-            cancellationToken.ThrowIfCancellationRequested();
-            while (!await IsReadyAsync(readyUri, ViteClient(), timeout.Token).ConfigureAwait(false))
+            while (!await IsReadyAsync(client, timeout.Token).ConfigureAwait(false))
             {
                 _jolt?.RequireRunning();
                 await Task.Delay(100, timeout.Token).ConfigureAwait(false);
@@ -97,28 +103,36 @@ internal sealed class JazorViteDevelopmentServer(
         }
     }
 
-    private async Task<bool> IsReadyAsync(Uri readyUri, Uri? viteClient, CancellationToken cancellationToken)
+    private async Task<bool> IsReadyAsync(HttpClient client, CancellationToken cancellationToken)
     {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(1));
-        try
+        using var requests = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var entry = CheckAsync(_options.GetReadyUri(), media => !_options.IsJoltApp ||
+            string.Equals(media, "text/html", StringComparison.OrdinalIgnoreCase));
+        if (_options.IsJoltApp)
         {
-            using var client = httpClientFactory.CreateClient(HttpClientName);
-            using var response = await client.GetAsync(readyUri, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode || viteClient is null)
-                return response.IsSuccessStatusCode;
-            if (response.Content.Headers.ContentType?.MediaType != "text/html")
-                return false;
-            using var script = await client.GetAsync(viteClient, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
-            return script.IsSuccessStatusCode && script.Content.Headers.ContentType?.MediaType is "text/javascript" or "application/javascript";
+            var script = new Uri(_options.GetServerOrigin(), _options.BuildPublicUrl("@vite/client"));
+            await Task.WhenAll(entry, CheckAsync(script, static media =>
+                string.Equals(media, "text/javascript", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(media, "application/javascript", StringComparison.OrdinalIgnoreCase)))
+                .ConfigureAwait(false);
         }
-        catch (HttpRequestException)
+        else
+            await entry.ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        return !requests.IsCancellationRequested;
+
+        async Task CheckAsync(Uri uri, Func<string?, bool> accepts)
         {
-            return false;
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            return false;
+            try
+            {
+                using var response = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, requests.Token).ConfigureAwait(false);
+                if (response.IsSuccessStatusCode && accepts(response.Content.Headers.ContentType?.MediaType))
+                    return;
+            }
+            catch (HttpRequestException) { }
+            catch (OperationCanceledException) when (requests.IsCancellationRequested) { return; }
+            // 一个资源已确认无效时，另一项检查无须等到整个启动期限。
+            await requests.CancelAsync().ConfigureAwait(false);
         }
     }
 }

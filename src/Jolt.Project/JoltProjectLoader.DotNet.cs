@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Reflection.PortableExecutable;
 using System.Text.Json;
 using System.Xml.Linq;
 using Jolt.Compiler;
@@ -13,19 +14,20 @@ public static partial class JoltProjectLoader
 {
     private static readonly StringComparer DotNetPaths = OperatingSystem.IsWindows()
         ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-    private static readonly ConcurrentDictionary<string, (DateTime Timestamp, long Size, MetadataReference Reference)> DotNetReferences =
+    private static readonly ConcurrentDictionary<string, (Guid Version, MetadataReference Reference)> DotNetReferences =
         new(DotNetPaths);
-    private static readonly ConcurrentDictionary<string, string[]> EvaluatedProjects = new(DotNetPaths);
+    private static readonly ConcurrentDictionary<string, (string[] DiskInputs, string[] EvaluatedInputs)> EvaluatedProjects = new(DotNetPaths);
 
     private static async Task<DotNetInputs?> ReadDotNetProjectAsync(string root,
         IReadOnlyDictionary<string, string>? overlays,
-        bool evaluateDotNetProject, CancellationToken cancellationToken)
+        bool evaluateDotNetProject, CancellationToken cancellationToken, string? projectInputs = null)
     {
         var projects = Directory.GetFiles(root, "*.csproj");
         if (projects.Length == 0)
             return null;
-        var inputPath = Path.Combine(root, ".jazor", "project.inputs");
-        var inputs = File.Exists(inputPath) ? await File.ReadAllLinesAsync(inputPath, cancellationToken) : [];
+        var inputPath = projectInputs ?? Path.Combine(root, ".jazor", "project.inputs");
+        var diskInputs = projectInputs is not null || File.Exists(inputPath) ? await File.ReadAllLinesAsync(inputPath, cancellationToken) : [];
+        var inputs = diskInputs;
         var projectPath = inputs.FirstOrDefault(line => line.StartsWith("project|", StringComparison.Ordinal))?[8..];
         if (!projects.Contains(projectPath, DotNetPaths))
         {
@@ -35,16 +37,21 @@ public static partial class JoltProjectLoader
             inputs = [];
         }
 
-        if (evaluateDotNetProject)
+        if (projectInputs is null)
         {
-            var evaluated = await EvaluateDotNetProjectAsync(projectPath!, resolveReferences: true, cancellationToken);
+            var evaluated = evaluateDotNetProject
+                ? await EvaluateDotNetProjectAsync(projectPath!, resolveReferences: true, cancellationToken) ??
+                    await EvaluateDotNetProjectAsync(projectPath!, resolveReferences: false, cancellationToken)
+                : null;
             if (evaluated is not null)
-                EvaluatedProjects[projectPath!] = evaluated;
-            else if (await EvaluateDotNetProjectAsync(projectPath!, resolveReferences: false, cancellationToken) is { } evaluatedSources)
-                EvaluatedProjects[projectPath!] = evaluatedSources;
+            {
+                EvaluatedProjects[projectPath!] = (diskInputs, evaluated);
+                inputs = evaluated;
+            }
+            // A build can publish new inputs after the editor evaluated the project.
+            else if (EvaluatedProjects.TryGetValue(projectPath!, out var current) && diskInputs.SequenceEqual(current.DiskInputs))
+                inputs = current.EvaluatedInputs;
         }
-        if (EvaluatedProjects.TryGetValue(projectPath!, out var current))
-            inputs = current;
         var project = XDocument.Load(projectPath!);
         var rootNamespace = InputValues("namespace").FirstOrDefault() ?? Property("RootNamespace") ??
             Path.GetFileNameWithoutExtension(projectPath)!.Replace(' ', '_').Replace('-', '_');
@@ -82,16 +89,8 @@ public static partial class JoltProjectLoader
             {
                 if (platform.Contains(Path.GetFileName(path)))
                     continue;
-                var file = new FileInfo(path);
-                if (!file.Exists)
-                    continue;
-                var timestamp = file.LastWriteTimeUtc;
-                var size = file.Length;
-                var entry = DotNetReferences.AddOrUpdate(path,
-                    _ => (timestamp, size, MetadataReference.CreateFromFile(path)),
-                    (_, previous) => previous.Timestamp == timestamp && previous.Size == size ? previous :
-                        (timestamp, size, MetadataReference.CreateFromFile(path)));
-                references.Add(entry.Reference);
+                if (ReadDotNetReference(path) is { } reference)
+                    references.Add(reference);
             }
         }
         else
@@ -152,6 +151,41 @@ public static partial class JoltProjectLoader
             if (!SyntaxFactory.ParseName(ns).ContainsDiagnostics)
                 globalUsings.Add($"global using {(string.Equals(isStatic, "true", StringComparison.OrdinalIgnoreCase) ? "static " : "")}{(string.IsNullOrEmpty(alias) ? "" : alias + " = ")}{ns};");
         }
+    }
+
+    private static MetadataReference? ReadDotNetReference(string path)
+    {
+        try
+        {
+            // An atomic replacement can preserve length and timestamps. Read the MVID from
+            // the same open file that supplies Roslyn with its immutable metadata on a miss.
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            var module = ModuleMetadata.CreateFromStream(stream, PEStreamOptions.PrefetchMetadata | PEStreamOptions.LeaveOpen);
+            var published = false;
+            try
+            {
+                // A file-backed reference also resolves the manifest's additional netmodules.
+                if (!module.GetModuleNames().IsEmpty)
+                    return MetadataReference.CreateFromFile(path);
+                var version = module.GetModuleVersionId();
+                if (DotNetReferences.TryGetValue(path, out var cached) && cached.Version == version)
+                    return cached.Reference;
+                var reference = AssemblyMetadata.Create(module).GetReference(filePath: path);
+                var current = DotNetReferences.AddOrUpdate(path, (version, reference),
+                    (_, previous) => previous.Version == version ? previous : (version, reference));
+                published = ReferenceEquals(current.Reference, reference);
+                return current.Reference;
+            }
+            finally
+            {
+                // Published references may outlive their cache entry and own the metadata.
+                if (!published)
+                    module.Dispose();
+            }
+        }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+        catch (BadImageFormatException) { return MetadataReference.CreateFromFile(path); } // Let Roslyn report invalid references.
     }
 
 

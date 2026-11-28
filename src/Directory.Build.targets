@@ -1,0 +1,19 @@
+<Project>
+  <!-- MinVer skips design-time builds. Roslyn Hot Reload must bind the same assembly
+       identities as the running host, including when the release tag changes major. -->
+  <PropertyGroup>
+    <_MinVerDesignTimeFile>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'MinVer.props'))</_MinVerDesignTimeFile>
+  </PropertyGroup>
+  <Import Project="$(_MinVerDesignTimeFile)"
+          Condition="'$(DesignTimeBuild)' == 'true' and '$(MinVerSkip)' != 'true' and Exists('$(_MinVerDesignTimeFile)')" />
+
+  <Target Name="_RememberMinVerForDesignTime" AfterTargets="MinVer"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(MinVerVersion)' != '' and '$(TargetFramework)' != ''">
+    <MakeDir Directories="$(IntermediateOutputPath)" />
+    <WriteLinesToFile File="$(_MinVerDesignTimeFile)" Overwrite="true" WriteOnlyWhenDifferent="true"
+                      Lines="&lt;Project&gt;&lt;PropertyGroup&gt;&lt;AssemblyVersion&gt;$(AssemblyVersion)&lt;/AssemblyVersion&gt;&lt;FileVersion&gt;$(FileVersion)&lt;/FileVersion&gt;&lt;InformationalVersion&gt;$(InformationalVersion)&lt;/InformationalVersion&gt;&lt;/PropertyGroup&gt;&lt;/Project&gt;" />
+    <ItemGroup>
+      <FileWrites Include="$(_MinVerDesignTimeFile)" />
+    </ItemGroup>
+  </Target>
+</Project>

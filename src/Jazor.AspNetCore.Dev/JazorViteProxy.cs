@@ -96,25 +96,27 @@ internal static class JazorViteProxy
         using var downstream = await context.WebSockets.AcceptWebSocketAsync(upstream.SubProtocol).ConfigureAwait(false);
 
         using var relayCancellation = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
-        var clientToServer = RelayAsync(downstream, upstream, relayCancellation.Token);
-        var serverToClient = RelayAsync(upstream, downstream, relayCancellation.Token);
-        try
+        await Task.WhenAll(ForwardAsync(downstream, upstream), ForwardAsync(upstream, downstream)).ConfigureAwait(false);
+
+        async Task ForwardAsync(WebSocket source, WebSocket destination)
         {
-            var completed = await Task.WhenAny(clientToServer, serverToClient).ConfigureAwait(false);
-            await completed.ConfigureAwait(false);
-            // The relay that receives a close owns forwarding CloseOutput. Let its peer acknowledge
-            // before cancellation tears down the other receive operation.
-            await Task.WhenAll(clientToServer, serverToClient).ConfigureAwait(false);
-        }
-        finally
-        {
-            await relayCancellation.CancelAsync().ConfigureAwait(false);
             try
             {
-                await Task.WhenAll(clientToServer, serverToClient).ConfigureAwait(false);
+                // 正常关闭由另一个方向转发确认帧。浏览器直接断线时才取消对端正在进行的读取。
+                await RelayAsync(source, destination, relayCancellation.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (relayCancellation.IsCancellationRequested)
             {
+            }
+            catch (WebSocketException error) when (error.WebSocketErrorCode == WebSocketError.ConnectionClosedPrematurely &&
+                (context.RequestAborted.IsCancellationRequested || error.InnerException is Microsoft.AspNetCore.Connections.ConnectionResetException))
+            {
+                await relayCancellation.CancelAsync().ConfigureAwait(false);
+            }
+            catch
+            {
+                await relayCancellation.CancelAsync().ConfigureAwait(false);
+                throw;
             }
         }
     }

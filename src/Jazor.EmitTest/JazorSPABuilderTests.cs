@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.WebSockets;
+using System.Reflection;
+using System.Reflection.Emit;
 using System.Text;
 using System.Text.Json;
 using Jazor.AspNetCore.Dev;
@@ -17,6 +19,77 @@ namespace Jazor.EmitTest;
 [TestClass]
 public sealed class JazorSPABuilderTests
 {
+    [TestMethod]
+    [DataRow("text/html", "text/javascript", true)]
+    [DataRow("Text/HTML", "Application/JavaScript", true)]
+    [DataRow("text/plain", "application/javascript", false)]
+    [DataRow("text/html", "text/html", false)]
+    public async Task SPA_JoltAttachChecksBothResourcesWithinStartupTimeout(string entryType, string clientType, bool ready)
+    {
+        using var workspace = new Workspace();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var entryRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var clientRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var entryRequests = 0;
+        var clientRequests = 0;
+        await using var upstream = await CreateUpstreamAsync(workspace.RootPath, async context =>
+        {
+            switch (context.Request.Path.Value)
+            {
+                case "/__jolt/index.html":
+                    Interlocked.Increment(ref entryRequests);
+                    entryRequested.TrySetResult();
+                    // 模拟冷转换，并确认客户端探测能在入口尚未返回时到达。
+                    await clientRequested.Task.WaitAsync(context.RequestAborted);
+                    if (ready)
+                        await Task.Delay(TimeSpan.FromMilliseconds(1200), context.RequestAborted);
+                    context.Response.ContentType = entryType;
+                    break;
+                case "/__jolt/@vite/client":
+                    Interlocked.Increment(ref clientRequests);
+                    clientRequested.TrySetResult();
+                    await entryRequested.Task.WaitAsync(context.RequestAborted);
+                    context.Response.ContentType = clientType;
+                    break;
+                default:
+                    context.Response.StatusCode = StatusCodes.Status404NotFound;
+                    break;
+            }
+        }, timeout.Token);
+
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+        {
+            ContentRootPath = workspace.RootPath,
+            EnvironmentName = Environments.Development
+        });
+        builder.Logging.ClearProviders();
+        builder.WebHost.UseKestrel(options => options.Listen(IPAddress.Loopback, 0));
+        var application = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName($"JoltAttach_{Guid.NewGuid():N}"),
+            AssemblyBuilderAccess.RunAndCollect);
+        application.SetCustomAttribute(new CustomAttributeBuilder(
+            typeof(AssemblyMetadataAttribute).GetConstructor([typeof(string), typeof(string)])!, ["JoltTool", "Jazor.Jolt"]));
+        builder.Environment.ApplicationName = application.GetName().Name!;
+        builder.AddJazorSPA(options =>
+        {
+            options.Vite.ServerOrigin = new Uri(upstream.Urls.Single());
+            options.Vite.LaunchServer = false;
+            options.Vite.StartupTimeout = TimeSpan.FromSeconds(5);
+        });
+        await using var host = builder.Build();
+        if (ready)
+        {
+            await host.StartAsync(timeout.Token);
+            await host.StopAsync(timeout.Token);
+        }
+        else
+        {
+            var error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => host.StartAsync(timeout.Token));
+            StringAssert.Contains(error.Message, "not ready");
+        }
+        Assert.AreEqual(1, entryRequests);
+        Assert.AreEqual(1, clientRequests);
+    }
+
     [TestMethod]
     [DataRow("")]
     [DataRow("/portal")]

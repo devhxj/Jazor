@@ -27,6 +27,11 @@ exports.run = async (root, candidate) => {
         const context = { resolve(source, from) { return { id: from, source }; } };
         await fs.writeFile(boundary, manifest('first'));
         const [plugin] = await require(candidate).plugins(project, true, modules);
+        const ignored = plugin.config().server.watch.ignored;
+        assert.equal(ignored(path.join(project, 'obj', 'Debug', 'fixture.assets.cache')), true);
+        assert.equal(ignored(path.join(project, 'bin', 'Debug')), true);
+        assert.equal(ignored(path.join(modules, 'cache', 'dotnet', 'tmp')), true);
+        assert.equal(ignored(importer), false);
         plugin.configureServer(server);
         const resolve = name => plugin.resolveId.call(context, name, importer, {});
         const applicationManifest = path.join(project, 'package.json');
@@ -58,7 +63,25 @@ exports.run = async (root, candidate) => {
         await fs.writeFile(boundary, manifest('restored'));
         watcher.emit('all', 'add', boundary);
         assert.equal((await resolve('restored')).id, applicationManifest);
-        return 'Vite package boundaries reuse positive and negative lookups and follow manifest changes.';
+
+        const helper = 'clr/System/RuntimeModule.js';
+        const component = 'Pages/Widget.mjs';
+        const entry = 'components/app.js';
+        await fs.mkdir(path.dirname(path.join(modules, helper)), { recursive: true });
+        await fs.writeFile(path.join(modules, helper), 'export const token = {};');
+        await fs.writeFile(path.join(modules, 'jolt.modules.json'), JSON.stringify([component]));
+        await fs.writeFile(path.join(modules, 'jazor.modules.json'), JSON.stringify({
+            modules: [{ path: entry }], clrModules: [helper],
+        }));
+        for (const file of ['jolt.modules.json', 'jazor.modules.json'])
+            watcher.emit('all', 'add', path.join(modules, file));
+        const fromRoot = source => plugin.resolveId.call(context, '/' + source, undefined, {});
+        const expected = await fromRoot(helper);
+        assert.equal(expected, path.join(project, helper).replaceAll('\\', '/'));
+        for (const source of [component, entry])
+            assert.equal(await plugin.resolveId.call(context, '../' + helper, await fromRoot(source), {}), expected);
+        assert.equal(await plugin.load.call(context, expected), 'export const token = {};');
+        return 'Vite reuses package boundaries and resolves C# and component CLR imports to one module ID.';
     } finally {
         fs.readFile = originalRead;
         await fs.rm(project, { recursive: true, force: true });

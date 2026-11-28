@@ -22,6 +22,44 @@ public sealed partial class SdkIntegrationTests
     private static readonly SemaphoreSlim DotNetProcessGate = new(4, 4);
 
     [TestMethod]
+    [DataRow(true, true)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    [DataRow(false, false)]
+    public async Task SourceTools_KeepTheirPathsWhenExcludedFromTheHotReloadGraph(bool designTime, bool graph)
+    {
+        var root = FindRepoRoot();
+        var output = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
+        var result = await RunDotNetAsync(root, [
+            "msbuild", "samples/Jero/src/Jero.Web/Jero.Web.csproj", "-nologo",
+            $"-p:DesignTimeBuild={designTime}", $"-p:IsGraphBuild={graph}",
+            $"-p:OutputPath={output}", "-p:AppendTargetFrameworkToOutputPath=false",
+            "-t:_ResolveJoltTool;_ResolveJazorEmitTool;ResolveJeroAnalyzer",
+            "-getProperty:_JazorToolPath", "-getItem:ProjectReference,AssemblyMetadata,Analyzer"
+        ]);
+        Assert.AreEqual(0, result.ExitCode, result.ToString());
+        using var data = JsonDocument.Parse(result.StandardOutput);
+        var items = data.RootElement.GetProperty("Items");
+        var projects = items.GetProperty("ProjectReference").EnumerateArray()
+            .Select(item => item.GetProperty("Filename").GetString()).ToArray();
+        CollectionAssert.Contains(projects, "Jero.Application");
+        foreach (var tool in new[] { "Jazor.Analyzer", "Jazor.Emit", "Jolt.Cli" })
+        {
+            if (designTime && graph)
+                CollectionAssert.DoesNotContain(projects, tool);
+            else
+                CollectionAssert.Contains(projects, tool);
+        }
+
+        var host = items.GetProperty("AssemblyMetadata").EnumerateArray()
+            .Single(item => item.GetProperty("Identity").GetString() == "JoltHost");
+        Assert.AreEqual(Path.Combine(output, OperatingSystem.IsWindows() ? "Jolt.Cli.exe" : "Jolt.Cli"), host.GetProperty("Value").GetString());
+        Assert.AreEqual(Path.Combine(output, "Jazor.Emit.dll"), data.RootElement.GetProperty("Properties").GetProperty("_JazorToolPath").GetString());
+        var analyzers = items.GetProperty("Analyzer").EnumerateArray().Select(item => item.GetProperty("FullPath").GetString()).ToArray();
+        CollectionAssert.Contains(analyzers, Path.Combine(output, "Jazor.Analyzer.dll"));
+    }
+
+    [TestMethod]
     [TestCategory("Consumer.Packages")]
     public async Task CreateLocalPackage_SeparatesDirectToolingFromTransitiveResourceLocators()
     {
@@ -427,7 +465,7 @@ public sealed partial class SdkIntegrationTests
             ["build", projectPath, .. commonArguments, "-p:JazorMode=debug"]);
         Assert.AreEqual(0, debugBuild.ExitCode, debugBuild.ToString());
 
-        var outputRoot = Path.Combine(projectRoot, "jazor");
+        var outputRoot = Path.Combine(projectRoot, ".jazor");
         var runtimePath = Path.Combine(outputRoot, "style.js");
         var runtimeMapPath = runtimePath + ".map";
         var appPath = Path.Combine(outputRoot, "app.mjs");
@@ -503,8 +541,9 @@ public sealed partial class SdkIntegrationTests
         Assert.AreEqual(0, build.ExitCode, build.ToString());
 
         var hostRoot = Path.Combine(workspace.SampleRoot, "Sample.Host");
-        var debugManifestPath = Path.Combine(hostRoot, "jazor", "jazor-manifest.json");
-        var bundlePath = Path.Combine(hostRoot, "jazor", "dist", "bundle.js");
+        var outputRoot = Path.Combine(hostRoot, ".jazor");
+        var debugManifestPath = Path.Combine(outputRoot, "jazor-manifest.json");
+        var bundlePath = Path.Combine(outputRoot, "dist", "bundle.js");
 
         Assert.IsTrue(File.Exists(bundlePath), $"Bundle was not generated: {bundlePath}");
         Assert.IsFalse(
@@ -516,14 +555,14 @@ public sealed partial class SdkIntegrationTests
         // Minification may rename internals; the declared public export remains callable.
         StringAssert.Contains(bundle, "Hello");
         StringAssert.Contains(bundle, "Jazor");
-        var testFile = Path.Combine(hostRoot, "jazor", "bundle-test.mjs");
+        var testFile = Path.Combine(outputRoot, "bundle-test.mjs");
         await File.WriteAllTextAsync(testFile, """
             import { Boot } from './dist/bundle.js';
             globalThis.__jazorTest('project bundle preserves named exports', () => {
               if (Boot() !== 'Hello, Jazor') throw new Error(Boot());
             });
             """);
-        await RunNodeTestAsync( testFile, Path.Combine(hostRoot, "jazor"));
+        await RunNodeTestAsync(testFile, outputRoot);
     }
 
     [TestMethod]
@@ -553,7 +592,7 @@ public sealed partial class SdkIntegrationTests
 
         Assert.AreEqual(0, build.ExitCode, build.ToString());
 
-        var browserRoot = Path.Combine(projectRoot, "jazor");
+        var browserRoot = Path.Combine(projectRoot, ".jazor");
         var ssrRoot = browserRoot;
         Assert.IsTrue(File.Exists(Path.Combine(browserRoot, "dist", "bundle.js")), "Release browser bundle was not generated.");
         Assert.IsFalse(File.Exists(Path.Combine(ssrRoot, "jazor-manifest.json")), "SSR application manifest was not generated.");
@@ -608,8 +647,11 @@ public sealed partial class SdkIntegrationTests
         Assert.AreEqual(0, publish.ExitCode, publish.ToString());
 
         var publishedSsrRoot = Path.Combine(publishOutputRoot, "jazor");
+        var publishedWebRoot = Path.Combine(publishOutputRoot, "wwwroot");
         Assert.IsFalse(File.Exists(Path.Combine(publishedSsrRoot, "jazor-manifest.json")));
-        Assert.IsTrue(File.Exists(Path.Combine(publishedSsrRoot, "dist", "bundle.js")));
+        Assert.IsTrue(File.Exists(Path.Combine(publishedWebRoot, "bundle.js")));
+        Assert.IsFalse(Directory.Exists(Path.Combine(publishedSsrRoot, "dist")));
+        Assert.IsFalse(Directory.EnumerateFiles(publishedWebRoot, "*.map", SearchOption.AllDirectories).Any());
         Assert.IsTrue(File.Exists(Path.Combine(publishedSsrRoot, "ssr", "ssr-entry.js")));
         Assert.IsFalse(Directory.Exists(Path.Combine(publishedSsrRoot, "host")));
         Assert.IsFalse(File.Exists(Path.Combine(publishedSsrRoot, "importmap.json")));
@@ -687,7 +729,7 @@ public sealed partial class SdkIntegrationTests
 
         Assert.AreEqual(0, build.ExitCode, build.ToString());
 
-        var outputRoot = Path.Combine(hostRoot, "jazor");
+        var outputRoot = Path.Combine(hostRoot, ".jazor");
         var manifestPath = FindBuildState(outputRoot);
         if (!File.Exists(manifestPath))
         {
@@ -873,7 +915,7 @@ public sealed partial class SdkIntegrationTests
 
         Assert.AreEqual(0, build.ExitCode, build.ToString());
 
-        var outputRoot = Path.Combine(hostRoot, "jazor");
+        var outputRoot = Path.Combine(hostRoot, ".jazor");
         var manifestPath = FindBuildState(outputRoot);
         Assert.IsTrue(File.Exists(manifestPath), $"Manifest was not generated: {manifestPath}");
 
@@ -1163,7 +1205,7 @@ public sealed partial class SdkIntegrationTests
 
         Assert.AreEqual(0, build.ExitCode, build.ToString());
 
-        var outputRoot = Path.Combine(hostRoot, "jazor");
+        var outputRoot = Path.Combine(hostRoot, ".jazor");
         var manifestPath = FindBuildState(outputRoot);
         var modulePath = Path.Combine(outputRoot, "host", "app.mjs");
         Assert.IsTrue(File.Exists(manifestPath), $"Manifest was not generated: {manifestPath}");
@@ -1369,7 +1411,7 @@ public sealed partial class SdkIntegrationTests
 
         Assert.AreEqual(0, build.ExitCode, build.ToString());
 
-        var projectJazorRoot = Path.Combine(projectRoot, "jazor");
+        var projectJazorRoot = Path.Combine(projectRoot, ".jazor");
         var webRootJazor = Path.Combine(projectRoot, "wwwroot", "jazor");
         Assert.IsFalse(File.Exists(Path.Combine(projectJazorRoot, "jazor-manifest.json")));
         Assert.IsTrue(File.Exists(Path.Combine(projectJazorRoot, "host", "app.mjs")));
@@ -1441,7 +1483,7 @@ public sealed partial class SdkIntegrationTests
             "Jazor.Generated.ModuleCatalog.g.cs");
         StringAssert.Contains(generatedSource, "internal static partial class ModuleCatalog", StringComparison.Ordinal);
         Assert.IsFalse(
-            Directory.Exists(Path.Combine(projectRoot, "jazor")),
+            Directory.Exists(Path.Combine(projectRoot, ".jazor")),
             "A class library must stop at its assembly-contained ModuleCatalog even when JazorMode is globally inherited.");
     }
 
@@ -1564,7 +1606,7 @@ public sealed partial class SdkIntegrationTests
             "relativePath: \"libraries/direct-tool.mjs\"",
             StringComparison.Ordinal);
         Assert.IsFalse(
-            Directory.Exists(Path.Combine(hostRoot, "jazor")),
+            Directory.Exists(Path.Combine(hostRoot, ".jazor")),
             "An indirect Jazor dependency must not grant Emit to the host.");
         Assert.IsFalse(
             Directory.EnumerateFiles(hostRoot, "Jazor.Generated.ModuleCatalog.g.cs", SearchOption.AllDirectories).Any(),
@@ -1723,10 +1765,10 @@ public sealed partial class SdkIntegrationTests
             "dependencies: new string[] { \"libraries/provider.mjs\" }",
             StringComparison.Ordinal);
 
-        Assert.IsFalse(Directory.Exists(Path.Combine(providerRoot, "jazor")));
-        Assert.IsFalse(Directory.Exists(Path.Combine(intermediaryRoot, "jazor")));
+        Assert.IsFalse(Directory.Exists(Path.Combine(providerRoot, ".jazor")));
+        Assert.IsFalse(Directory.Exists(Path.Combine(intermediaryRoot, ".jazor")));
 
-        var outputRoot = Path.Combine(hostRoot, "jazor");
+        var outputRoot = Path.Combine(hostRoot, ".jazor");
         Assert.IsTrue(File.Exists(Path.Combine(outputRoot, "host", "app.mjs")));
         Assert.IsTrue(File.Exists(Path.Combine(outputRoot, "libraries", "provider.mjs")));
         var manifest = LoadManifest(FindBuildState(outputRoot));
@@ -1926,8 +1968,8 @@ public sealed partial class SdkIntegrationTests
             ]);
 
         Assert.AreEqual(0, buildHost.ExitCode, buildHost.ToString());
-        Assert.IsFalse(Directory.Exists(Path.Combine(providerRoot, "jazor")));
-        Assert.IsFalse(Directory.Exists(Path.Combine(intermediaryRoot, "jazor")));
+        Assert.IsFalse(Directory.Exists(Path.Combine(providerRoot, ".jazor")));
+        Assert.IsFalse(Directory.Exists(Path.Combine(intermediaryRoot, ".jazor")));
 
         var hostCatalog = ReadSingleGeneratedSource(
             Path.Combine(hostRoot, "obj"),
@@ -1936,7 +1978,7 @@ public sealed partial class SdkIntegrationTests
             hostCatalog,
             "dependencies: new string[] { \"libraries/nuget-provider.mjs\" }",
             StringComparison.Ordinal);
-        var outputRoot = Path.Combine(hostRoot, "jazor");
+        var outputRoot = Path.Combine(hostRoot, ".jazor");
         Assert.IsTrue(File.Exists(Path.Combine(outputRoot, "host", "nuget-app.mjs")));
         Assert.IsTrue(File.Exists(Path.Combine(outputRoot, "libraries", "nuget-provider.mjs")));
         var manifest = LoadManifest(FindBuildState(outputRoot));
@@ -1973,7 +2015,7 @@ public sealed partial class SdkIntegrationTests
 
         Assert.AreEqual(0, publish.ExitCode, publish.ToString());
 
-        var projectJazorRoot = Path.Combine(projectRoot, "jazor");
+        var projectJazorRoot = Path.Combine(projectRoot, ".jazor");
         var projectWebRootJazor = Path.Combine(projectRoot, "wwwroot", "jazor");
         var publishOutputRoot = Path.Combine(projectRoot, "bin", "Debug", "net11.0", "publish");
         var publishJazorRoot = Path.Combine(publishOutputRoot, "jazor");
@@ -2019,19 +2061,18 @@ public sealed partial class SdkIntegrationTests
 
         Assert.AreEqual(0, publish.ExitCode, publish.ToString());
 
-        var sourceJazorRoot = Path.Combine(projectRoot, "jazor");
+        var sourceJazorRoot = Path.Combine(projectRoot, ".jazor");
         var sourceWebRootJazor = Path.Combine(projectRoot, "wwwroot", "jazor");
         var publishedJazorRoot = Path.Combine(publishOutputRoot, "jazor");
-        var publishedWebRootJazor = Path.Combine(publishOutputRoot, "wwwroot", "jazor");
+        var publishedWebRoot = Path.Combine(publishOutputRoot, "wwwroot");
+        var publishedWebRootJazor = Path.Combine(publishedWebRoot, "jazor");
 
         Assert.IsFalse(File.Exists(Path.Combine(sourceJazorRoot, "jazor-manifest.json")));
         Assert.IsTrue(File.Exists(Path.Combine(sourceJazorRoot, "host", "app.mjs")));
         Assert.IsTrue(File.Exists(Path.Combine(sourceJazorRoot, "host", "app.mjs.map")));
-        Assert.IsFalse(File.Exists(Path.Combine(publishedJazorRoot, "jazor-manifest.json")));
-        Assert.IsTrue(File.Exists(Path.Combine(publishedJazorRoot, "dist", "bundle.js")));
-        Assert.IsFalse(Directory.Exists(Path.Combine(publishedJazorRoot, "host")));
-        Assert.IsFalse(Directory.Exists(Path.Combine(publishedJazorRoot, "node_modules")));
-        Assert.IsFalse(Directory.EnumerateFiles(publishedJazorRoot, "*.map", SearchOption.AllDirectories).Any());
+        Assert.IsTrue(File.Exists(Path.Combine(publishedWebRoot, "bundle.js")));
+        Assert.IsFalse(Directory.Exists(publishedJazorRoot), $"Only SSR publishes files under '{publishedJazorRoot}'.");
+        Assert.IsFalse(Directory.EnumerateFiles(publishedWebRoot, "*.map", SearchOption.AllDirectories).Any());
         Assert.IsFalse(
             Directory.Exists(sourceWebRootJazor),
             $"Build must not materialize artifacts under '{sourceWebRootJazor}'.");
@@ -2129,7 +2170,7 @@ public sealed partial class SdkIntegrationTests
 
         Assert.AreEqual(0, build.ExitCode, build.ToString());
 
-        var outputRoot = Path.Combine(projectRoot, "jazor");
+        var outputRoot = Path.Combine(projectRoot, ".jazor");
         var manifestPath = FindBuildState(outputRoot);
         var modulePath = Path.Combine(outputRoot, "host", "app.mjs");
 
@@ -2261,7 +2302,7 @@ public sealed partial class SdkIntegrationTests
 
         Assert.AreEqual(0, build.ExitCode, build.ToString());
 
-        var outputRoot = Path.Combine(projectRoot, "jazor");
+        var outputRoot = Path.Combine(projectRoot, ".jazor");
         var manifestPath = FindBuildState(outputRoot);
         var modulePath = Path.Combine(outputRoot, "host", "app.mjs");
 
@@ -2439,7 +2480,7 @@ public sealed partial class SdkIntegrationTests
 
         Assert.AreEqual(0, build.ExitCode, build.ToString());
 
-        var moduleRoot = Path.Combine(projectRoot, "jazor");
+        var moduleRoot = Path.Combine(projectRoot, ".jazor");
         var manifestPath = FindBuildState(moduleRoot);
         var modulePath = Path.Combine(moduleRoot, "host", "app.mjs");
         var bundlePath = Path.Combine(moduleRoot, "dist", "bundle.js");

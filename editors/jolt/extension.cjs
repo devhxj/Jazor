@@ -58,7 +58,7 @@ async function startClient(context, directory, source) {
 
     // Forward buffers without registering Jolt's authoring features for other languages.
     const linked = new Map();
-    const forwarded = new Set();
+    const forwarded = new Map();
     const sharedBuffer = document => {
         if (document.uri.scheme !== 'file' || !/\.(cs|vue|ts|tsx|mts|cts|js|jsx|mjs)$/i.test(document.fileName)) return false;
         if (linked.has(pathKey(document.fileName))) return true;
@@ -69,7 +69,7 @@ async function startClient(context, directory, source) {
     const open = document => {
         const key = document.uri.toString();
         if (!forwarded.has(key) && sharedBuffer(document)) {
-            forwarded.add(key);
+            forwarded.set(key, document.eol);
             return client.sendNotification('textDocument/didOpen', {
                 textDocument: { ...identifier(document), languageId: document.languageId, text: document.getText() },
             });
@@ -119,11 +119,18 @@ async function startClient(context, directory, source) {
     }
     context.subscriptions.push(
         vscode.workspace.onDidOpenTextDocument(open),
-        vscode.workspace.onDidChangeTextDocument(({ document, contentChanges }) => {
-            if (forwarded.has(document.uri.toString()) && contentChanges.length > 0)
-                return client.sendNotification('textDocument/didChange', {
-                    textDocument: identifier(document), contentChanges: [{ text: document.getText() }],
-                });
+        vscode.workspace.onDidChangeTextDocument(event => {
+            const { document, contentChanges } = event;
+            const key = document.uri.toString();
+            if (!forwarded.has(key)) return;
+            // A line-ending change affects separators outside the reported edit ranges.
+            const eolChanged = forwarded.get(key) !== document.eol;
+            if (!eolChanged && contentChanges.length === 0) return;
+            forwarded.set(key, document.eol);
+            const converter = client.code2ProtocolConverter;
+            const params = eolChanged ? converter.asChangeTextDocumentParams(document) :
+                converter.asChangeTextDocumentParams(event, document.uri, document.version);
+            return client.sendNotification('textDocument/didChange', params);
         }),
         vscode.workspace.onDidCloseTextDocument(close),
     );

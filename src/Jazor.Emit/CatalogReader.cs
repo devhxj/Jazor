@@ -115,10 +115,10 @@ internal static class CatalogReader
                 id,
                 relativePath,
                 content,
-                ArtifactHash.RequireSha256(hash, $"ModuleCatalog module '{id}' hash"),
+                hash,
                 hasSourceMap ? NormalizeRelativePath(sourceMapPath!) : null,
                 hasSourceMap ? sourceMapContent!.ReplaceLineEndings("\n") : null,
-                hasSourceMap ? ArtifactHash.RequireSha256(mapHash!, $"ModuleCatalog source map '{id}' hash") : null,
+                hasSourceMap ? mapHash : null,
                 PackageImports: ReadStrings(itemType, item, "PackageImports"),
                 Hmr: ReadHmrMetadata(itemType, item, id),
                 Dependencies: ReadStrings(itemType, item, "Dependencies", normalizePaths: true)));
@@ -255,9 +255,9 @@ internal static class CatalogReader
         var property = itemType.GetProperty(
             propertyName,
             BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-        if (property is null || property.GetValue(item) is null)
+        var value = property?.GetValue(item);
+        if (value is null)
             return [];
-        var value = property.GetValue(item);
         if (value is string || value is not IEnumerable values)
             throw new InvalidOperationException(
                 $"ModuleCatalog property '{propertyName}' must be a string collection.");
@@ -348,9 +348,8 @@ internal static class CatalogReader
            StringComparer.Ordinal.Equals(left.ImportPath, right.ImportPath);
 
     private static bool HashMatchesContent(string declaredHash, string content)
-        => StringComparer.Ordinal.Equals(
-            ArtifactHash.RequireSha256(declaredHash, "ModuleCatalog hash"),
-            ArtifactHash.ComputeSha256(content));
+        => string.Equals(ArtifactHash.RequireSha256(declaredHash, "ModuleCatalog hash"),
+            EmitContentHash.Compute(content), StringComparison.Ordinal);
 }
 
 /// <summary>Asset ownership inside one ModuleCatalog before it is attached to its module.</summary>

@@ -91,6 +91,62 @@ public sealed class EmitBrowserEntryTests
     }
 
     [TestMethod]
+    public void ModuleWriter_RepairsNonCanonicalBytesAndPreservesUnchangedFiles()
+    {
+        using var workspace = new Workspace();
+        var host = Path.Combine(workspace.Root, "Host.dll");
+        var manifest = Path.Combine(workspace.Output, "manifest.json");
+        const string content = "export const text = '中文';";
+        var module = CreateModule(host, "Host", "page.mjs", content);
+        var companion = CreateModule(host, "Host", "other.mjs", content);
+        var path = Path.Combine(workspace.Output, module.RelativePath);
+        var other = Path.Combine(workspace.Output, companion.RelativePath);
+        var first = ModuleWriter.Write(host, workspace.Output, manifest, [module, companion]);
+        Assert.IsTrue(first.IsSuccess, first.Error);
+        var manifestBytes = File.ReadAllBytes(manifest);
+        var timestamp = File.GetLastWriteTimeUtc(other);
+        File.WriteAllText(path, content, System.Text.Encoding.Unicode);
+        File.WriteAllBytes(manifest, [0xef, 0xbb, 0xbf, .. manifestBytes]);
+
+        var repaired = ModuleWriter.Write(host, workspace.Output, manifest, [module, companion]);
+
+        Assert.IsTrue(repaired.IsSuccess, repaired.Error);
+        Assert.AreEqual(1, repaired.Written);
+        Assert.AreEqual(1, repaired.Skipped);
+        CollectionAssert.AreEqual(System.Text.Encoding.UTF8.GetBytes(content), File.ReadAllBytes(path));
+        CollectionAssert.AreEqual(manifestBytes, File.ReadAllBytes(manifest));
+        Assert.AreEqual(timestamp, File.GetLastWriteTimeUtc(other));
+    }
+
+    [TestMethod]
+    [OSCondition(OperatingSystems.Windows)]
+    public void ModuleWriter_RetriesAChangedFileAfterItsHandleIsReleased()
+    {
+        using var workspace = new Workspace();
+        var host = Path.Combine(workspace.Root, "Host.dll");
+        var manifest = Path.Combine(workspace.Root, "manifest.json");
+        var module = CreateModule(host, "Host", "page.mjs", "export const value = 1;");
+        Directory.CreateDirectory(workspace.Output);
+        var path = Path.Combine(workspace.Output, module.RelativePath);
+        const string previous = "export const value = 0;";
+        File.WriteAllText(path, previous);
+        using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            var blocked = ModuleWriter.Write(host, workspace.Output, manifest, [module]);
+            Assert.IsFalse(blocked.IsSuccess);
+        }
+        Assert.AreEqual(previous, File.ReadAllText(path));
+        Assert.IsFalse(File.Exists(manifest));
+        CollectionAssert.AreEqual(new[] { path }, Directory.GetFiles(workspace.Output));
+
+        var built = ModuleWriter.Write(host, workspace.Output, manifest, [module]);
+
+        Assert.IsTrue(built.IsSuccess, built.Error);
+        Assert.AreEqual(1, built.Written);
+        Assert.AreEqual(module.Content, File.ReadAllText(path));
+    }
+
+    [TestMethod]
     public void ModuleWriter_SharedRootRejectsJoltModuleAndPreservesItsFilesOnRetry()
     {
         using var workspace = new Workspace();
@@ -171,6 +227,31 @@ public sealed class EmitBrowserEntryTests
     }
 
     [TestMethod]
+    public async Task ExecuteAsync_SsrRequiresRendererAndRetainsBrowserPackageImports()
+    {
+        using var workspace = new Workspace();
+        var assembly = CompileCatalog(workspace.Root, browserImport: "widget");
+        var packages = Path.Combine(workspace.Root, "package.json");
+        File.WriteAllText(packages, """{"dependencies":{"vue":"3","widget":"1"}}""");
+        var options = CreateOptions(workspace, assembly, ["app.js"]) with
+        {
+            SourceRoot = workspace.Root, EnableSsr = true, BundlerHandoff = true
+        };
+
+        var missingRenderer = await new EmitPipeline().ExecuteAsync(options);
+        Assert.IsFalse(missingRenderer.IsSuccess);
+        StringAssert.Contains(missingRenderer.Error, "No library manifest provides: @vue/server-renderer");
+        File.WriteAllText(packages, """{"dependencies":{"vue":"3","@vue/server-renderer":"3"}}""");
+        var missingBrowser = await new EmitPipeline().ExecuteAsync(options);
+        Assert.IsFalse(missingBrowser.IsSuccess);
+        StringAssert.Contains(missingBrowser.Error, "No library manifest provides: widget");
+        File.WriteAllText(packages, """{"dependencies":{"vue":"3","@vue/server-renderer":"3","widget":"1"}}""");
+        var built = await new EmitPipeline().ExecuteAsync(options);
+        Assert.IsTrue(built.IsSuccess, built.Error);
+        CollectionAssert.AreEqual(new[] { "app.js" }, ManifestModel.TryLoad(options.ManifestPath)!.Entries.ToArray());
+    }
+
+    [TestMethod]
     public void ProjectEntryWriter_ExplicitBrowserRoot_PreservesHydrationAndSsrRoots()
     {
         using var workspace = new Workspace();
@@ -195,7 +276,7 @@ public sealed class EmitBrowserEntryTests
         => new(assembly, assemblyName, path, path, path, content, ArtifactHash.ComputeSha256(content));
 
     private static string CompileCatalog(string directory, string unusedContent = "export const unused = 'UNUSED_MODULE_SENTINEL';",
-        string assemblyName = "BrowserEntryHost", string? dependency = null, string? facade = null)
+        string assemblyName = "BrowserEntryHost", string? dependency = null, string? facade = null, string? browserImport = null)
     {
         var declarations = new[]
         {
@@ -206,7 +287,8 @@ public sealed class EmitBrowserEntryTests
         var metadata = dependency is null ? "" :
             $"[assembly: System.Reflection.AssemblyMetadata(\"Jazor.Npm.PackageDependency:widget\", {Literal(dependency)})]";
         var facadeReference = facade is null ? "" : "public static Facade? Reference => null;";
-        var packageImports = dependency is not null || facade is not null ? """new[] { "widget" }""" : "new string[0]";
+        browserImport ??= dependency is not null || facade is not null ? "widget" : null;
+        var packageImports = browserImport is null ? "new string[0]" : $"new[] {{ {Literal(browserImport)} }}";
         var source = $$"""
             {{metadata}}
             namespace Jazor.Generated;

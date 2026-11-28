@@ -1,4 +1,5 @@
 using Jazor.Npm;
+using Jazor.Common.SourceMaps;
 using System.Text.Json;
 using Jolt.Compiler;
 using Jolt.Npm;
@@ -8,6 +9,44 @@ namespace Jolt.Compiler.Test;
 [TestClass]
 public sealed class ProjectCompilerTests
 {
+    [TestMethod]
+    public async Task Compile_RepeatedElementSignaturesRetainEachTagAndBreakpointLocation()
+    {
+        const string source = "<header title=\"first\">A</header>\n<footer title=\"last\">B</footer>";
+        var result = await JoltProjectCompiler.CompileAsync([new("Layout.jazor", source)]);
+        Assert.IsEmpty(result.Diagnostics, string.Join(Environment.NewLine, result.Diagnostics));
+        var module = result.Modules.Single();
+        var lines = module.Content.Split('\n');
+        var map = new SourceMapReader().Read(module.SourceMap);
+        foreach (var (tag, title, sourceLine) in new[] { ("header", "first", 0), ("footer", "last", 1) })
+        {
+            var call = $"$joltH(\"{tag}\", {{ \"title\": \"{title}\" }}";
+            var line = Array.FindIndex(lines, text => text.Contains(call, StringComparison.Ordinal));
+            Assert.IsTrue(line >= 0, module.Content);
+            Assert.IsTrue(map.Segments.Any(segment => segment.GeneratedLine == line && segment.SourceLine == sourceLine &&
+                segment.SourceColumn == 1 && map.Sources[segment.SourceIndex].Path == "Layout.jazor"), $"No source mapping for <{tag}>");
+        }
+    }
+
+    [TestMethod]
+    [DataRow("Page.jazor", "./clr/")]
+    [DataRow("Pages/Nested/Page.jazor", "../../clr/")]
+    public async Task Compile_ImportsClrFromTheSharedOutputRoot(string path, string relativeClr)
+    {
+        const string source = """
+            <p>@Matches</p>
+            @code {
+                [Parameter] public string Text { get; set; } = "";
+                private bool Matches => Text.StartsWith("page", StringComparison.OrdinalIgnoreCase);
+            }
+            """;
+        var result = await JoltProjectCompiler.CompileAsync([new(path, source)]);
+        Assert.IsEmpty(result.Diagnostics, string.Join(Environment.NewLine, result.Diagnostics));
+        var module = result.Modules.Single();
+        CollectionAssert.Contains(module.ClrImports.ToArray(), "clr/System/StringModule.js");
+        StringAssert.Contains(module.Content, $"from \"{relativeClr}System/StringModule.js\"");
+    }
+
     [TestMethod]
     public async Task Compile_BindsGenericArrayCallbackAndSlotToTheSameType()
     {

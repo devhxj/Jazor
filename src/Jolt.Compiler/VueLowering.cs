@@ -39,7 +39,9 @@ internal sealed partial class VueLowering(Projection projection, ComponentContra
         IInvocationOperation operation, Expression? instance, IReadOnlyList<Expression> arguments, SemanticInvocationLoweringContext context)
     {
         if (operation.TargetMethod.ContainingType.Name != projection.StateName ||
-            !projection.Intrinsics.TryGetValue(operation.TargetMethod.Name, out var intrinsic))
+            operation.Syntax.SyntaxTree.FilePath != projection.GeneratedPath ||
+            !operation.TargetMethod.Name.StartsWith(Projection.IntrinsicPrefix, StringComparison.Ordinal) ||
+            !projection.Intrinsics.TryGetValue(operation.Syntax.SpanStart, out var intrinsic))
             return null;
 
         Expression expression = intrinsic.Kind switch
@@ -73,7 +75,7 @@ internal sealed partial class VueLowering(Projection projection, ComponentContra
     }
 
     internal JoltModule Emit(Module compilerModule, INamedTypeSymbol moduleSymbol, string renderName, IReadOnlyList<IMethodSymbol> exposed,
-        IMethodSymbol? setupMethod)
+        IMethodSymbol? setupMethod, Compilation compilation, CancellationToken cancellationToken)
     {
         string path = ModulePath(contract.Path);
         var statements = new List<Statement>();
@@ -134,9 +136,9 @@ internal sealed partial class VueLowering(Projection projection, ComponentContra
             {
                 // Compiler CLR imports are root-relative in the output layout. Keep one
                 // runtime copy shared by components in every directory.
-                clrImports.Add(import.Source.Value[2..]);
+                var runtime = import.Source.Value[2..];
+                clrImports.Add(runtime);
                 var depth = path.Count(character => character == '/');
-                var runtime = ".jolt-runtime/" + import.Source.Value[2..];
                 var specifier = (depth == 0 ? "./" : string.Concat(Enumerable.Repeat("../", depth))) + runtime;
                 statements.Add(ImportDeclarationFactory.WithModulePath(import, specifier));
             }
@@ -214,8 +216,10 @@ internal sealed partial class VueLowering(Projection projection, ComponentContra
             statements.Add(new ExportDefaultDeclaration(Id(self)));
         }
 
+        // 共享 C# 记录的初始化也能生成 JS。断点应显示本次编译的源码，包括尚未保存的编辑。
         var artifact = new Module(NodeList.From(statements)).ToKnRECMAScriptWithSourceMap(path,
-            readSourceContent: _ => projection.Document.Source);
+            readSourceContent: source => source == projection.Document.Path ? projection.Document.Source :
+                compilation.SyntaxTrees.FirstOrDefault(tree => tree.FilePath == source)?.GetText(cancellationToken).ToString());
         var declaration = JoltTypeScriptDeclaration.Emit(contract, projection, moduleSymbol, StateType!, exposed);
         return new JoltModule(contract.Name, path, artifact.Content + "\n//# sourceMappingURL=" + Path.GetFileName(path) + ".map\n", artifact.SourceMapContent!)
         {

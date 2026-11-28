@@ -9,6 +9,25 @@ namespace Jolt.Syntax.Test;
 public sealed class JoltParserTest
 {
     [TestMethod]
+    public void Elements_UsesEachSnapshotsNodesAndInlineTemplates()
+    {
+        const string source = """
+            <aside><b /></aside>
+            @code { private RenderFragment Slot = () => @<em>Slot</em>; }
+            """;
+        var original = JoltParser.Parse(source);
+        Assert.IsEmpty(original.Diagnostics);
+        static string[] Names(JoltDocument document) => JoltTree.Elements(document).Select(element => element.Name).ToArray();
+
+        CollectionAssert.AreEqual(new[] { "aside", "b", "em" }, Names(original));
+        var changedMarkup = original with { Nodes = JoltParser.Parse("<section />").Nodes };
+        CollectionAssert.AreEqual(new[] { "section", "em" }, Names(changedMarkup));
+        var removedTemplate = original with { InlineTemplates = [] };
+        CollectionAssert.AreEqual(new[] { "aside", "b" }, Names(removedTemplate));
+        CollectionAssert.AreEqual(new[] { "aside", "b", "em" }, Names(original));
+    }
+
+    [TestMethod]
     public void Parse_PreservesInlineTemplateMarkupAndAuthorCodeExtent()
     {
         const string source = """

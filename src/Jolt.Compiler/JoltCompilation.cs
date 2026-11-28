@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text.Json;
 using Jazor.Npm;
 using Jolt.Npm;
 using Jolt.Syntax;
@@ -21,6 +23,29 @@ public sealed record JoltCompileOptions(
     public IReadOnlyList<NpmVueComponent> VueComponents { get; init; } = [];
     public string VueSourceRootRelative { get; init; } = ".";
     public bool Router { get; init; }
+
+    internal string Fingerprint(IReadOnlyList<JoltSource> sources) =>
+        Fingerprint(OptionsFingerprint(), sources);
+
+    internal static string Fingerprint(string optionsFingerprint, IReadOnlyList<JoltSource> sources) =>
+        Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { optionsFingerprint, sources })));
+
+    internal string OptionsFingerprint()
+    {
+        // 使用 Roslyn 实际绑定的模块版本。引用路径和修改时间都不能代表程序集内容。
+        var references = JoltProjectCompiler.PlatformReferences.Value.AddRange(References ?? [])
+            .Cast<PortableExecutableReference>().SelectMany(reference =>
+                ((AssemblyMetadata)reference.GetMetadata()).GetModules().Select(module => new { Version = module.GetModuleVersionId(), reference.Properties.Aliases, reference.Properties.EmbedInteropTypes }));
+        var inputs = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            RootNamespace, Router, VueSourceRootRelative,
+            CSharpSources, ProjectSources, ProjectDefines, references,
+            NpmComponents, NpmValues, VueComponents,
+            Compiler = typeof(JoltProjectCompiler).Module.ModuleVersionId,
+            Emitter = typeof(Jazor.Compiler.AstConverter).Module.ModuleVersionId,
+        });
+        return Convert.ToHexString(SHA256.HashData(inputs));
+    }
 }
 
 public sealed record JoltModule(string Name, string Path, string Content, string SourceMap)
@@ -35,11 +60,16 @@ public sealed record JoltModule(string Name, string Path, string Content, string
     {
         if (TypeScriptSourceMap is not { } encodedMap)
             return null;
+        return RelocateDeclarationMap(encodedMap, declarationFileName, relativeSourcePath.Replace('\\', '/'));
+    }
+
+    internal static string RelocateDeclarationMap(string encodedMap, string fileName, string sourcePath)
+    {
         var map = new SourceMapReader().Read(encodedMap);
         return new SourceMapWriter().Write(map with
         {
-            File = declarationFileName,
-            Sources = [map.Sources[0] with { Path = relativeSourcePath.Replace('\\', '/') }],
+            File = fileName,
+            Sources = [map.Sources[0] with { Path = sourcePath }],
         });
     }
 }

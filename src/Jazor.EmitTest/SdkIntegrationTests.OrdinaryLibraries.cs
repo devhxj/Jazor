@@ -89,7 +89,7 @@ public sealed partial class SdkIntegrationTests
         StringAssert.Contains(importInputs, "asset|Plain|");
         Assert.IsFalse(importInputs.Contains("asset|Plain.resources|", StringComparison.Ordinal),
             "Localized resource assemblies are not ordinary library implementations.");
-        var output = Path.Combine(host, "jazor");
+        var output = Path.Combine(host, ".jazor");
         var modules = Directory.GetFiles(Path.Combine(output, "_jazor", "libraries"), "*.mjs");
         Assert.HasCount(2, modules);
         Assert.IsTrue(modules.All(path => !File.ReadAllText(path).Contains("BackendOnly", StringComparison.Ordinal)));

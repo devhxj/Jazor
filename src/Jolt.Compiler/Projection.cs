@@ -34,7 +34,8 @@ internal sealed partial class Projection(JoltDocument document, string name, str
     internal IReadOnlyList<JoltImport> Imports { get; } = imports;
     private readonly List<(TextSpan Generated, JoltImport Import)> _inheritedImports = [];
     internal List<JoltMarkupBinding> MarkupBindings { get; } = [];
-    internal Dictionary<string, Intrinsic> Intrinsics { get; } = new(StringComparer.Ordinal);
+    internal Dictionary<int, Intrinsic> Intrinsics { get; } = [];
+    private readonly Dictionary<(string Result, string Parameters, string Generic), string> _intrinsicMethods = [];
     internal IEnumerable<ComponentContract> Dependencies => Intrinsics.Values.Select(intrinsic => intrinsic.Component)
         .OfType<ComponentContract>().Distinct();
     private readonly StringBuilder _code = new();
@@ -63,6 +64,7 @@ internal sealed partial class Projection(JoltDocument document, string name, str
         MarkupBindings.Clear();
         _code.Clear();
         Intrinsics.Clear();
+        _intrinsicMethods.Clear();
         _methods.Clear();
         _scopes.Clear();
         SlotMemberOrigins.Clear();
@@ -780,8 +782,9 @@ internal sealed partial class Projection(JoltDocument document, string name, str
                 Call(intrinsic, "object", "TRecord[] value", "<TRecord>");
             else
             {
-                var method = Call(intrinsic, "object", $"{property?.Type ?? vueAttributeType ?? (stringValue ? "string" : "object?")} value");
-                if (domEvent && property is { HasEventPayload: true })
+                var hasOverload = domEvent && property is { HasEventPayload: true };
+                var method = Call(intrinsic, "object", $"{property?.Type ?? vueAttributeType ?? (stringValue ? "string" : "object?")} value", hasOverloads: hasOverload);
+                if (hasOverload)
                 {
                     // Vue listeners may ignore all emitted arguments. Prefer the typed handler
                     // when the author supplies an overloaded method group covering both forms.
@@ -1059,11 +1062,19 @@ internal sealed partial class Projection(JoltDocument document, string name, str
         Write(");\n");
     }
 
-    private string Call(Intrinsic intrinsic, string result, string parameters, string generic = "")
+    private string Call(Intrinsic intrinsic, string result, string parameters, string generic = "", bool hasOverloads = false)
     {
-        string name = IntrinsicPrefix + Intrinsics.Count;
-        Intrinsics.Add(name, intrinsic);
-        _methods.Add($"private static {result} {name}{generic}({parameters}) => throw new global::System.NotImplementedException();\n");
+        // Roslyn 只需按签名绑定一次声明。Vue 按调用位置取回各标签、属性及其源码位置。
+        // 调用点额外声明的重载只参与该处的重载决议。
+        var signature = (result, parameters, generic);
+        if (hasOverloads || !_intrinsicMethods.TryGetValue(signature, out var name))
+        {
+            name = IntrinsicPrefix + Intrinsics.Count;
+            if (!hasOverloads)
+                _intrinsicMethods.Add(signature, name);
+            _methods.Add($"private static {result} {name}{generic}({parameters}) => throw new global::System.NotImplementedException();\n");
+        }
+        Intrinsics.Add(_code.Length, intrinsic);
         if (intrinsic.Kind != IntrinsicKind.Array)
             _anchors.Add((new TextSpan(_code.Length, name.Length), intrinsic.Span));
         Write(name + "(");

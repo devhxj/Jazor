@@ -8,6 +8,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 using System.IO;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace Jazor.Compiler;
 
@@ -191,8 +192,31 @@ public sealed class ESGenerator : IIncrementalGenerator
             }
         }
 
-        foreach (var plan in validPlans)
+        var token = context.CancellationToken;
+        var modules = new GeneratedModuleInfo?[validPlans.Length];
+        var warnings = new Diagnostic?[validPlans.Length];
+        var errors = new Diagnostic?[validPlans.Length];
+        // Roslyn 的生成器上下文只在调用线程使用。每个模块写自己的槽位，诊断仍按源顺序发布。
+        if (validPlans.Length >= 16 && compilation.Options.ConcurrentBuild)
+            Parallel.For(0, validPlans.Length, new ParallelOptions
+            {
+                CancellationToken = token, MaxDegreeOfParallelism = 4
+            }, Generate);
+        else
+            for (var i = 0; i < validPlans.Length; i++)
+                Generate(i);
+
+        for (var i = 0; i < validPlans.Length; i++)
         {
+            if (warnings[i] is { } warning) context.ReportDiagnostic(warning);
+            if (errors[i] is { } error) context.ReportDiagnostic(error);
+            if (modules[i] is { } generated) generatedModules.Add(generated);
+        }
+
+        void Generate(int index)
+        {
+            token.ThrowIfCancellationRequested();
+            var plan = validPlans[index];
             var candidate = plan.Candidate;
 
             try
@@ -205,7 +229,7 @@ public sealed class ESGenerator : IIncrementalGenerator
                         AstConverterProfile.ClrRuntime,
                         RuntimeClassPrivateStorage: storage,
                         CurrentModuleOutputPath: plan.RelativePath));
-                var module = converter.Convert().GetAwaiter().GetResult();
+                var module = converter.Convert(token).GetAwaiter().GetResult();
                 // Catalog/manifest records the declared project file path. A module body uses
                 // the ordinary relative URL from its own directory to that same file.
                 var moduleCatalogImportPaths = new HashSet<string>(
@@ -255,13 +279,14 @@ public sealed class ESGenerator : IIncrementalGenerator
                             sourceRootPath,
                             sourcePath => TryReadSourceContentFromCompilation(sourceContentLookup, sourcePath));
                     }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
                     catch (Exception ex)
                     {
-                        context.ReportDiagnostic(Diagnostic.Create(
+                        warnings[index] = Diagnostic.Create(
                             SourceMapGenerationFailed,
                             candidate.Location,
                             plan.TypeName,
-                            ex.Message));
+                            ex.Message);
                     }
 
                     content = Util.NormalizeLineEndingsToLf(artifact?.Content ?? module.ToKnRECMAScript());
@@ -271,7 +296,7 @@ public sealed class ESGenerator : IIncrementalGenerator
                     ? null
                     : Util.NormalizeLineEndingsToLf(artifact.SourceMapContent);
 
-                generatedModules.Add(new GeneratedModuleInfo(
+                modules[index] = new GeneratedModuleInfo(
                     assemblyName,
                     plan.TypeName,
                     plan.TypeName,
@@ -287,7 +312,7 @@ public sealed class ESGenerator : IIncrementalGenerator
                         generatedModulePaths),
                     artifact is null ? null : BuildSourceMapRelativePath(plan.RelativePath),
                     sourceMapContent,
-                    sourceMapContent is null ? null : ComputeSha256Hex(sourceMapContent)));
+                    sourceMapContent is null ? null : ComputeSha256Hex(sourceMapContent));
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex)
@@ -296,12 +321,12 @@ public sealed class ESGenerator : IIncrementalGenerator
                 // Its absence here can yield IInvalidOperation even when the final call binds.
                 // Leave binding diagnostics to Roslyn; unsupported bound operations still report.
                 if (liveNpm && ex is OperationTransformationException { Kind: OperationKind.Invalid })
-                    continue;
-                context.ReportDiagnostic(Diagnostic.Create(
+                    return;
+                errors[index] = Diagnostic.Create(
                     ModuleGenerationFailed,
                     candidate.Location,
                     plan.TypeName,
-                    ex.Message));
+                    ex.Message);
             }
         }
 

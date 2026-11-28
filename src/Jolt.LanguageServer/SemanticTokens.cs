@@ -81,6 +81,15 @@ internal sealed partial class LanguageFeatures
 
         foreach (var element in JoltTree.Elements(projection.Document))
         {
+            if (!element.Span.OverlapsWith(range))
+                continue;
+
+            // 视口可能只覆盖结束标签。复用解析器记录的范围，跳过无法贡献 token 的组件查询。
+            if (!range.Contains(element.NameSpan) &&
+                (element.ClosingNameSpan is not { } closing || !range.Contains(closing)) &&
+                !element.Attributes.Any(attribute => range.Contains(attribute.NameSpan)))
+                continue;
+
             var local = LocalComponent(element.Name);
             var component = Component(element.Name);
             if (local is null && component is null)
@@ -92,15 +101,15 @@ internal sealed partial class LanguageFeatures
             }
 
             Add(element.NameSpan, TokenKind.Class);
-            var closingTag = "</" + element.Name;
-            var elementText = projection.Document.Source.AsSpan(element.Span.Start, element.Span.Length).TrimEnd();
-            if (elementText.EndsWith(">", StringComparison.Ordinal) && elementText.LastIndexOf('<') is var closingStart &&
-                closingStart >= 0 && elementText[closingStart..].StartsWith(closingTag, StringComparison.Ordinal) &&
-                elementText[(closingStart + closingTag.Length)..^1].Trim().IsEmpty)
-                Add(new TextSpan(element.Span.Start + closingStart + 2, element.Name.Length), TokenKind.Class);
+            // Razor 容许 HTML 风格的大小写差异，组件着色沿用所绑定名称的拼写。
+            if (element.ClosingNameSpan is { } span && range.Contains(span) &&
+                projection.Document.Source.AsSpan(span.Start, span.Length).SequenceEqual(element.Name))
+                Add(span, TokenKind.Class);
 
             foreach (var attribute in element.Attributes)
             {
+                if (!range.Contains(attribute.NameSpan))
+                    continue;
                 if (component is not null && component.Events.Keys.Any(name => MatchesEvent(attribute.Name, name)))
                     Add(attribute.NameSpan, TokenKind.Event);
                 else if (local?.Properties.Any(property => property.Name.Equals(attribute.Name, StringComparison.OrdinalIgnoreCase)) == true ||

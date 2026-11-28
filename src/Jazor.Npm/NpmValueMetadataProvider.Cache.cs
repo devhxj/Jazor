@@ -8,7 +8,7 @@ namespace Jazor.Npm;
 
 public sealed partial class NpmValueMetadataProvider
 {
-    private static readonly string CacheVersion = string.Join("|",
+    internal static readonly string CacheVersion = string.Join("|",
         typeof(NpmValueMetadataProvider).Module.ModuleVersionId,
         typeof(NodeToolchain).Module.ModuleVersionId,
         WebIdlCarriers.Version,
@@ -21,6 +21,7 @@ public sealed partial class NpmValueMetadataProvider
         string? ModulePath { get; }
         Dictionary<string, string>? Realpaths { get; }
         Dictionary<string, string?>? ObservedInputs { get; set; }
+        bool UsesLocaleTool => false;
     }
 
     private static bool CanShareSnapshot(IQuerySnapshot snapshot, IReadOnlyDictionary<string, string?> fingerprints)
@@ -36,6 +37,7 @@ public sealed partial class NpmValueMetadataProvider
     internal sealed record CacheEntry<T>(T Data, Dictionary<string, string?> Inputs) where T : IQuerySnapshot;
     internal Action<IReadOnlyDictionary<string, string?>>? ObserveQueryInputs { get; set; }
     internal Action? ObserveChecker { get; set; }
+    internal Action<string, (ModuleResolution Module, Dictionary<string, string?> Inputs)?>? ObserveModuleValidation { get; init; }
     internal string PortableCacheDirectory { get; init; } =
         Path.Combine(NpmProjectionCache.UserCacheDirectory, "npm-metadata", "v1");
 
@@ -73,6 +75,31 @@ public sealed partial class NpmValueMetadataProvider
         }
     }
 
+    internal sealed record ModuleResolution(string Specifier, string ModulePath, Dictionary<string, string>? Realpaths);
+
+    internal async Task<bool> ValidateBuildModulesAsync(string project, string typescript, IReadOnlyList<ModuleResolution> modules,
+        Dictionary<string, string?> inputs,
+        Validation validation, CancellationToken token)
+    {
+        var installedTypeScript = await RestoreTypeScriptAsync(ResolveStore(), token, validation: validation);
+        if (typescript != installedTypeScript)
+            return false;
+        // Restore runs before checking the files. Consult the current pnpm workspace even
+        // when the previous declaration graph still happens to exist on disk.
+        if (await RestoreAsync(project, ResolveStore(), token) != "")
+            validation.Clear();
+        // Workspace configuration can appear, disappear, or move up the tree.
+        if (!PackageInputs(project).All(inputs.ContainsKey) ||
+            !inputs.All(input => validation.ReadFingerprint(input.Key) == input.Value))
+            return false;
+        foreach (var module in modules)
+        {
+            if (!await MatchesModuleAsync(project, module.Specifier, module.ModulePath, module.Realpaths, validation, token))
+                return false;
+        }
+        return true;
+    }
+
     internal async Task<T> ReadQueryAsync<T>(string documentPath, string moduleSpecifier, string mode, string? query,
         ConcurrentDictionary<(string Project, string Specifier, string Mode, string? Query), CacheEntry<T>> cache,
         Type owner, Func<string, string, string, string?, string, string, CancellationToken, Task<T>> read,
@@ -91,7 +118,7 @@ public sealed partial class NpmValueMetadataProvider
             if (cache.TryGetValue(key, out var cached) && MatchesInputs(cached, validation) &&
                 await MatchesModuleAsync(project, moduleSpecifier, cached, validation, cancellationToken))
             {
-                ReportInputs(cached.Inputs, typescript);
+                Report(cached);
                 return cached.Data;
             }
             var portableFile = PortableSnapshotPath(moduleSpecifier, mode, query, owner);
@@ -122,6 +149,7 @@ public sealed partial class NpmValueMetadataProvider
             if (!CanShareSnapshot(metadata, entry.Inputs))
             {
                 ReportInputs(entry.Inputs, typescript);
+                ObserveModuleValidation?.Invoke(typescript, null);
                 return metadata;
             }
             Remember(entry);
@@ -133,7 +161,16 @@ public sealed partial class NpmValueMetadataProvider
             {
                 cache[key] = entry;
                 remember?.Invoke(project, entry);
+                Report(entry);
+            }
+
+            void Report(CacheEntry<T> entry)
+            {
                 ReportInputs(entry.Inputs, typescript);
+                // Locale projections depend on an additional tool outside this TypeScript graph.
+                if (ObserveModuleValidation is { } observe)
+                    observe(typescript, entry.Data.UsesLocaleTool ? null :
+                        (new(moduleSpecifier, entry.Data.ModulePath!, entry.Data.Realpaths), entry.Inputs));
             }
 
         }
@@ -187,16 +224,20 @@ public sealed partial class NpmValueMetadataProvider
 
     private static async Task<bool> MatchesModuleAsync<T>(string project, string specifier, CacheEntry<T> entry,
         Validation? validation, CancellationToken cancellationToken) where T : IQuerySnapshot
+        => await MatchesModuleAsync(project, specifier, entry.Data.ModulePath!, entry.Data.Realpaths, validation, cancellationToken);
+
+    private static async Task<bool> MatchesModuleAsync(string project, string specifier, string modulePath,
+        Dictionary<string, string>? paths, Validation? validation, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var realpaths = JsonSerializer.Serialize(entry.Data.Realpaths, JsonOptions);
+        var realpaths = JsonSerializer.Serialize(paths, JsonOptions);
         var key = (project, specifier, realpaths);
         if (validation is not null && validation.Resolutions.TryGetValue(key, out var previous))
-            return previous == entry.Data.ModulePath;
+            return previous == modulePath;
         var resolved = await RunMetadataAsync(project, "resolve-module.mjs", [specifier, realpaths], cancellationToken);
         var module = JsonSerializer.Deserialize<string>(resolved);
         validation?.Resolutions.Add(key, module);
-        return module == entry.Data.ModulePath;
+        return module == modulePath;
     }
 
     private static async Task<CacheEntry<T>?> ReadCachedSnapshotAsync<T>(string path, Validation? validation, CancellationToken cancellationToken) where T : IQuerySnapshot
@@ -213,7 +254,7 @@ public sealed partial class NpmValueMetadataProvider
         catch (JsonException) { return null; }
     }
 
-    private static async Task<bool> WriteCachedSnapshotAsync<T>(string path, T entry, CancellationToken cancellationToken)
+    internal static async Task<bool> WriteCachedSnapshotAsync<T>(string path, T entry, CancellationToken cancellationToken)
     {
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try

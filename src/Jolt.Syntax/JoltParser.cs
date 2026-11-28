@@ -18,9 +18,12 @@ public static class JoltParser
     private static bool IsTemplate(IntermediateNode node) => node.GetType().Name == "TemplateIntermediateNode";
 
     public static JoltDocument Parse(string source, string path = "Component.razor")
-        => Parse(source, source, path);
+        => Parse(source, path, CSharpOptions);
 
-    private static JoltDocument Parse(string source, string parserSource, string path)
+    internal static JoltDocument Parse(string source, string path, CSharpParseOptions csharpOptions)
+        => Parse(source, source, path, csharpOptions);
+
+    private static JoltDocument Parse(string source, string parserSource, string path, CSharpParseOptions csharpOptions)
     {
         var capture = new CaptureDocumentPass();
         var engine = RazorProjectEngine.Create(
@@ -31,7 +34,7 @@ public static class JoltParser
                 builder.ConfigureParserOptions(options =>
                 {
                     options.UseRoslynTokenizer = true;
-                    options.CSharpParseOptions = CSharpOptions;
+                    options.CSharpParseOptions = csharpOptions;
                 });
                 builder.Features.Add(capture);
 
@@ -58,11 +61,11 @@ public static class JoltParser
         {
             // Razor's Roslyn tokenizer can throw on a terminal transition inside
             // C# while the author is typing @<. Keep offsets stable for recovery.
-            var recovered = Parse(source, parserSource[..^1] + " ", path);
+            var recovered = Parse(source, parserSource[..^1] + " ", path, csharpOptions);
             return recovered with { Diagnostics = recovered.Diagnostics.Add(new JoltDiagnostic("JOLT1001",
                 "Complete the Razor transition.", DiagnosticSeverity.Error, new TextSpan(source.Length - 1, 1))) };
         }
-        return new Projection(source).Convert(capture, path);
+        return new Projection(source, csharpOptions).Convert(capture, path);
     }
 
     private sealed class CaptureDocumentPass : IntermediateNodePassBase, IRazorDocumentClassifierPass
@@ -97,8 +100,9 @@ public static class JoltParser
         }
     }
 
-    private sealed class Projection(string source)
+    private sealed class Projection(string source, CSharpParseOptions csharpOptions)
     {
+        private CSharpParseOptions CodeOptions => csharpOptions;
         private readonly ImmutableArray<JoltDiagnostic>.Builder _diagnostics = ImmutableArray.CreateBuilder<JoltDiagnostic>();
         private ImmutableArray<JoltInlineTemplate> _templates = [];
 
@@ -142,7 +146,7 @@ public static class JoltParser
                     if (directive.Source is not { } raw)
                         continue;
                     var span = Span(raw);
-                    var tokens = SyntaxFactory.ParseTokens(Slice(span), initialTokenPosition: span.Start, options: CSharpOptions).ToArray();
+                    var tokens = SyntaxFactory.ParseTokens(Slice(span), initialTokenPosition: span.Start, options: csharpOptions).ToArray();
                     if (tokens.Length < 2 || !tokens[0].IsKind(SyntaxKind.UsingKeyword))
                         continue;
                     var end = tokens[^1].SpanStart;
@@ -254,7 +258,7 @@ public static class JoltParser
                         parts.Add(new BodyPart(Expression(span)));
                         break;
                     case CSharpCodeIntermediateNode:
-                        foreach (var token in SyntaxFactory.ParseTokens(Slice(span), initialTokenPosition: span.Start, options: CSharpOptions))
+                        foreach (var token in SyntaxFactory.ParseTokens(Slice(span), initialTokenPosition: span.Start, options: csharpOptions))
                             if (!token.IsKind(SyntaxKind.EndOfFileToken))
                                 parts.Add(new BodyPart(token));
                         break;
@@ -574,7 +578,7 @@ public static class JoltParser
                 // Let Roslyn locate the label colon after patterns and guards, which can
                 // themselves contain colons (property patterns and conditionals).
                 var syntax = (SwitchStatementSyntax)SyntaxFactory.ParseStatement(
-                    prefix + owner.Slice(code) + "}", options: CSharpOptions);
+                    prefix + owner.Slice(code) + "}", options: owner.CodeOptions);
                 if (syntax.Sections.FirstOrDefault()?.Labels.FirstOrDefault() is not { ColonToken.IsMissing: false } label)
                     return null;
                 var span = new TextSpan(code.Start, label.Span.End - prefix.Length);
@@ -587,7 +591,7 @@ public static class JoltParser
                 if (Kind == SyntaxKind.None)
                     return null;
                 var code = ReadCodeFragment();
-                var syntax = SyntaxFactory.ParseStatement(owner.CodeSlice(code), options: CSharpOptions, consumeFullText: false);
+                var syntax = SyntaxFactory.ParseStatement(owner.CodeSlice(code), options: owner.CodeOptions, consumeFullText: false);
                 if (syntax.Kind() is not (SyntaxKind.LocalDeclarationStatement or SyntaxKind.ExpressionStatement
                     or SyntaxKind.BreakStatement or SyntaxKind.ContinueStatement) || syntax.Span.IsEmpty)
                     return null;

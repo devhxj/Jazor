@@ -18,13 +18,14 @@ internal static class SourceTypeClosure
         CancellationToken cancellationToken = default,
         bool includeTypeAnnotations = false,
         Func<INamedTypeSymbol, bool>? includeDependency = null,
-        SemanticModel? rootModel = null)
+        SemanticModel? rootModel = null,
+        Dictionary<SyntaxTree, SemanticModel>? models = null)
     {
         var included = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
         var rootTypes = roots.Select(static root => root.OriginalDefinition)
             .ToImmutableHashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
         var pending = new Queue<INamedTypeSymbol>();
-        var models = new Dictionary<SyntaxTree, SemanticModel>();
+        models ??= new();
         if (rootModel is { IgnoresAccessibility: false, IsSpeculativeSemanticModel: false })
             models.Add(rootModel.SyntaxTree, rootModel);
         foreach (var root in rootTypes)
@@ -73,7 +74,7 @@ internal static class SourceTypeClosure
             type = type.OriginalDefinition;
             if (type.IsAnonymousType ||
                 !SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, compilation.Assembly) ||
-                type.DeclaringSyntaxReferences.Length == 0 ||
+                included.Contains(type) || type.DeclaringSyntaxReferences.Length == 0 ||
                 !isRoot && (Util.HasECMAScriptSupportMarker(type) || Util.HasECMAScriptSupportMarkerBaseType(type) ||
                     includeDependency?.Invoke(type) == false))
                 return;

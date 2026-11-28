@@ -6,18 +6,10 @@ using Jazor.Common;
 namespace Jazor.Emit;
 
 /// <summary>Persisted application manifest for generated modules, source maps, and assets.</summary>
-internal sealed record ManifestModel
+internal sealed partial record ManifestModel
 {
     public const int CurrentSchemaVersion = 1;
     public const int CurrentRuntimeProtocolVersion = 1;
-
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        PropertyNameCaseInsensitive = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
-    };
 
     public ManifestModel(string RootAssemblyPath, DateTime GeneratedAtUtc, List<ModuleEntry> Modules)
         : this(
@@ -83,6 +75,12 @@ internal sealed record ManifestModel
 
     public List<AssetEntry> Assets { get; init; }
 
+    public IReadOnlyList<string>? ClrModules { get; init; }
+
+    public IReadOnlyDictionary<string, string>? ClrModuleHashes { get; init; }
+
+    public IReadOnlyDictionary<string, string[]>? ClrModuleDependencies { get; init; }
+
     public static ManifestModel? TryLoad(string manifestPath)
     {
         if (!File.Exists(manifestPath))
@@ -123,15 +121,18 @@ internal sealed record ManifestModel
             generatedAtUtc,
             modules,
             entries,
-            assets);
+            assets)
+        {
+            ClrModules = ReadStringArray(root, "clrModules"),
+            ClrModuleHashes = root.TryGetProperty("clrModuleHashes", out var clrHashes)
+                ? clrHashes.Deserialize<Dictionary<string, string>>() : null,
+            ClrModuleDependencies = root.TryGetProperty("clrModuleDependencies", out var clrDependencies)
+                ? clrDependencies.Deserialize<Dictionary<string, string[]>>() : null,
+        };
     }
 
     public void Save(string manifestPath)
     {
-        var directory = Path.GetDirectoryName(manifestPath);
-        if (!string.IsNullOrEmpty(directory))
-            Directory.CreateDirectory(directory);
-
         var normalizedModules = NormalizeModules(Modules);
         var normalizedEntries = NormalizeEntries(Entries, normalizedModules, RootAssemblyName);
         var normalizedAssets = NormalizeAssets(Assets);
@@ -163,9 +164,13 @@ internal sealed record ManifestModel
                     module.Dependencies,
                     ToFileHmrMetadata(module.Hmr)))
                 .ToList(),
-            fileAssets);
+            fileAssets,
+            ClrModules,
+            ClrModuleHashes,
+            ClrModuleDependencies);
 
-        ProjectFileWriter.Write(manifestPath, JsonSerializer.Serialize(fileModel, JsonOptions));
+        ProjectFileWriter.Write(manifestPath,
+            JsonSerializer.SerializeToUtf8Bytes(fileModel, ManifestJsonContext.Default.ManifestFileModel));
     }
 
     private static List<ModuleEntry> ReadModules(JsonElement root)
@@ -618,13 +623,21 @@ internal sealed record ManifestModel
             document.RootElement.Clone());
     }
 
+    [JsonSourceGenerationOptions(WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, GenerationMode = JsonSourceGenerationMode.Serialization)]
+    [JsonSerializable(typeof(ManifestFileModel))]
+    private sealed partial class ManifestJsonContext : JsonSerializerContext;
+
     private sealed record ManifestFileModel(
         int SchemaVersion,
         int RuntimeProtocolVersion,
         string RootAssemblyName,
         List<string> Entries,
         List<ManifestModuleFileEntry> Modules,
-        List<ManifestAssetFileEntry>? Assets);
+        List<ManifestAssetFileEntry>? Assets,
+        IReadOnlyList<string>? ClrModules,
+        IReadOnlyDictionary<string, string>? ClrModuleHashes,
+        IReadOnlyDictionary<string, string[]>? ClrModuleDependencies);
 
     private sealed record ManifestModuleFileEntry(
         string AssemblyName,

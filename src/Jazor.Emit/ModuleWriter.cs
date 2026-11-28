@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.Json;
 using Jazor.Common;
 
@@ -12,14 +11,13 @@ namespace Jazor.Emit;
 /// </summary>
 internal sealed class ModuleWriter
 {
-    private static readonly UTF8Encoding Utf8WithoutBom = new(encoderShouldEmitUTF8Identifier: false);
-
     public static WriteResult Write(
         string rootAssemblyPath,
         string outputDirectory,
         string manifestPath,
         IReadOnlyList<ModuleRecord> modules,
-        IReadOnlyList<string>? browserEntries = null)
+        IReadOnlyList<string>? browserEntries = null,
+        bool deferManifest = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(rootAssemblyPath);
         ArgumentException.ThrowIfNullOrWhiteSpace(outputDirectory);
@@ -58,12 +56,13 @@ internal sealed class ModuleWriter
             // 过期文件按清单差异就地删除，这是增量收敛的唯一机制。
             var staleFiles = FindStaleFiles(outputRoot, existingManifest, desiredFiles)
                 .Where(file => !joltOwned.Contains(file)).ToArray();
-            var writer = new InPlaceMaterializer(outputRoot, manifestFile);
-            return writer.Commit(
+            var result = InPlaceMaterializer.Commit(
                 desiredFiles,
                 staleFiles,
-                nextManifest,
-                Utf8WithoutBom);
+                nextManifest);
+            if (result.IsSuccess && !deferManifest)
+                nextManifest.Save(manifestFile);
+            return result;
         }
         catch (Exception ex)
         {
@@ -87,7 +86,7 @@ internal sealed class ModuleWriter
             var typeName = Required(module.TypeName, "module type name");
             var content = (module.Content ?? string.Empty).ReplaceLineEndings("\n");
             var declaredHash = ArtifactHash.RequireSha256(module.Hash, $"Module '{id}' hash");
-            if (!string.Equals(declaredHash, ComputeSha256Hex(content), StringComparison.Ordinal))
+            if (!string.Equals(declaredHash, EmitContentHash.Compute(content), StringComparison.Ordinal))
                 throw new InvalidOperationException($"Module '{id}' hash does not match its content.");
             var hasSourceMap = !string.IsNullOrWhiteSpace(module.SourceMapRelativePath) ||
                                !string.IsNullOrWhiteSpace(module.SourceMapContent) ||
@@ -113,17 +112,17 @@ internal sealed class ModuleWriter
             var sourceMapContent = hasSourceMap
                 ? module.SourceMapContent!.ReplaceLineEndings("\n")
                 : null;
+            string? mapHash = null;
             if (sourceMapContent is not null)
             {
-                var declaredMapHash = ArtifactHash.RequireSha256(module.MapHash!, $"Module '{id}' source map hash");
-                if (!string.Equals(declaredMapHash, ComputeSha256Hex(sourceMapContent), StringComparison.Ordinal))
+                mapHash = ArtifactHash.RequireSha256(module.MapHash!, $"Module '{id}' source map hash");
+                if (!string.Equals(mapHash, EmitContentHash.Compute(sourceMapContent), StringComparison.Ordinal))
                     throw new InvalidOperationException($"Module '{id}' source map hash does not match its content.");
             }
             var emittedContent = hasSourceMap
                 ? AppendSourceMapUrl(content, Path.GetFileName(sourceMapPath!))
                 : content;
-            var emittedHash = ComputeSha256Hex(emittedContent);
-            var mapHash = sourceMapContent is null ? null : ComputeSha256Hex(sourceMapContent);
+            var emittedHash = hasSourceMap ? EmitContentHash.Compute(emittedContent) : declaredHash;
             var prepared = new PreparedModule(
                 module,
                 assemblyName,
@@ -399,9 +398,6 @@ internal sealed class ModuleWriter
             : normalized + "\n//# sourceMappingURL=" + mapFileName + "\n";
     }
 
-    private static string ComputeSha256Hex(string content)
-        => ArtifactHash.ComputeSha256(content);
-
     private sealed record PreparedModule(
         ModuleRecord Source,
         string AssemblyName,
@@ -432,16 +428,12 @@ internal sealed class ModuleWriter
     /// 不做目录级 staging、备份或回滚——失败显式返回，下一次构建按同一规则收敛。
     /// HMR 需要模块随时变更，整目录快照与之冲突（见 artifact-pipeline 的"写入与确定性"）。
     /// </summary>
-    private sealed class InPlaceMaterializer(string outputRoot, string manifestPath)
+    private static class InPlaceMaterializer
     {
-        private readonly string _outputRoot = Path.GetFullPath(outputRoot);
-        private readonly string _manifestPath = Path.GetFullPath(manifestPath);
-
-        public WriteResult Commit(
+        public static WriteResult Commit(
             IReadOnlyDictionary<string, DesiredFile> desiredFiles,
             IReadOnlyList<string> staleFiles,
-            ManifestModel manifest,
-            Encoding encoding)
+            ManifestModel manifest)
         {
             try
             {
@@ -452,26 +444,11 @@ internal sealed class ModuleWriter
                 foreach (var desired in desiredFiles.Values
                              .OrderBy(static file => file.RelativePath, StringComparer.OrdinalIgnoreCase))
                 {
-                    if (Directory.Exists(desired.TargetPath))
-                        throw new InvalidOperationException(
-                            $"Output target is a directory, not a file: '{desired.TargetPath}'.");
-
-                    var directory = Path.GetDirectoryName(desired.TargetPath);
-                    if (!string.IsNullOrWhiteSpace(directory))
-                        Directory.CreateDirectory(directory);
-
-                    if (File.Exists(desired.TargetPath) && FilesEqual(desired.TargetPath, desired.Content, encoding))
-                    {
+                    if (ProjectFileWriter.Write(desired.TargetPath, desired.Content))
+                        written++;
+                    else
                         skipped++;
-                        continue;
-                    }
-
-                    WriteAtomically(desired.TargetPath, desired.Content, encoding);
-                    written++;
                 }
-
-                // 清单最后写：它是"这一轮写了什么"的记录，只应在内容写入成功后更新。
-                WriteManifestAtomically(manifest);
 
                 foreach (var stale in staleFiles)
                 {
@@ -488,47 +465,6 @@ internal sealed class ModuleWriter
             {
                 return WriteResult.Fail(5, ex.Message);
             }
-        }
-
-        private void WriteManifestAtomically(ManifestModel manifest)
-        {
-            var directory = Path.GetDirectoryName(_manifestPath);
-            if (!string.IsNullOrWhiteSpace(directory))
-                Directory.CreateDirectory(directory);
-            manifest.Save(_manifestPath);
-        }
-
-        private static void WriteAtomically(string targetPath, string content, Encoding encoding)
-        {
-            // 临时文件与目标同目录，保证 rename 在同一卷上是原子操作。
-            var temporaryPath = targetPath + ".jazor-tmp-" + Guid.NewGuid().ToString("N");
-            try
-            {
-                File.WriteAllText(temporaryPath, content, encoding);
-                File.Move(temporaryPath, targetPath, overwrite: true);
-            }
-            finally
-            {
-                DeleteFile(temporaryPath);
-            }
-        }
-
-        private static bool FilesEqual(string path, string content, Encoding encoding)
-        {
-            try
-            {
-                return string.Equals(File.ReadAllText(path, encoding), content, StringComparison.Ordinal);
-            }
-            catch
-            {
-                return false;
-            }
-        }
-
-        private static void DeleteFile(string path)
-        {
-            if (File.Exists(path))
-                File.Delete(path);
         }
     }
 }

@@ -169,9 +169,8 @@ internal sealed partial class Projection
             $"global::System.Func<{binding.Type}, global::System.Threading.Tasks.Task> setter";
         string prefix = after is null ? "" : $"{update} assign, ";
         TextSpan span = (setter ?? after)!.CodeSpan;
-        string method = IntrinsicPrefix + Intrinsics.Count;
         int start = _code.Length;
-        Call(new(IntrinsicKind.ModelUpdate, span), update, prefix + callback);
+        var method = Call(new(IntrinsicKind.ModelUpdate, span), update, prefix + callback, hasOverloads: true);
         _methods.Add($"private static {update} {method}({prefix}{asyncCallback}) => throw new global::System.NotImplementedException();\n");
         if (after is not null)
         {

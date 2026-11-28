@@ -5,6 +5,7 @@
         <Nullable>enable</Nullable>
     </PropertyGroup>
     <ItemGroup>
+        <InternalsVisibleTo Include="Jolt.Compiler" />
         <Reference Include="Microsoft.CodeAnalysis.Razor.Compiler" HintPath="$(NetCoreSdkRoot)Sdks/Microsoft.NET.Sdk.Razor/source-generators/Microsoft.CodeAnalysis.Razor.Compiler.dll" />
         <Reference Include="Microsoft.AspNetCore.Razor.Utilities.Shared" HintPath="$(NetCoreSdkRoot)Sdks/Microsoft.NET.Sdk.Razor/source-generators/Microsoft.AspNetCore.Razor.Utilities.Shared.dll" />
         <Reference Include="Microsoft.CodeAnalysis" HintPath="$(NetCoreSdkRoot)Roslyn/bincore/Microsoft.CodeAnalysis.dll" />

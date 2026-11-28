@@ -99,7 +99,7 @@
           Condition="'$(_JazorDiscoverNpmProjection)' == 'true' and '$(_JazorNpmLiveEditor)' != 'true'">
     <ItemGroup>
       <Compile Include="$(_JazorNpmSource)" Condition="Exists('$(_JazorNpmSource)')" />
-      <FileWrites Include="$(_JazorNpmRequest);$(_JazorNpmSource);$(_JazorNpmNoImports)" />
+      <FileWrites Include="$(_JazorNpmRequest);$(_JazorNpmRequest).cache;$(_JazorNpmRequest).projection.cache;$(_JazorNpmSource);$(_JazorNpmNoImports)" />
     </ItemGroup>
   </Target>
 </Project>

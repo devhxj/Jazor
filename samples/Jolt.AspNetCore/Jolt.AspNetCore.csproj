@@ -8,7 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Jazor.AspNetCore.Dev/Jazor.AspNetCore.Dev.csproj" />
-    <ProjectReference Include="../../src/Jolt.Cli/Jolt.Cli.csproj"
+    <ProjectReference Include="../../src/Jolt.Cli/Jolt.Cli.csproj" Watch="false"
                       ReferenceOutputAssembly="false" Private="false" PrivateAssets="all" />
     <AssemblyMetadata Include="JazorGeneratedRoot" Value="$([MSBuild]::MakeRelative('$(MSBuildProjectDirectory)', '$(JazorDir)'))" />
   </ItemGroup>

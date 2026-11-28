@@ -72,9 +72,11 @@ public sealed class OrdinaryLibraryImportPlan
         RuntimeClassPrivateStorage privateStorage, CancellationToken cancellationToken)
     {
         var plan = new OrdinaryLibraryImportPlan(compilation, references, privateStorage, cancellationToken);
-        foreach (var type in SourceTypeClosure.Collect(compilation, roots, cancellationToken: cancellationToken))
+        // 闭包和导入成员读取同一批方法体。复用本次扫描的绑定结果，结束后释放模型。
+        var models = new Dictionary<SyntaxTree, SemanticModel>();
+        foreach (var type in SourceTypeClosure.Collect(compilation, roots, cancellationToken: cancellationToken, models: models))
             foreach (var syntax in type.DeclaringSyntaxReferences)
-                plan.CollectSyntax(compilation.GetSemanticModel(syntax.SyntaxTree), syntax.GetSyntax(cancellationToken));
+                plan.CollectSyntax(models[syntax.SyntaxTree], syntax.GetSyntax(cancellationToken));
         plan.Drain();
         plan.ValidateStaticInitialization();
         return plan;
@@ -205,13 +207,12 @@ public sealed class OrdinaryLibraryImportPlan
 
     private void CollectSyntax(SemanticModel model, SyntaxNode syntax)
     {
-        foreach (var node in syntax.DescendantNodesAndSelf())
+        foreach (var node in syntax.DescendantNodesAndSelf(static node => !IsMetadata(node)))
         {
             _cancellationToken.ThrowIfCancellationRequested();
             // A nameof expression binds its operands for metadata only. Those
             // symbols are compile-time metadata, not calls into the component's CLR body.
-            if (node.AncestorsAndSelf().Any(static ancestor => ancestor is AttributeSyntax or
-                InvocationExpressionSyntax { Expression: IdentifierNameSyntax { Identifier.ValueText: "nameof" } })) continue;
+            if (IsMetadata(node)) continue;
             if (model.GetOperation(node, _cancellationToken) is not { } operation) continue;
             switch (operation)
             {
@@ -228,6 +229,9 @@ public sealed class OrdinaryLibraryImportPlan
                 case IFieldReferenceOperation field when !field.Field.HasConstantValue: Add(field.Field); break;
             }
         }
+
+        static bool IsMetadata(SyntaxNode node) => node is AttributeSyntax or
+            InvocationExpressionSyntax { Expression: IdentifierNameSyntax { Identifier.ValueText: "nameof" } };
     }
 
     private void Drain()

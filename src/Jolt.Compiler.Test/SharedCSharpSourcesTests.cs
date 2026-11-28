@@ -7,6 +7,19 @@ namespace Jolt.Compiler.Test;
 public sealed class SharedCSharpSourcesTests
 {
     [TestMethod]
+    public async Task SharedRecordInitializerEmbedsTheDefiningCSharpSourceInTheComponentMap()
+    {
+        const string shared = "namespace App; public sealed record Badge { public string Title { get; init; } = string.Empty; }";
+        const string page = "<p>@Item.Title</p>\n@code { private Badge Item = new(); }";
+        var result = await JoltProjectCompiler.CompileAsync([new("Page.jazor", page)],
+            new JoltCompileOptions { CSharpSources = [new("Models/Badge.cs", shared)] });
+        Assert.IsEmpty(result.Diagnostics, string.Join(Environment.NewLine, result.Diagnostics));
+        var map = new Jazor.Common.SourceMaps.SourceMapReader().Read(result.Modules.Single().SourceMap);
+        Assert.AreEqual(shared, map.Sources.Single(source => source.Path == "Models/Badge.cs").Content);
+        Assert.AreEqual(page, map.Sources.Single(source => source.Path == "Page.jazor").Content);
+    }
+
+    [TestMethod]
     public async Task GetGeneratedRoot_ReadsImportedJazorDirBeforeFirstBuild()
     {
         var fixture = Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, "jolt-direct-output-" + Guid.NewGuid()));
@@ -33,6 +46,43 @@ public sealed class SharedCSharpSourcesTests
         finally
         {
             fixture.Delete(recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async Task LoadSources_UsesNewBuildInputsAfterEvaluation()
+    {
+        var project = Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, "jolt-project-inputs-" + Guid.NewGuid()));
+        try
+        {
+            var projectPath = Path.Combine(project.FullName, "App.csproj");
+            await File.WriteAllTextAsync(projectPath, """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <TargetFramework>net11.0</TargetFramework>
+                    <DefineConstants>EVALUATED</DefineConstants>
+                  </PropertyGroup>
+                </Project>
+                """);
+
+            var first = await JoltProjectLoader.LoadSourcesAsync(project.FullName, null, CancellationToken.None,
+                null, evaluateDotNetProject: true);
+            CollectionAssert.Contains(first.Options.ProjectDefines.ToArray(), "EVALUATED");
+
+            var diskPath = Path.Combine(project.CreateSubdirectory(".jazor").FullName, "project.inputs");
+            await File.WriteAllLinesAsync(diskPath, [$"project|{projectPath}", "define|BUILT"]);
+            var built = await JoltProjectLoader.LoadSourcesAsync(project.FullName, null, CancellationToken.None);
+            CollectionAssert.AreEqual(new[] { "BUILT" }, built.Options.ProjectDefines.ToArray());
+
+            var refreshed = await JoltProjectLoader.LoadSourcesAsync(project.FullName, null, CancellationToken.None,
+                null, evaluateDotNetProject: true);
+            CollectionAssert.Contains(refreshed.Options.ProjectDefines.ToArray(), "EVALUATED");
+            var cached = await JoltProjectLoader.LoadSourcesAsync(project.FullName, null, CancellationToken.None);
+            CollectionAssert.AreEqual(refreshed.Options.ProjectDefines.ToArray(), cached.Options.ProjectDefines.ToArray());
+        }
+        finally
+        {
+            project.Delete(recursive: true);
         }
     }
 
@@ -126,6 +176,55 @@ public sealed class SharedCSharpSourcesTests
                 """{"jolt":{"csharpSources":["../**/*Contracts.cs"]}}""");
             await Assert.ThrowsExactlyAsync<InvalidDataException>(() =>
                 JoltProjectLoader.LoadSourcesAsync(project.FullName, null, CancellationToken.None));
+        }
+        finally
+        {
+            project.Delete(recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async Task Compile_ExplicitSharedProjectSourceUsesProjectDefines()
+    {
+        var project = Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, "jolt-shared-conditional-" + Guid.NewGuid()));
+        try
+        {
+            var csproj = Path.Combine(project.FullName, "Host.csproj");
+            var contract = Path.Combine(project.FullName, "Contract.cs");
+            await File.WriteAllTextAsync(csproj, """<Project Sdk="Microsoft.NET.Sdk" />""");
+            await File.WriteAllTextAsync(contract, """
+                namespace Shared;
+                #if HOST
+                public sealed record Row(string Label);
+                #else
+                public sealed record Row(string DefaultLabel);
+                #endif
+                """);
+            await File.WriteAllTextAsync(Path.Combine(project.FullName, "Main.jazor"), """
+                @using Shared
+                <p>@Entry.Label</p>
+                @code { private Row Entry = new("Shared source"); }
+                """);
+            await File.WriteAllTextAsync(Path.Combine(project.FullName, "package.json"),
+                """{"jolt":{"csharpSources":["Contract.cs"]}}""");
+            var generated = Directory.CreateDirectory(Path.Combine(project.FullName, ".jazor"));
+            await File.WriteAllLinesAsync(Path.Combine(generated.FullName, "project.inputs"),
+                [$"project|{csproj}", $"source|{contract}", "define|HOST"]);
+
+            var workspace = await JoltProjectLoader.LoadSourcesAsync(project.FullName, null, CancellationToken.None);
+            Assert.HasCount(1, workspace.Options.CSharpSources);
+            Assert.IsEmpty(workspace.Options.ProjectSources);
+            var output = await JoltProjectCompiler.CompileAsync(workspace.Sources, workspace.Options);
+            Assert.IsEmpty(output.Diagnostics, string.Join(Environment.NewLine, output.Diagnostics));
+            Assert.HasCount(1, output.Modules);
+
+            var component = workspace.Sources.Single();
+            var focused = JoltProjectCompiler.ProjectEditorDocument(component, workspace.Sources, workspace.Options, default);
+            Assert.IsNotNull(focused);
+            var row = focused.SemanticModel.Compilation.GetTypeByMetadataName("Shared.Row");
+            Assert.IsNotNull(row);
+            Assert.HasCount(1, row.GetMembers("Label"));
+            Assert.IsEmpty(row.GetMembers("DefaultLabel"));
         }
         finally
         {

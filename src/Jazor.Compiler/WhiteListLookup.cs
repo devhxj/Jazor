@@ -111,6 +111,13 @@ internal static class WhiteListLookup
 	private static bool TryNormalizeDeclaredGenericParameters(string text, out string normalized)
 	{
 		normalized = null!;
+		// 没有泛型声明时无需分解签名。方法参数内部的 List<T> 也不能声明 T。
+		var genericStart = text.IndexOf('<');
+		if (genericStart < 0)
+			return false;
+		var parameters = text.IndexOf('(');
+		if (parameters >= 0 && genericStart > parameters)
+			return false;
 		if (!TryBuildGenericParameterOrdinalMap(text, out var genericParameters))
 			return false;
 
@@ -163,12 +170,12 @@ internal static class WhiteListLookup
 			while (index < declarationSegment.Length && IsIdentifierPart(declarationSegment[index]))
 				index++;
 
-			var token = declarationSegment.Substring(tokenStart, index - tokenStart);
 			var previous = GetPreviousMeaningfulChar(declarationSegment, tokenStart - 1);
 			var next = GetNextMeaningfulChar(declarationSegment, index);
 			if ((previous is '<' or ',') &&
 				next is '>' or ',')
 			{
+				var token = declarationSegment.Substring(tokenStart, index - tokenStart);
 				if (!genericParameters.ContainsKey(token))
 					genericParameters[token] = genericParameters.Count;
 			}

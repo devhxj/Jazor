@@ -13,6 +13,28 @@ namespace Jazor.CompilerTest;
 public sealed class ESGeneratorSourceMapCatalogTest
 {
     [TestMethod]
+    public void RunGenerator_ConcurrentModules_PreserveCatalogBytesAndDiagnosticOrder()
+    {
+        var trees = Enumerable.Range(0, 20).Select(index => CSharpSyntaxTree.ParseText($$"""
+            [ECMAScript.ECMAScriptModule("module{{index}}.js")]
+            public static class Module{{index}} { public static string Read() => string.Empty; }
+            """, TestMetadataReferences.PreviewParseOptions, $"Module{index}.cs")).ToArray();
+        var compilation = CSharpCompilation.Create("ModuleOrder", trees,
+            TestMetadataReferences.Net11.Add(MetadataReference.CreateFromFile(typeof(ECMAScript.ECMAScriptModuleAttribute).Assembly.Location)),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var scope = OverrideSourceMapArtifactFactoryForTest((node, path, include, root, read) =>
+            path is "module2.js" or "module17.js" ? throw new InvalidOperationException(path) :
+                node.ToKnRECMAScriptWithSourceMap(path, include, root, read));
+
+        var (_, serial) = RunGeneratorWithResult(compilation.WithOptions(compilation.Options.WithConcurrentBuild(false)));
+        var (_, parallel) = RunGeneratorWithResult(compilation.WithOptions(compilation.Options.WithConcurrentBuild(true)));
+        CollectionAssert.AreEqual(new[] { "JAZORG002/Module2.cs", "JAZORG002/Module17.cs" },
+            parallel.Diagnostics.Select(d => $"{d.Id}/{d.Location.SourceTree?.FilePath}").ToArray());
+        Assert.AreEqual(GetGeneratedSource(serial, "Jazor.Generated.ModuleCatalog.g.cs"),
+            GetGeneratedSource(parallel, "Jazor.Generated.ModuleCatalog.g.cs"));
+    }
+
+    [TestMethod]
     public void RunGenerator_StaticModule_EmitsSourceMapInTheModuleCatalog()
     {
         var compilation = CreateCompilation(

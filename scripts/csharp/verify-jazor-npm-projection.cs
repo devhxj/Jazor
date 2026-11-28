@@ -30,7 +30,7 @@ foreach (var file in new[] { "Jazor.Compiler.dll", "ECMAScript.dll", "ECMAScript
 
 using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(2));
 var stop = deadline.Token;
-var scratch = Directory.CreateDirectory(Path.Combine(repo, ".tmp", $"jazor-npm-projection-{Guid.NewGuid():N}"));
+var scratch = Directory.CreateDirectory(Path.Combine(repo, "test", "jazor", "npm-projection", Guid.NewGuid().ToString("N")));
 Console.WriteLine($"Ordinary C# fixture: {scratch.FullName}");
 try
 {
@@ -135,11 +135,126 @@ try
     var projectionFile = Path.Combine(scratch.FullName, "obj", "Debug", "net11.0", "Calendar.npm.g.cs");
     var assemblyFile = Path.Combine(scratch.FullName, "bin", "Debug", "net11.0", "Calendar.dll");
     var requestFile = Path.Combine(Path.GetDirectoryName(projectionFile)!, "Calendar.npm.inputs");
-    var stableFiles = new[] { projectionFile, requestFile, assemblyFile };
+    var projectionCache = requestFile + ".projection.cache";
+    var stableFiles = new[] { projectionFile, requestFile, assemblyFile, projectionCache };
+    if (!File.Exists(projectionCache))
+        throw new InvalidOperationException("The successful SDK build did not publish projection validation data.");
     var originalTimestamps = stableFiles.Select(File.GetLastWriteTimeUtc).ToArray();
     var unchanged = await BuildAsync("--no-restore");
     if (unchanged.ExitCode != 0 || !stableFiles.Select(File.GetLastWriteTimeUtc).SequenceEqual(originalTimestamps))
         throw new InvalidOperationException("An unchanged build rewrote the npm projection, SDK request or compiled assembly." + Environment.NewLine + unchanged.Output);
+
+    // 同时间戳的声明更改必须经过 TypeScript 检查。先构造失败，再确认修复后发布更新。
+    var declaration = Path.Combine(scratch.FullName, "node_modules", "date-fns", "addDays.d.ts");
+    var originalDeclaration = await File.ReadAllTextAsync(declaration, stop);
+    var declarationTimestamp = File.GetLastWriteTimeUtc(declaration);
+    try
+    {
+        const string summary = "Add the specified number of days to the given date.";
+        const string changedSummary = "Add the requested number of days to the given date.";
+        var changedDeclaration = originalDeclaration.Replace(summary, changedSummary, StringComparison.Ordinal);
+        if (changedDeclaration == originalDeclaration || changedDeclaration.Length != originalDeclaration.Length)
+            throw new InvalidOperationException("The declaration fixture no longer contains its expected summary.");
+        var malformed = originalDeclaration[..^1] + "@";
+        await ReplaceDeclarationAsync(malformed);
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var invalid = await BuildAsync("--no-restore");
+            if (invalid.ExitCode == 0 || !invalid.Output.Contains("error JAZOR:", StringComparison.Ordinal) ||
+                !stableFiles.Select(File.GetLastWriteTimeUtc).SequenceEqual(originalTimestamps))
+                throw new InvalidOperationException("A failed projection reused or replaced the prior successful result." +
+                    Environment.NewLine + invalid.Output);
+        }
+        await ReplaceDeclarationAsync(changedDeclaration);
+        var changed = await BuildAsync("--no-restore");
+        if (changed.ExitCode != 0 || !(await File.ReadAllTextAsync(projectionFile, stop)).Contains(changedSummary, StringComparison.Ordinal))
+            throw new InvalidOperationException("A same-timestamp declaration edit left stale generated C#." +
+                Environment.NewLine + changed.Output);
+    }
+    finally
+    {
+        await ReplaceDeclarationAsync(originalDeclaration);
+    }
+
+    File.Delete(projectionFile);
+    var missingProjection = await BuildAsync("--no-restore");
+    if (missingProjection.ExitCode != 0 || !File.Exists(projectionFile) ||
+        (await File.ReadAllTextAsync(projectionFile, stop)).Contains("Add the requested number of days", StringComparison.Ordinal))
+        throw new InvalidOperationException("The SDK did not regenerate the missing projection from the restored declaration." +
+            Environment.NewLine + missingProjection.Output);
+    var canonicalProjection = await File.ReadAllBytesAsync(projectionFile, stop);
+    var projectionTimestamp = File.GetLastWriteTimeUtc(projectionFile);
+    await File.WriteAllTextAsync(projectionFile, await File.ReadAllTextAsync(projectionFile, stop), System.Text.Encoding.Unicode, stop);
+    File.SetLastWriteTimeUtc(projectionFile, projectionTimestamp);
+    var changedEncoding = await BuildAsync("--no-restore");
+    if (changedEncoding.ExitCode != 0 || !canonicalProjection.SequenceEqual(File.ReadAllBytes(projectionFile)))
+        throw new InvalidOperationException("The SDK did not repair a same-timestamp projection with modified bytes." +
+            Environment.NewLine + changedEncoding.Output);
+
+    async Task ReplaceDeclarationAsync(string text)
+    {
+        // Replace the pnpm-linked file before editing to preserve the shared store.
+        var temporary = declaration + ".tmp";
+        await File.WriteAllTextAsync(temporary, text, stop);
+        File.SetLastWriteTimeUtc(temporary, declarationTimestamp);
+        File.Move(temporary, declaration, overwrite: true);
+    }
+
+    // 使用相同长度和修改时间替换调用。编译器应得到新的导出，移除旧的签名。
+    var sourceTimestamp = File.GetLastWriteTimeUtc(sourceFile);
+    await File.WriteAllTextAsync(sourceFile, validSource.Replace("Dates.AddDays", "Dates.SubDays", StringComparison.Ordinal), stop);
+    File.SetLastWriteTimeUtc(sourceFile, sourceTimestamp);
+    var replaced = await BuildAsync("--no-restore");
+    var replacedSource = await File.ReadAllTextAsync(projectionFile, stop);
+    if (replaced.ExitCode != 0 || !replacedSource.Contains("SubDays(", StringComparison.Ordinal) ||
+        replacedSource.Contains("AddDays(", StringComparison.Ordinal))
+        throw new InvalidOperationException("Replacing AddDays with SubDays at the original timestamp left a stale projection." + Environment.NewLine + replaced.Output);
+
+    // 保持引用路径与时间戳不变，切换该 DLL 是否公开 Exports。使用方必须重新选择类型所有者。
+    await File.WriteAllTextAsync(sourceFile,
+        "using Dates = Npm.DateFns.Exports; public class Calendar { public ECMAScript.Date Run(ECMAScript.Date input) => Dates.AddDays(input, 1); }", stop);
+    var referenceDirectory = scratch.CreateSubdirectory("obj/ReferenceFixture").FullName;
+    var referenceProject = Path.Combine(referenceDirectory, "Facade.csproj");
+    var referenceSource = Path.Combine(referenceDirectory, "Facade.cs");
+    var referenceAssembly = Path.Combine(referenceDirectory, "bin", "Debug", "net11.0", "Facade.dll");
+    var helper = new XElement("Project", new XAttribute("Sdk", "Microsoft.NET.Sdk"),
+        new XElement("PropertyGroup", new XElement("TargetFramework", "net11.0")));
+    helper.Save(referenceProject);
+    await File.WriteAllTextAsync(referenceSource, "public static class Placeholder { }", stop);
+    var referenceItem = new XElement("ItemGroup", new XElement("Reference", new XAttribute("Include", "Facade"),
+        new XElement("HintPath", referenceAssembly)));
+    project.Add(referenceItem);
+    project.Save(projectFile);
+    foreach (var suppliesFacade in new[] { false, true })
+    {
+        var priorTimestamp = File.GetLastWriteTimeUtc(referenceAssembly);
+        if (suppliesFacade)
+            await File.WriteAllTextAsync(referenceSource,
+                "namespace Npm.DateFns { public static class Exports { public static T AddDays<T>(T date, double days) => date; } }", stop);
+        var builtReference = await RunAsync(referenceDirectory, ["build", referenceProject, "--nologo"]);
+        if (builtReference.ExitCode != 0) throw new InvalidOperationException(builtReference.Output);
+        if (suppliesFacade) File.SetLastWriteTimeUtc(referenceAssembly, priorTimestamp);
+        // 此处故意伪造 DLL 的时间戳。关闭 csc 的跨进程引用缓存，独立检验 Jazor 的绑定缓存。
+        var consumer = await BuildAsync("--no-restore", "-p:UseSharedCompilation=false");
+        if (consumer.ExitCode != 0 || File.Exists(projectionFile) == suppliesFacade)
+            throw new InvalidOperationException("The projection used a stale referenced facade." + Environment.NewLine + consumer.Output);
+    }
+    referenceItem.Remove();
+    project.Save(projectFile);
+
+    // 同一源码第二次会从绑定快照恢复位置，#line 的作者路径与行列也要保留。
+    var mapped = validSource.Replace("using Dates = Npm.DateFns.Exports;",
+        "#line 70 \"MappedCalendar.cs\"\nusing Dates = Npm.DateFns.NoSuchSubpath.Exports;\n#line default", StringComparison.Ordinal);
+    await File.WriteAllTextAsync(sourceFile, mapped, stop);
+    for (var attempt = 0; attempt < 2; attempt++)
+    {
+        var invalid = await BuildAsync("--no-restore");
+        if (invalid.ExitCode == 0 || !invalid.Output.Contains("MappedCalendar.cs(70,1): error JAZOR:", StringComparison.Ordinal) ||
+            !invalid.Output.Contains("No public npm export matches Npm.DateFns.NoSuchSubpath", StringComparison.Ordinal))
+            throw new InvalidOperationException("The invalid subpath lost its mapped using location." + Environment.NewLine + invalid.Output);
+    }
+
+    await File.WriteAllTextAsync(sourceFile, validSource, stop);
 
     var manifest = Path.Combine(scratch.FullName, "package.json");
     var backupManifest = manifest + ".saved";

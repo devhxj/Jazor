@@ -52,20 +52,25 @@ internal sealed class EmitPipeline
             var validatedAssets = ValidateCatalogAssets(
                 options.SourceRoot,
                 collection.Assets,
-                GetReservedOutputPaths(collection.Modules),
+                GetReservedOutputPaths(collection.Modules, outputRoot, manifestPath, options.BundlerHandoff),
                 cancellationToken);
             FinishStage("completed");
             StartStage("write project");
 
             // 就地写入最终 jazor/：不做 staging、备份或回滚。失败显式返回，下一次构建收敛。
             Directory.CreateDirectory(outputRoot);
+            // 与组件发布共用写锁，从读取旧清单到原子发布新清单保持同一代所有权。
+            using var lease = options.BundlerHandoff
+                ? await GeneratedOutputLease.OpenAsync(outputRoot, FileAccess.ReadWrite, cancellationToken).ConfigureAwait(false)
+                : null;
 
             var moduleWrite = ModuleWriter.Write(
                 options.RootAssemblyPath,
                 outputRoot,
                 manifestPath,
                 collection.Modules,
-                browserEntries);
+                browserEntries,
+                deferManifest: options.BundlerHandoff);
             if (moduleWrite.Manifest is not { } applicationManifest)
                 return Fail(moduleWrite.ExitCode, moduleWrite.Error!);
 
@@ -77,41 +82,36 @@ internal sealed class EmitPipeline
                 options.EnableSsr,
                 applicationManifest.Modules.Where(module => module.Hmr is not null)
                     .Select(module => module.RelativePath).ToArray());
-            var browserImports = GetPackageImports(applicationManifest);
-
             CopyCatalogAssets(outputRoot, validatedAssets, cancellationToken);
 
             // Resolve package resources only after the application graph is known. Passing an
             // explicit (possibly empty) root set prevents unused package entries from leaking
             // into the output merely because their manifest was transitively available.
-            var materializer = new LibraryMaterializer();
             var bundlerPackages = options.BundlerHandoff ? ReadBundlerPackages(options.SourceRoot) : null;
-            var browserLibraries = materializer.Materialize(
+            // SSR contributes package roots before the shared plan validates and writes files.
+            var requiredImports = applicationManifest.Modules.SelectMany(static module => module.PackageImports ?? []);
+            if (options.EnableSsr)
+                requiredImports = requiredImports.Concat([SsrVueSpecifier, SsrRendererSpecifier]);
+            var packageLibraries = new LibraryMaterializer().Materialize(
                 options.LibraryManifests,
                 outputRoot,
                 options.Mode,
-                browserImports,
+                requiredImports,
                 applicationManifest.Modules.Select(static module => module.RelativePath),
                 collection.ProjectedPackages,
                 bundlerPackages);
-            var packageLibraries = browserLibraries;
-            if (options.EnableSsr)
+            if (options.BundlerHandoff)
             {
-                // SSR adds its runtime packages to the same project before the single pnpm restore.
-                var ssrImports = browserImports.Concat([SsrVueSpecifier, SsrRendererSpecifier])
-                    .Distinct(StringComparer.Ordinal)
-                    .OrderBy(static value => value, StringComparer.Ordinal);
-                packageLibraries = materializer.Materialize(
-                    options.LibraryManifests,
-                    outputRoot,
-                    options.Mode,
-                    ssrImports,
-                    applicationManifest.Modules.Select(static module => module.RelativePath),
-                    collection.ProjectedPackages,
-                    bundlerPackages);
+                // 交接清单只发布已落盘的 CLR 依赖闭包。组件可以复用同一个 ES module 实例。
+                var clr = packageLibraries.ClrModules;
+                (applicationManifest with
+                {
+                    ClrModules = clr.Count == 0 ? null : clr.Keys.ToArray(),
+                    ClrModuleHashes = clr.Count == 0 ? null : clr.ToDictionary(pair => pair.Key, pair => pair.Value.Hash, StringComparer.Ordinal),
+                    ClrModuleDependencies = clr.Count == 0 ? null : clr.ToDictionary(pair => pair.Key, pair => pair.Value.Dependencies, StringComparer.Ordinal),
+                }).Save(manifestPath);
             }
-            // Standard JavaScript tooling and NodeApi consume this same package.json/node_modules from jazor/.
-            if (!options.BundlerHandoff)
+            else
                 LibraryPackageWriter.WritePackageProject(outputRoot, packageLibraries, options.EnableSsr);
             FinishStage("completed");
             // The consumer bundler resolves templates, aliases and dynamic imports in a handoff.
@@ -231,34 +231,6 @@ internal sealed class EmitPipeline
         return packages;
     }
 
-    private static IReadOnlyList<string> GetPackageImports(ManifestModel manifest)
-    {
-        // The application manifest is the authoritative carrier for generated project modules.
-        // A module path may also appear in PackageImports when a direct Razor render edge was
-        // discovered before the catalog was assembled; keep it in the application graph and do
-        // not ask a library manifest to provide the same authored path.
-        var applicationModulePaths = manifest.Modules
-            .Select(static module => NormalizeModuleIdentity(module.RelativePath))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        return manifest.Modules
-            .SelectMany(static module => module.PackageImports ?? [])
-            .Where(static value => !string.IsNullOrWhiteSpace(value))
-            .Select(static value => value.Trim())
-            .Where(value => !applicationModulePaths.Contains(NormalizeModuleIdentity(value)))
-            .Distinct(StringComparer.Ordinal)
-            .OrderBy(static value => value, StringComparer.Ordinal)
-            .ToArray();
-
-        static string NormalizeModuleIdentity(string value)
-        {
-            var normalized = value.Replace('\\', '/').Trim();
-            while (normalized.StartsWith("./", StringComparison.Ordinal))
-                normalized = normalized[2..];
-            return normalized.TrimStart('/');
-        }
-    }
-
     private async Task<ToolchainResult> BuildBrowserBundleAsync(
         EmitOptions options,
         string projectRoot,
@@ -319,7 +291,7 @@ internal sealed class EmitPipeline
                 ? null
                 : NormalizeHash(asset.Hash);
             if (expectedHash is not null &&
-                !string.Equals(ComputeSha256(sourcePath), expectedHash, StringComparison.Ordinal))
+                !string.Equals(EmitContentHash.ComputeFile(sourcePath), expectedHash, StringComparison.Ordinal))
             {
                 throw new LibraryException(
                     "JAZOR_MODULE_ASSET_HASH_MISMATCH",
@@ -353,7 +325,7 @@ internal sealed class EmitPipeline
 
             File.Copy(asset.SourcePath, targetPath, overwrite: true);
             if (asset.ExpectedHash is not null &&
-                !string.Equals(ComputeSha256(targetPath), asset.ExpectedHash, StringComparison.Ordinal))
+                !string.Equals(EmitContentHash.ComputeFile(targetPath), asset.ExpectedHash, StringComparison.Ordinal))
             {
                 File.Delete(targetPath);
                 throw new LibraryException(
@@ -371,9 +343,16 @@ internal sealed class EmitPipeline
     /// <summary>
     /// 在首次写入前检查模块是否覆盖项目入口/配置，并保留模块与 map 路径供 asset 冲突检查。
     /// </summary>
-    private static IReadOnlySet<string> GetReservedOutputPaths(IReadOnlyList<ModuleRecord> modules)
+    private static IReadOnlySet<string> GetReservedOutputPaths(IReadOnlyList<ModuleRecord> modules,
+        string outputRoot, string manifestPath, bool handoff)
     {
         var owned = CreateReservedPathSet();
+        if (handoff)
+        {
+            owned.Add(GeneratedOutputLease.FileName);
+            owned.Add("jolt.modules.json");
+            owned.Add(Path.GetRelativePath(outputRoot, manifestPath).Replace('\\', '/'));
+        }
         var paths = new HashSet<string>(owned, StringComparer.OrdinalIgnoreCase);
         foreach (var module in modules)
         {
@@ -474,9 +453,6 @@ internal sealed class EmitPipeline
         }
         return rightStream.ReadByte() < 0;
     }
-
-    private static string ComputeSha256(string path)
-        => ArtifactHash.ComputeSha256(File.ReadAllBytes(path));
 
     private static string NormalizeHash(string value)
         => ArtifactHash.RequireSha256(value, "ModuleCatalog asset hash");

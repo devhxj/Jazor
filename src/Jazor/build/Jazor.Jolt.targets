@@ -11,15 +11,28 @@
   <ItemGroup>
     <Content Update="package.json;pnpm-lock.yaml;index.html;vite.config.*;public/**/*"
              CopyToOutputDirectory="Never" CopyToPublishDirectory="Never" />
-    <UpToDateCheckInput Include="**/*.jazor;**/*.vue;index.html;package.json;vite.config.*"
-                        Exclude="$(DefaultItemExcludes);$(_JoltRoot)**/*" />
-    <UpToDateCheckInput Include="pnpm-lock.yaml" Condition="Exists('pnpm-lock.yaml')" />
-    <UpToDateCheckInput Include=".npmrc" Condition="Exists('.npmrc')" />
+    <!-- VS 的快速检查和 MSBuild 使用同一份作者输入；public 中的资源可以没有扩展名。 -->
+    <_JoltAuthorInput Include="**/*.jazor;**/*.vue;**/*.ts;**/*.tsx;**/*.mts;**/*.cts;**/*.js;**/*.jsx;**/*.mjs;**/*.cjs;**/*.css;**/*.html;**/*.json;vite.config.*;public/**/*"
+                      Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder);**/node_modules/**/*;**/dist/**/*;**/.jazor/**/*;$(_JoltRoot)**/*" />
+    <_JoltAuthorInput Include="pnpm-lock.yaml" Condition="Exists('pnpm-lock.yaml')" />
+    <_JoltAuthorInput Include=".npmrc" Condition="Exists('.npmrc')" />
+    <_JoltAuthorInput Include=".env*" />
+    <UpToDateCheckInput Include="@(_JoltAuthorInput->DistinctWithCase())" Set="JoltSources" />
+    <!-- 修改模板不会更新宿主 DLL 或模块清单。VS 应和完成此次检查的时间戳比较。 -->
+    <UpToDateCheckOutput Include="$(IntermediateOutputPath)jolt.check" Set="JoltSources" Condition="'$(Configuration)' == 'Debug'" />
+    <UpToDateCheckOutput Include="$(IntermediateOutputPath)jolt.bundle" Set="JoltSources" Condition="'$(Configuration)' != 'Debug'" />
     <UpToDateCheckBuilt Include="$(_JoltRoot)jolt.modules.json" Set="JoltOutputs" />
     <UpToDateCheckBuilt Include="$(_JoltRoot)dist/index.html" Set="JoltOutputs" Condition="'$(Configuration)' != 'Debug'" />
   </ItemGroup>
 
-  <Target Name="_ResolveJoltTool" BeforeTargets="GetAssemblyAttributes" Condition="'$(DesignTimeBuild)' != 'true'">
+  <!-- SDK 热重载按静态 ProjectReference 图加载项目。保留工具路径供 AssemblyInfo 使用。 -->
+  <ItemGroup Condition="'$(DesignTimeBuild)' == 'true' and '$(IsGraphBuild)' == 'true'">
+    <_JoltProject Include="@(ProjectReference->WithMetadataValue('Filename', 'Jolt.Cli')->WithMetadataValue('Watch', 'false')->WithMetadataValue('ReferenceOutputAssembly', 'false')->WithMetadataValue('OutputItemType', ''))" />
+    <ProjectReference Remove="@(_JoltProject)" />
+  </ItemGroup>
+
+  <!-- Roslyn Hot Reload 再次生成 AssemblyInfo。设计时也要解析同一个宿主标识，此目标只读取工具路径。 -->
+  <Target Name="_ResolveJoltTool" BeforeTargets="GetAssemblyAttributes">
     <ItemGroup>
       <_JoltProject Include="@(ProjectReference)" Condition="'%(ProjectReference.Filename)' == 'Jolt.Cli'" />
     </ItemGroup>
@@ -41,12 +54,27 @@
     </ItemGroup>
   </Target>
 
-  <Target Name="_CollectJoltBuildInputs">
+  <Target Name="_CollectJoltAuthorInputs" BeforeTargets="CollectUpToDateCheckInputDesignTime">
+    <PropertyGroup>
+      <_JoltProjectRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)'))</_JoltProjectRoot>
+    </PropertyGroup>
     <ItemGroup>
-      <_JoltBuildInput Include="@(None);@(Content)"
-                       Condition="($([System.Text.RegularExpressions.Regex]::IsMatch('%(Extension)', '(?i)^\.(jazor|vue|ts|tsx|js|mjs|css|html|json)$')) or $([System.Text.RegularExpressions.Regex]::IsMatch('%(Identity)', '^(?i)public[\\/]'))) and !$([System.Text.RegularExpressions.Regex]::IsMatch('%(Identity)', '(?i)(^|[\\/])(node_modules|\.jazor|dist)[\\/]')) and !$([System.String]::Copy('%(FullPath)').StartsWith('$(_JoltRoot)'))" />
-      <_JoltBuildInput Include="pnpm-lock.yaml" Condition="Exists('pnpm-lock.yaml')" />
-      <_JoltBuildInput Include=".npmrc" Condition="Exists('.npmrc')" />
+      <!-- Project globs do not cover frontend files linked from outside the project directory. -->
+      <_JoltDeclaredInput Include="@(None);@(Content)" />
+      <_JoltLinkedInput Include="%(_JoltDeclaredInput.FullPath)"
+                        Condition="!$([System.String]::Copy('%(_JoltDeclaredInput.FullPath)').StartsWith('$(_JoltProjectRoot)'))
+                          and !$([System.String]::Copy('%(_JoltDeclaredInput.FullPath)').StartsWith('$(_JoltRoot)'))
+                          and !$([System.Text.RegularExpressions.Regex]::IsMatch('%(_JoltDeclaredInput.FullPath)', '(?i)(^|[\\/])(node_modules|\.jazor|dist)[\\/]'))
+                          and $([System.Text.RegularExpressions.Regex]::IsMatch('%(_JoltDeclaredInput.Extension)', '(?i)^\.(jazor|vue|ts|tsx|mts|cts|js|jsx|mjs|cjs|css|html|json)$'))
+                          and Exists('%(_JoltDeclaredInput.FullPath)')" />
+      <_JoltTrackedAuthorInput Include="@(_JoltAuthorInput);@(_JoltLinkedInput)" />
+      <UpToDateCheckInput Include="@(_JoltLinkedInput->DistinctWithCase())" Set="JoltSources" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="_CollectJoltBuildInputs" DependsOnTargets="_CollectJoltAuthorInputs">
+    <ItemGroup>
+      <_JoltBuildInput Include="@(_JoltTrackedAuthorInput->DistinctWithCase())" />
       <!-- The assembly inputs track CLR module changes independently of Jolt's generated modules. -->
       <_JoltBuildInput Include="$(TargetPath);$(_JoltHost)" />
       <!-- Copied source-tool dependencies can change without rebuilding the entry assembly or apphost. -->
@@ -86,8 +114,8 @@
     <Exec WorkingDirectory="$(MSBuildProjectDirectory)" EnvironmentVariables="$(_JoltEnvironment)"
           Command="$(_JoltCommand) build ." />
     <ItemGroup>
-      <_JoltCheckProduct Include="$(_JoltRoot)**/*.mjs;$(_JoltRoot)**/*.mjs.map;$(_JoltRoot)**/*.d.mts;$(_JoltRoot)**/*.d.mts.map;$(_JoltRoot)**/*.d.jazor.ts;$(_JoltRoot)**/*.d.jazor.ts.map;$(_JoltRoot)**/*.jolt.css;$(_JoltRoot)clr/**/*.js;$(_JoltRoot).jolt-runtime/clr/**/*.js"
-                         Exclude="$(_JoltRoot)dist/**/*;$(_JoltRoot)pnpm-store/**/*;$(_JoltRoot)cache/**/*;$(_JoltRoot)node_modules/**/*" />
+      <_JoltCheckProduct Include="$(_JoltRoot)**/*.mjs;$(_JoltRoot)**/*.mjs.map;$(_JoltRoot)**/*.d.mts;$(_JoltRoot)**/*.d.mts.map;$(_JoltRoot)**/*.d.jazor.ts;$(_JoltRoot)**/*.d.jazor.ts.map;$(_JoltRoot)**/*.jolt.css;$(_JoltRoot)clr/**/*.js"
+                         Exclude="$(_JoltRoot)dist/**/*;$(_JoltRoot)pnpm-store/**/*;$(_JoltRoot)cache/**/*;$(_JoltRoot)node_modules/**/*;$(_JoltRoot)development-build/**/*;$(_JoltRoot)nodeapi/**/*" />
     </ItemGroup>
     <WriteLinesToFile File="$(IntermediateOutputPath)jolt.check.outputs" Lines="@(_JoltCheckProduct)" Overwrite="true" />
     <Touch Files="$(IntermediateOutputPath)jolt.check" AlwaysCreate="true" />
@@ -95,15 +123,59 @@
 
   <Target Name="_BundleJoltOnBuild" AfterTargets="Build" DependsOnTargets="_BundleJolt"
           Condition="'$(DesignTimeBuild)' != 'true' and '$(Configuration)' != 'Debug' and '$(_JoltRefreshModules)' != 'true'" />
-  <Target Name="_BundleJolt" DependsOnTargets="_ResolveJoltTool;$(_JoltEmitTarget);_CollectJoltBuildInputs;_FindMissingJoltOutputs"
+
+  <Target Name="_ReadJoltBundleDependencies">
+    <PropertyGroup>
+      <_JoltBundleDependencies>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'jolt.bundle.dependencies'))</_JoltBundleDependencies>
+    </PropertyGroup>
+    <ReadLinesFromFile File="$(_JoltBundleDependencies)" Condition="Exists('$(_JoltBundleDependencies)')">
+      <Output TaskParameter="Lines" ItemName="_JoltResolvedBundleInput" />
+    </ReadLinesFromFile>
+    <ReadLinesFromFile File="$(_JoltBundleDependencies).globs" Condition="Exists('$(_JoltBundleDependencies).globs')">
+      <Output TaskParameter="Lines" ItemName="_JoltBundleInputGlob" />
+    </ReadLinesFromFile>
+    <PropertyGroup>
+      <_JoltBundleGlobPatterns>@(_JoltBundleInputGlob)</_JoltBundleGlobPatterns>
+    </PropertyGroup>
+    <ItemGroup>
+      <!-- Reuse the SDK item inventory to catch new local matches of Vite imports and CSS URLs. -->
+      <_JoltLocalBundleCandidate Include="@(None);@(Content)"
+                                 Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder);**/node_modules/**/*;**/obj/**/*;**/bin/**/*;**/.git/**/*;**/.jazor/**/*;**/dist/**/*;$(_JoltRoot)**/*" />
+      <_JoltLocalBundleInput Include="%(_JoltLocalBundleCandidate.FullPath)"
+                             Condition="$([System.String]::Copy('%(_JoltLocalBundleCandidate.FullPath)').StartsWith('$(_JoltProjectRoot)'))
+                               and Exists('%(_JoltLocalBundleCandidate.FullPath)')" />
+      <_JoltGlobbedBundleCandidate Include="@(_JoltResolvedBundleInput);$(_JoltBundleGlobPatterns)" Exclude="**/node_modules/**/*;**/obj/**/*;**/bin/**/*;**/.git/**/*;$(_JoltRoot)**/*" />
+      <_JoltGlobbedBundleInput Include="%(_JoltGlobbedBundleCandidate.Identity)" Condition="Exists('%(_JoltGlobbedBundleCandidate.Identity)')" />
+      <_JoltMissingBundleDependency Include="$(_JoltBundleDependencies);$(_JoltBundleDependencies).globs" />
+      <_JoltMissingBundleDependency Remove="@(_JoltMissingBundleDependency)" Condition="Exists('%(_JoltMissingBundleDependency.Identity)')" />
+    </ItemGroup>
+    <!-- Record expanded membership so a new public or environment file invalidates the next bundle regardless of its timestamp. -->
+    <WriteLinesToFile File="$(_JoltBundleDependencies).members" Lines="@(_JoltLocalBundleInput->DistinctWithCase());@(_JoltGlobbedBundleInput->DistinctWithCase())"
+                      Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+
+  <Target Name="_BundleJolt" DependsOnTargets="_ResolveJoltTool;$(_JoltEmitTarget);_CollectJoltBuildInputs;_FindMissingJoltOutputs;_ReadJoltBundleDependencies"
           Condition="'$(DesignTimeBuild)' != 'true'"
-          Inputs="@(_JoltBuildInput);$(IntermediateOutputPath)jolt.inputs;$(MSBuildProjectFullPath);$(MSBuildThisFileFullPath)"
-          Outputs="$(IntermediateOutputPath)jolt.bundle;@(_JoltBundleMissing)">
-    <Exec WorkingDirectory="$(MSBuildProjectDirectory)" EnvironmentVariables="$(_JoltEnvironment)"
+          Inputs="@(_JoltBuildInput);@(_JoltLocalBundleInput);@(_JoltGlobbedBundleInput);$(_JoltBundleDependencies).members;$(IntermediateOutputPath)jolt.inputs;$(MSBuildProjectFullPath);$(MSBuildThisFileFullPath)"
+          Outputs="$(IntermediateOutputPath)jolt.bundle;@(_JoltBundleMissing);@(_JoltMissingBundleDependency)">
+    <Exec WorkingDirectory="$(MSBuildProjectDirectory)" EnvironmentVariables="$(_JoltEnvironment);JOLT_BUNDLE_INPUTS=$(_JoltBundleDependencies)"
           Command="$(_JoltCommand) bundle ." />
+    <ReadLinesFromFile File="$(_JoltBundleDependencies).globs" Condition="Exists('$(_JoltBundleDependencies).globs')">
+      <Output TaskParameter="Lines" ItemName="_JoltBuiltBundleInputGlob" />
+    </ReadLinesFromFile>
+    <ReadLinesFromFile File="$(_JoltBundleDependencies)" Condition="Exists('$(_JoltBundleDependencies)')">
+      <Output TaskParameter="Lines" ItemName="_JoltBuiltResolvedBundleInput" />
+    </ReadLinesFromFile>
+    <PropertyGroup>
+      <_JoltBuiltBundleGlobPatterns>@(_JoltBuiltBundleInputGlob)</_JoltBuiltBundleGlobPatterns>
+    </PropertyGroup>
     <ItemGroup>
       <_JoltBundleProduct Include="$(_JoltRoot)dist/**/*" />
+      <_JoltBuiltGlobbedBundleCandidate Include="@(_JoltBuiltResolvedBundleInput);$(_JoltBuiltBundleGlobPatterns)" Exclude="**/node_modules/**/*;**/obj/**/*;**/bin/**/*;**/.git/**/*;$(_JoltRoot)**/*" />
+      <_JoltBuiltGlobbedBundleInput Include="%(_JoltBuiltGlobbedBundleCandidate.Identity)" Condition="Exists('%(_JoltBuiltGlobbedBundleCandidate.Identity)')" />
     </ItemGroup>
+    <WriteLinesToFile File="$(_JoltBundleDependencies).members" Lines="@(_JoltLocalBundleInput->DistinctWithCase());@(_JoltBuiltGlobbedBundleInput->DistinctWithCase())"
+                      Overwrite="true" WriteOnlyWhenDifferent="true" />
     <WriteLinesToFile File="$(IntermediateOutputPath)jolt.bundle.outputs" Lines="@(_JoltBundleProduct)" Overwrite="true" />
     <Touch Files="$(IntermediateOutputPath)jolt.bundle" AlwaysCreate="true" />
   </Target>

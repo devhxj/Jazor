@@ -29,16 +29,33 @@ public sealed class EmitPipelineAssetContractTests
                 CreateCatalogSource(javascript, "logo.txt", "assets/logo.txt", Sha256(asset))
                     .Replace("public string[] Dependencies { get; }", """
                         public string[] Dependencies { get; }
-                        public string[] PackageImports => new[] { "@example/widgets/locale/en" };
+                        public string[] PackageImports => new[] { "@example/widgets/locale/en", "clr/System/StringModule.js" };
                         """, StringComparison.Ordinal));
-            var result = await new EmitPipeline().ExecuteAsync(
-                new EmitOptions(assembly, [], outputRoot, manifestPath, BuildMode.Development, sourceRoot, [],
-                    EnableSsr: false, BundlerHandoff: true));
+            var options = new EmitOptions(assembly, [], outputRoot, manifestPath, BuildMode.Development, sourceRoot,
+                [ClrRuntimeCatalogReaderTests.FindEcmascriptManifest()], EnableSsr: false, BundlerHandoff: true);
+            var result = await new EmitPipeline().ExecuteAsync(options);
 
             Assert.IsTrue(result.IsSuccess, result.Error);
             Assert.AreEqual(javascript, await File.ReadAllTextAsync(Path.Combine(outputRoot, "components", "app.mjs")));
             Assert.AreEqual(asset, await File.ReadAllTextAsync(Path.Combine(outputRoot, "assets", "logo.txt")));
-            Assert.IsTrue(File.Exists(manifestPath));
+            var handoff = ManifestModel.TryLoad(manifestPath)!;
+            var clr = handoff.ClrModules!;
+            CollectionAssert.Contains(clr.ToArray(), "clr/System/StringModule.js");
+            CollectionAssert.Contains(clr.ToArray(), "clr/System/RuntimeModule.js");
+            CollectionAssert.AreEquivalent(clr.ToArray(), Directory.GetFiles(Path.Combine(outputRoot, "clr"), "*.js", SearchOption.AllDirectories)
+                .Select(file => Path.GetRelativePath(outputRoot, file).Replace('\\', '/')).ToArray());
+            var hashes = handoff.ClrModuleHashes!;
+            CollectionAssert.AreEquivalent(clr.ToArray(), hashes.Keys.ToArray());
+            var dependencies = handoff.ClrModuleDependencies!;
+            CollectionAssert.AreEquivalent(clr.ToArray(), dependencies.Keys.ToArray());
+            CollectionAssert.Contains(dependencies["clr/System/StringModule.js"], "clr/System/RuntimeModule.js");
+            foreach (var path in clr)
+                Assert.AreEqual(Convert.ToHexStringLower(SHA256.HashData(await File.ReadAllBytesAsync(Path.Combine(outputRoot, path)))),
+                    hashes[path], path);
+            var timestamp = File.GetLastWriteTimeUtc(manifestPath);
+            var repeated = await new EmitPipeline().ExecuteAsync(options);
+            Assert.IsTrue(repeated.IsSuccess, repeated.Error);
+            Assert.AreEqual(timestamp, File.GetLastWriteTimeUtc(manifestPath));
             Assert.IsFalse(File.Exists(Path.Combine(outputRoot, "package.json")));
             Assert.IsFalse(File.Exists(Path.Combine(outputRoot, "entry.js")));
             Assert.IsFalse(Directory.Exists(Path.Combine(outputRoot, "node_modules")));
@@ -70,10 +87,15 @@ public sealed class EmitPipelineAssetContractTests
                 CreateCatalogSource("export const app = true;", "theme.css", "Page.jolt.css", Sha256(content)));
             var options = new EmitOptions(assembly, [], output, Path.Combine(root, "manifest.json"),
                 BuildMode.Development, source, [], EnableSsr: false, BundlerHandoff: true);
-            await File.WriteAllTextAsync(style, ".page { color: green; }");
-            await File.WriteAllTextAsync(inventory, """["Page.jolt.css"]""");
-
-            var collision = await new EmitPipeline().ExecuteAsync(options);
+            Task<EmitPipelineResult> pending;
+            using (File.Open(Path.Combine(output, ".jolt-build.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+            {
+                // Emit starts while the component writer is still publishing its inventory.
+                pending = new EmitPipeline().ExecuteAsync(options);
+                await File.WriteAllTextAsync(style, ".page { color: green; }");
+                await File.WriteAllTextAsync(inventory, """["Page.jolt.css"]""");
+            }
+            var collision = await pending;
             Assert.IsFalse(collision.IsSuccess);
             StringAssert.Contains(collision.Error, "Jolt and Jazor both generate 'Page.jolt.css'");
             Assert.AreEqual(".page { color: green; }", await File.ReadAllTextAsync(style));

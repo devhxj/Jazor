@@ -7,6 +7,7 @@
 
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Jazor.NodeHost;
 
@@ -35,6 +36,24 @@ try
     var consumer = Path.Combine(scratch.FullName, "consumer");
     Copy(Path.Combine(fixtures, "jolt-library", "library"), library);
     Copy(Path.Combine(fixtures, "jolt-library", "consumer"), consumer);
+    Directory.CreateDirectory(Path.Combine(library, "Widgets"));
+    Directory.CreateDirectory(Path.Combine(library, "Models"));
+    await File.WriteAllTextAsync(Path.Combine(library, "Widgets", "Badge.jazor"), """
+        <p>@First.Title @Second.Title</p>
+        @code {
+            private VisibleBadge First = new();
+            private EmbeddedBadge Second = new();
+        }
+        """, cancellationToken);
+    await File.WriteAllTextAsync(Path.Combine(library, "Models", "VisibleBadge.cs"),
+        "namespace App; public sealed record VisibleBadge { public string Title { get; init; } = string.Empty; }", cancellationToken);
+    await File.WriteAllTextAsync(Path.Combine(library, "Models", "EmbeddedBadge.cs"),
+        "namespace App; public sealed record EmbeddedBadge { public string Title { get; init; } = string.Empty; }", cancellationToken);
+    var manifestPath = Path.Combine(library, "package.json");
+    var manifest = JsonNode.Parse(await File.ReadAllTextAsync(manifestPath, cancellationToken))!.AsObject();
+    manifest["files"] = new JsonArray("Widgets/Badge.jazor", "Models/VisibleBadge.cs");
+    manifest["jolt"] = new JsonObject { ["csharpSources"] = new JsonArray("Models/*.cs") };
+    await File.WriteAllTextAsync(manifestPath, manifest.ToJsonString(), cancellationToken);
     var store = Environment.GetEnvironmentVariable("JazorPnpmStoreDirectory") ?? Path.Combine(root, ".tmp", "nodeapi-store");
     if (appHost is null)
         await RunAsync("dotnet", root, store, cancellationToken,
@@ -42,6 +61,15 @@ try
             "--artifacts-path", Path.Combine(scratch.FullName, "build"), "--", "library", library, "--output", package);
     else
         await RunAsync(appHost, library, store, cancellationToken, "library", library, "--output", package);
+
+    var buildOutput = Path.Combine(scratch.FullName, "generated");
+    if (appHost is null)
+        await RunAsync("dotnet", root, store, cancellationToken,
+            "run", "--project", Path.Combine(root, "src", "Jolt.Cli", "Jolt.Cli.csproj"), "--no-build",
+            "--artifacts-path", Path.Combine(scratch.FullName, "build"), "--", "build", library, "--output", buildOutput);
+    else
+        await RunAsync(appHost, library, store, cancellationToken, "build", library, "--output", buildOutput);
+    VerifyLibrarySourceMap(library, package, buildOutput);
 
     using var restore = JsonDocument.Parse(await NodeToolchain.RestoreAsync(consumer, store, cancellationToken, Console.Out));
     if (!restore.RootElement.GetProperty("frozen").GetBoolean())
@@ -96,6 +124,45 @@ try
 finally
 {
     scratch.Delete(recursive: true);
+}
+
+static void VerifyLibrarySourceMap(string library, string package, string buildOutput)
+{
+    const string mapPath = "Widgets/Badge.mjs.map";
+    using var original = JsonDocument.Parse(File.ReadAllText(Path.Combine(buildOutput, mapPath)));
+    var moduleDirectory = Path.Combine(package, "components", "Widgets");
+    using var packaged = JsonDocument.Parse(File.ReadAllText(Path.Combine(package, "components", mapPath)));
+    var authoredSources = original.RootElement.GetProperty("sources").EnumerateArray()
+        .Select(source => Path.GetRelativePath(library, Path.GetFullPath(source.GetString()!, library)).Replace('\\', '/')).ToArray();
+    var expected = new Dictionary<string, (string Reference, bool Packaged)>
+    {
+        ["Widgets/Badge.jazor"] = ("../../Widgets/Badge.jazor", true),
+        ["Models/VisibleBadge.cs"] = ("../../Models/VisibleBadge.cs", true),
+        ["Models/EmbeddedBadge.cs"] = ("../Models/EmbeddedBadge.cs", false),
+    };
+    var sources = packaged.RootElement.GetProperty("sources");
+    if (authoredSources.Length != expected.Count || sources.GetArrayLength() != expected.Count ||
+        !authoredSources.ToHashSet(StringComparer.Ordinal).SetEquals(expected.Keys))
+        throw new InvalidOperationException($"Expected the component and both shared C# sources. Build sources: {string.Join(", ", authoredSources)}. Package sources: {sources}.");
+    foreach (var property in new[] { "mappings", "sourcesContent" })
+        if (!JsonElement.DeepEquals(original.RootElement.GetProperty(property), packaged.RootElement.GetProperty(property)))
+            throw new InvalidOperationException($"Library packaging changed the source map's {property}.");
+    for (var index = 0; index < authoredSources.Length; index++)
+    {
+        var (reference, included) = expected[authoredSources[index]];
+        var sourceFile = Path.GetFullPath(reference, moduleDirectory);
+        var content = File.ReadAllText(Path.Combine(library, authoredSources[index]));
+        if (sources[index].GetString() != reference || File.Exists(sourceFile) != included ||
+            packaged.RootElement.GetProperty("sourcesContent")[index].GetString() != content ||
+            (included && File.ReadAllText(sourceFile) != content))
+            throw new InvalidOperationException($"Incorrect library source map slot for {authoredSources[index]}.");
+    }
+    using var meter = JsonDocument.Parse(File.ReadAllText(Path.Combine(package, "components", "Meter.mjs.map")));
+    if (meter.RootElement.GetProperty("sources")[0].GetString() != "Meter.jazor" ||
+        meter.RootElement.GetProperty("sourcesContent")[0].GetString() != File.ReadAllText(Path.Combine(library, "Meter.jazor")) ||
+        File.Exists(Path.Combine(package, "components", "Meter.jazor")))
+        throw new InvalidOperationException("The unpackaged Meter component must retain its virtual path and embedded text.");
+    Console.WriteLine("Library source map retained the component and both shared C# sources, their mappings and embedded content.");
 }
 
 static void Copy(string source, string destination)

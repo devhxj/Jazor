@@ -54,7 +54,7 @@ Development 启动顺序如下：
 
 1. 按 F5 或运行 `dotnet run` 时，Jolt Web 宿主启动自己的 Jolt 会话。使用默认配置时，Vite 选择可用端口，宿主读取这次启动实际绑定的地址。并行运行两个项目时各使用自己的会话。
 2. 显式设置 `Vite.LaunchServer=false` 时，宿主探测 `Vite.ServerOrigin` 的应用入口和 Vite 客户端，连接已启动的外部会话。普通 ES 模块宿主支持复用已有 Vite，也可以在进程内通过 NodeApi 启动 Vite。
-3. 入口就绪后，宿主将 HTTP、query 和 HMR WebSocket 转发到同一 origin。停止宿主时释放它启动的开发服务。
+3. 宿主并发请求 Jolt 的 HTML 入口和 `@vite/client`，两者都返回成功状态和对应内容类型后开始转发。首次转换可使用 `Vite.StartupTimeout` 内剩余的时间。HTTP 和 HMR WebSocket 使用同一 origin，停止宿主时释放它启动的开发服务。
 
 发布后的宿主从 `wwwroot/` 提供客户端构建产物。在项目目录中运行 Release 构建时也可以读取 `$(JazorDir)/dist/`。Visual Studio 的 F5、Ctrl+F5 和 Folder Publish 共用这些入口。
 

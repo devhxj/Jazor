@@ -11,6 +11,9 @@
     <ProjectReference Include="../Jolt.Vite/Jolt.Vite.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <!-- The watch logger runs inside the consumer's MSBuild. Compile all tool RIDs against its portable reference assembly. -->
+    <Reference Include="Microsoft.Build.Framework" HintPath="$(MSBuildBinPath)/ref/Microsoft.Build.Framework.dll" Private="false" />
+    <None Update="Jolt.Watch.targets" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <EmbeddedResource Include="../ECMAScript/manifest.json" LogicalName="Jolt.Clr.manifest.json" />
     <!-- Manifest specifiers use forward slashes on every build host. -->
     <EmbeddedResource Include="../ECMAScript/clr/**/*.js" LogicalName="Jolt.Clr/$([System.String]::Copy('%(RecursiveDir)').Replace('\', '/'))%(Filename)%(Extension)" />

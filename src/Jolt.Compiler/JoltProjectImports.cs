@@ -1,4 +1,5 @@
 using Jazor.Npm;
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using Jolt.Syntax;
 using Microsoft.CodeAnalysis;
@@ -38,7 +39,7 @@ public sealed class JoltProjectImports
 {
     // Each source instance owns its parse. Record copies and new overlays have independent
     // entries, and closing a snapshot lets its source and parse be collected together.
-    private static readonly ConditionalWeakTable<JoltSource, Lazy<JoltDocument>> ParsedSources = new();
+    private static readonly ConditionalWeakTable<JoltSource, ConcurrentDictionary<CSharpParseOptions, Lazy<JoltDocument>>> ParsedSources = new();
     private static readonly ConditionalWeakTable<JoltDocument, JoltImport[]> ParsedImports = new();
     private readonly Dictionary<string, JoltDocument> _imports;
     public IReadOnlyList<JoltDocument> Documents { get; }
@@ -51,26 +52,29 @@ public sealed class JoltProjectImports
     }
 
     public static JoltProjectImports Parse(IEnumerable<JoltSource> sources, CancellationToken cancellationToken = default)
+        => Parse(sources, cancellationToken, JoltProjectCompiler.ParseOptions);
+
+    internal static JoltProjectImports Parse(IEnumerable<JoltSource> sources, CancellationToken cancellationToken, CSharpParseOptions parseOptions)
         => new(sources.OrderBy(source => source.Path, StringComparer.Ordinal).Select(source =>
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return ParseDocument(source);
+            return ParseDocument(source, parseOptions);
         }).ToArray());
 
-    internal static JoltProjectImports ParseCold(IReadOnlyList<JoltSource> sources, CancellationToken cancellationToken)
+    internal static JoltProjectImports ParseCold(IReadOnlyList<JoltSource> sources, CancellationToken cancellationToken, CSharpParseOptions? parseOptions = null)
     {
         var ordered = sources.OrderBy(source => source.Path, StringComparer.Ordinal).ToArray();
         var documents = new JoltDocument[ordered.Length];
         // Each source owns its parser. Populate fixed slots so scheduling cannot
         // change import precedence, component order, or diagnostic locations.
         Parallel.For(0, ordered.Length, new ParallelOptions { CancellationToken = cancellationToken },
-            index => documents[index] = ParseDocument(ordered[index]));
+            index => documents[index] = ParseDocument(ordered[index], parseOptions));
         return new(documents);
     }
 
-    internal static JoltDocument ParseDocument(JoltSource source) =>
-        ParsedSources.GetValue(source, static input =>
-            new Lazy<JoltDocument>(() => JoltParser.Parse(input.Content, input.Path))).Value;
+    internal static JoltDocument ParseDocument(JoltSource source, CSharpParseOptions? parseOptions = null) =>
+        ParsedSources.GetOrCreateValue(source).GetOrAdd(parseOptions ?? JoltProjectCompiler.ParseOptions,
+            static (options, input) => new Lazy<JoltDocument>(() => JoltParser.Parse(input.Content, input.Path, options)), source).Value;
 
     public static bool IsImportsFile(string path)
         => Path.GetFileName(Normalize(path)) == "_Imports.jazor";

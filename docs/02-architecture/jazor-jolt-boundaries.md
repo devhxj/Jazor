@@ -114,9 +114,13 @@ Jazor.Npm 定义并读写用户级缓存。普通 C# 构建、Roslyn 的编辑�
 - **生成的 C#** 存放在 `projections/v1/<摘要>/`。普通 C# 的 `Bindings.g.cs` 公开强类型宿主契约。Jolt 的 `Projection.g.cs` 和 `symbols.json` 提供组件绑定与声明索引。摘要包含实际使用的导出和投影后的类型结构。改变成员集合可以产生另一个条目。
 - **本次编译输入**仍归消费工程所有。SDK 把本工程选中的声明写入 `obj/<配置>/<TFM>/<工程名>.npm.g.cs` 供 Roslyn 编译。IDE 根据当前缓冲区生成导航链接。删除项目的 `obj` 后可重新生成活动文件。
 
+普通 C# 构建在同一 `obj` 目录的 `<工程名>.npm.inputs.cache` 中记录已绑定的 npm 成员及其源码位置。再次构建时先核对源码校验和、编译输入、引用 DLL 各模块的 MVID 和包名集合。命中时只解析包含已记录使用点的源文件，保留 `#line` 映射后的诊断位置；未命中时由 Roslyn 重新绑定。锁文件、实际安装的 TypeScript 声明和模块解析结果仍独立校验。[SDK 构建验收](../../scripts/csharp/verify-jazor-npm-projection.cs)
+
 Jolt 的组件补全读取包入口的完整导出目录。模板检查按 npm 工作目录和包入口汇总实际用到的组件，一次 TypeScript 查询返回每个导出的契约或错误。页面顺序和重复标签不影响批次缓存键。复用缓存时，组件和属性的定义位置按当前安装还原。[批查询与跨项目导航验收](../../src/Jolt.Npm/verify.cs)
 
 每次加载项目元数据时，npm 组件导出目录、用到的组件契约和本地 Vue 声明可能依赖相同的文件。该次加载共享这些文件的内容指纹。下次加载重新读取内容，因此在保留时间戳的情况下编辑声明也能刷新类型。依赖还原或重新运行 checker 会清除该次加载已记住的结果。[缓存校验](../../src/Jazor.Npm/NpmValueMetadataProvider.Cache.cs)
+
+Jolt 在 `$(JazorDir)/cache/jolt/npm-aliases.json` 保存 Roslyn 已绑定的组件 npm 值别名、成员名和作者位置。开发宿主启动时会核对组件和 C# 源码、编译选项、引用模块的版本标识、组件契约及每个文件实际生效的导入，匹配时复用构建结果。会话内修改其他页面的普通文字也能保留原有绑定。两条路径都会按当前安装的声明解析导出和签名。普通 C# 的 npm 投影继续由 Jazor 管理。[别名重载回归](../../src/Jolt.Compiler.Test/ProjectImportsTests.cs)
 
 在 Windows、.NET 11.0.100 和同一份已安装依赖的 Jero 工作区上，交替运行本地候选包 `.6` 和 `.7` 各三次。缓存已预热，独立 SDK npm 投影的中位数从 7.64 秒降到 6.74 秒，`jolt build` 编译 55 个组件从 36.65 秒降到 31.13 秒。两次 Release 构建生成的 817 个文件逐一比对 SHA-256，内容一致。该计时不含首次安装依赖或 Vite 生产打包。
 
@@ -128,7 +132,19 @@ Jolt 的组件补全读取包入口的完整导出目录。模板检查按 npm �
 
 `jolt dev` 会保留最近一次成功编译的结果。例如，把 `<LoginCard Title="登录" />` 改为 `<LoginCard Title="登录控制台" />` 时，Jolt 会重新生成当前组件的 C# 投影。若改动只涉及渲染方法体，且其他组件的源码映射未引用当前文件，则在原项目 compilation 中替换这一棵语法树，用 Roslyn 和 Jolt 校验该组件，再生成它的 JavaScript、声明和源码映射。磁盘文件与编辑器缓冲区都按实际内容识别变化。[开发会话实现](../../src/Jolt.Compiler/JoltProjectCompiler.Dev.cs)
 
-在父页面和子组件之间交替修改静态文字或普通属性字面量时，每次只替换当前组件的语法树。开发会话保留当前 Roslyn 编译和各组件生成渲染代码需要的契约，重新绑定时从当前编译取得类型符号和源码位置。启用路由的项目也可沿用上次成功生成的路由模块。修改 `@page`、`@layout`、共享 C#、导入、组件契约或文件集合会触发全量编译。涉及组件泛型推导、本地作用域插槽，或其他组件的 JS、声明源码映射引用了本次编辑的文件时，也会全量编译。编辑出错会返回完整诊断，修复后从最近一次成功的结果继续。[会话复用与路由回归测试](../../src/Jolt.Compiler.Test/DevCompilationTests.cs)
+Web 宿主启动、`jolt build` 和 `jolt bundle` 都会核对上次构建的输入、工具版本和生成文件。Jolt 在输出读锁内校验两份清单和组件产物的实际字节。`$(JazorDir)/cache/jolt/compilation.sha256` 记录上次的组件源码、模块顺序、导入与声明映射的原始路径，供新进程恢复绑定。对于与 Emit 共用的 CLR 模块，Jolt 按 Emit 清单中的依赖与哈希校验该版本所需的文件。
+
+Web 构建和 HMR 的隔离构建都把 `$(JazorDir)/jazor.modules.json` 直接交给 Emit。Emit 持有与 Jolt 相同的输出写锁，核对文件归属、更新模块，最后原子写入清单。两次构建即使用了不同的 `obj`，删除 C# 模块时也能找到上次发布的模块及其 map。产物收集与组件编译在写锁外执行。
+
+Jolt 从本次构建选用的 artifacts 目录读取 NuGet 导入，通过项目 SDK 的 `GenerateWatchList` 枚举 C# 文件和项目引用。这个 MSBuild 查询只求监听列表。新增项目引用时，由实际的 HMR 构建先还原，再更新监听范围，项目目录外的链接源文件也可触发下一次更新。[监听图与重建](../../src/Jolt.Cli/JoltDevelopmentModules.cs)
+
+源码消费项目通过普通项目引用构建 Jolt 和 Emit。对于标了 `Watch="false"`、`ReferenceOutputAssembly="false"` 且未指定输出项类型的这两个工具，SDK 集成在热重载的设计时静态图中单独保留工具路径。这样 Roslyn 仍能生成与运行中宿主一致的 `JoltHost`，npm 投影仍能定位 Emit，应用及其业务类库照常参与热更新。[SDK 集成回归](../../src/Jazor.EmitTest/SdkIntegrationTests.cs)
+
+Web 开发宿主复用已验证的构建时，Vite 开始监听后，Jolt 在后台恢复 Roslyn 绑定上下文。第一次保存会复用已完成的上下文，或等待正在进行的恢复。独立页面的静态文字或普通属性字面量改动通过组件契约与跨文件源码映射检查后，只重新生成该组件。命令行构建在新进程中也能复用其他组件的产物。[跨进程增量构建回归](../../scripts/csharp/verify-jolt-incremental-build.cs)
+
+宿主开发会话每次成功写完组件，也发布这一版的输入与产物指纹。关闭调试后再次构建或启动，只要源码、引用及生成物仍与这版一致，就能接着使用。写入方从刚写入或已逐字节核对的内容生成指纹；后续进程从磁盘独立校验。
+
+修改 `@page`、`@layout`、共享 C#、导入、组件契约或文件集合会触发全量编译。对声明或使用本地作用域插槽的组件也执行全量绑定，同项目里的独立页面仍可增量更新。项目需要组件泛型推导，或其他模块的源码映射引用了正在修改的文件时，仍走全量编译。编辑出错会返回诊断，修复后从最近一次成功的结果继续。[会话复用与路由回归测试](../../src/Jolt.Compiler.Test/DevCompilationTests.cs)
 
 在 Jero 的 55 组件应用副本中，用 Chrome 打开登录页，交替修改父页面 `LoginPage.jazor` 的标题和子组件 `LoginCard.jazor` 中预置的可见文本。每个版本独立启动一个开发会话，计时从保存文件到浏览器显示新文字，同时检查另一组件上次的文字仍在。每轮渲染完成后等待 1.5 秒再保存，等待时间不计入样本。
 
@@ -153,6 +169,8 @@ Jolt 的组件补全读取包入口的完整导出目录。模板检查按 npm �
 Emit 继续拥有 DLL catalog 与资源清单到模块、map 和资源的物化。Vue 前端消费这项能力时，需要的是一组可导入、可观察的模块；应用自己的入口与锁文件已有明确所有者。通用 NodeApi 承载模块装载、进程内 JS 执行和生命周期，Vue SFC 插件、组件热更新决策和 Vue 专用构建参数由 Jolt 负责。ASP.NET Core 负责宿主生命周期和 HTTP 边界。源码包、运行时装载器与开发服务器分别验证，不能以“浏览器成功打开一次”代替热更新或关闭会话的证明。[当前 Vite 集成](../../src/Jolt.Vite/JoltViteToolchain.cs) · [ASP.NET Core 开发宿主](../../src/Jazor.AspNetCore.Dev/JazorViteDevelopmentServer.cs)
 
 ## 宿主公共契约
+
+普通 C# 模块和 `.jazor` 组件从同一个 `$(JazorDir)/clr/` 导入 CLR 运行时。Emit 在交接清单 `jazor.modules.json` 的 `clrModules` 中列出已写入的 CLR 模块及其传递依赖。Jolt 只补齐组件额外需要的模块。独立 Jolt 项目也使用这个目录，按组件依赖生成运行时。
 
 同一份模块 DLL 可以同时供独立 Jazor 宿主和 Jolt 应用使用。独立宿主从程序集依赖闭包还原 npm 身份，Jolt 在自己管理的 Vite 模块图中从应用根解析这些已登记的导入。应用与 DLL 因而可以共享同一个包实例，类库中的 CLR 相对导入仍由 Emit 交付。[类库产物契约](./library-artifact-contract.md) · [包引用验收](../../scripts/csharp/verify-jazor-module-handoff.cs)
 

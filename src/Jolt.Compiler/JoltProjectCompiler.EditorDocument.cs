@@ -17,21 +17,22 @@ public static partial class JoltProjectCompiler
             CSharpSyntaxTree.ParseText(input.Content, ParseOptions, input.Path, cancellationToken: cancellationToken));
     }
 
-    private static SyntaxTree[] ParseSharedSources(IReadOnlyList<JoltSource> sources, CancellationToken cancellationToken)
+    private static SyntaxTree[] ParseSharedSources(IReadOnlyList<JoltSource> sources, CSharpParseOptions parseOptions,
+        CancellationToken cancellationToken)
     {
         var seen = new HashSet<JoltSource>(ReferenceEqualityComparer.Instance);
         // Roslyn requires distinct tree instances even when an explicit caller
         // includes the same source object twice.
-        return sources.Select(source => seen.Add(source) ? ParseSharedSource(source, cancellationToken) :
-            CSharpSyntaxTree.ParseText(source.Content, ParseOptions, source.Path, cancellationToken: cancellationToken)).ToArray();
+        return sources.Select(source => seen.Add(source) && parseOptions == ParseOptions ? ParseSharedSource(source, cancellationToken) :
+            CSharpSyntaxTree.ParseText(source.Content, parseOptions, source.Path, cancellationToken: cancellationToken)).ToArray();
     }
 
     private static SyntaxTree[] ParseProjectSources(JoltCompileOptions options, CancellationToken cancellationToken,
         bool parallel = false)
     {
         if (options.ProjectDefines.Count == 0)
-            return ParseSharedSources(options.ProjectSources, cancellationToken);
-        var parseOptions = ParseOptions.WithPreprocessorSymbols(options.ProjectDefines);
+            return ParseSharedSources(options.ProjectSources, ParseOptions, cancellationToken);
+        var parseOptions = ProjectParseOptions(options);
         if (!parallel || options.ProjectSources.Count < 16)
             return options.ProjectSources.Select(Parse).ToArray();
         // Keep original tree order while parsing host files before the first editor bind.
@@ -54,8 +55,9 @@ public static partial class JoltProjectCompiler
         var sourcePath = Normalize(source.Path);
         var ancestors = sources.Where(candidate => JoltProjectImports.IsImportsFile(candidate.Path) &&
             sourcePath.StartsWith(Normalize(candidate.Path)[..^"_Imports.jazor".Length], StringComparison.Ordinal));
-        var projectImports = JoltProjectImports.Parse(ancestors.Append(source), cancellationToken);
-        var document = JoltProjectImports.ParseDocument(source);
+        var parseOptions = ProjectParseOptions(options);
+        var projectImports = JoltProjectImports.Parse(ancestors.Append(source), cancellationToken, parseOptions);
+        var document = JoltProjectImports.ParseDocument(source, parseOptions);
         var imports = projectImports.ImportsFor(document).DistinctBy(import => import.Code).ToArray();
         if (imports.Any(import => import.IsNpmValue))
             return null;
@@ -80,7 +82,7 @@ public static partial class JoltProjectCompiler
             var otherNamespace = ComponentNamespace(otherParts);
             if (otherNamespace == componentNamespace && otherName == name)
                 return null;
-            if (MightDeclareExtension(other))
+            if (MightDeclareExtension(other, parseOptions))
                 return null;
             namespaces.Add(otherNamespace);
             generatedNames.Add("__Module" + otherName);
@@ -88,7 +90,7 @@ public static partial class JoltProjectCompiler
         }
 
         var projection = new Projection(document, name, componentNamespace, imports, []);
-        var tree = projection.Build(null, ParseOptions);
+        var tree = projection.Build(null, parseOptions);
         if (HasOmittedType(tree))
             return null;
         var references = options.References is null ? PlatformReferences.Value : PlatformReferences.Value.AddRange(options.References);
@@ -99,7 +101,7 @@ public static partial class JoltProjectCompiler
             ? Task.Run(() => compilation.GetSpecialType(SpecialType.System_Object), cancellationToken)
             : null;
         var projectTrees = ParseProjectSources(options, cancellationToken, parallel: true);
-        var explicitTrees = ParseSharedSources(options.CSharpSources, cancellationToken);
+        var explicitTrees = ParseSharedSources(options.CSharpSources, parseOptions, cancellationToken);
         bindReferences?.GetAwaiter().GetResult();
         // Inspect the exact trees that will bind, including the host's active
         // preprocessor branches. Reusing them avoids parsing suspicious files twice.
@@ -131,7 +133,7 @@ public static partial class JoltProjectCompiler
         static string[] Parts(string path) => path.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries);
     }
 
-    private static bool MightDeclareExtension(JoltSource source)
+    private static bool MightDeclareExtension(JoltSource source, CSharpParseOptions parseOptions)
     {
         // The text check only skips impossible files. Razor owns code-block
         // boundaries, including comments and inline templates.
@@ -142,7 +144,7 @@ public static partial class JoltProjectCompiler
 
         // Inline Razor templates can change C# parser recovery. Defer to the full
         // projection whenever an author block could declare a receiver.
-        return JoltProjectImports.ParseDocument(source).Nodes.OfType<JoltCode>().Any(code =>
+        return JoltProjectImports.ParseDocument(source, parseOptions).Nodes.OfType<JoltCode>().Any(code =>
             code.Code.Contains("this", StringComparison.Ordinal) || code.Code.Contains("extension", StringComparison.Ordinal) ||
             HasUnusualIdentifierSpelling(code.Code));
     }

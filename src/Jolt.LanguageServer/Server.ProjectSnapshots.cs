@@ -163,9 +163,10 @@ public sealed partial class Server
     {
         var diagnosticPaths = overlays.Keys.Where(IsJazor)
             .Select(path => Path.GetRelativePath(project.Directory, path).Replace('\\', '/')).ToHashSet(PathComparer);
+        var parseOptions = JoltProjectCompiler.ProjectParseOptions(workspace.Options);
         var projectImports = previousSources is null
-            ? JoltProjectImports.ParseCold(workspace.Sources, cancellationToken)
-            : JoltProjectImports.Parse(workspace.Sources, cancellationToken);
+            ? JoltProjectImports.ParseCold(workspace.Sources, cancellationToken, parseOptions)
+            : JoltProjectImports.Parse(workspace.Sources, cancellationToken, parseOptions);
         var npmInputs = projectImports.Documents
             .Select(document =>
             {

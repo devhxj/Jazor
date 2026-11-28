@@ -19,6 +19,24 @@ namespace Jazor.CompilerTest;
 public sealed class SemanticWalkerSourceMapEmissionTest
 {
     [TestMethod]
+    public void InlineConstant_KeepsItsOwnSourceAfterAnotherFileIsLowered()
+    {
+        const string source = "public class C { public string M() { return string.Empty; } }";
+        var first = new SemanticWalker(true).Visit(GetBlockOperation(source, "First.cs"), new());
+        var second = new SemanticWalker(true).Visit(GetBlockOperation(source, "Second.cs"), new());
+        Assert.IsNotNull(first);
+        Assert.IsNotNull(second);
+
+        foreach (var (node, path) in new[] { (first, "First.cs"), (second, "Second.cs") })
+        {
+            var artifact = node.ToKnRECMAScriptWithSourceMap("module.js", includeSourcesContent: false);
+            using var map = JsonDocument.Parse(artifact.SourceMapContent!);
+            CollectionAssert.AreEqual(new[] { path },
+                map.RootElement.GetProperty("sources").EnumerateArray().Select(item => item.GetString()).ToArray());
+        }
+    }
+
+    [TestMethod]
     public void ToKnRECMAScriptWithSourceMap_InheritsParentOriginForUntaggedChildNodes()
     {
         var expression = new NonLogicalBinaryExpression(

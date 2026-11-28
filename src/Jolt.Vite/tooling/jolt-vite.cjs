@@ -122,7 +122,8 @@ function joltVitePlugin(projectDirectory, development, requireFromProject, modul
     }
     const readOwnedModules = () => ownedModules ??= readInventory(ownership, paths => new Set(paths), new Set());
     const readEmitInventory = () => emitInventory ??= readInventory(emitOwnership, manifest => ({
-        emitted: new Set([...manifest.modules, ...(manifest.assets ?? [])].map(entry => entry.path)),
+        emitted: new Set([...manifest.modules.map(entry => entry.path), ...(manifest.assets ?? []).map(entry => entry.path),
+            ...(manifest.clrModules ?? [])]),
         staticAssets: new Set((manifest.assets ?? []).filter(asset => asset.kind === 'static').map(asset => asset.path)),
     }), { emitted: new Set(), staticAssets: new Set() });
 
@@ -291,7 +292,9 @@ function joltVitePlugin(projectDirectory, development, requireFromProject, modul
                             const part = path.relative(modules, file).split(path.sep)[0];
                             return ['cache', 'development-build', 'dist', 'npm-metadata', 'node_modules', 'pnpm-store'].includes(part);
                         }
-                        return inside(scratch, file);
+                        // MSBuild can hold intermediates exclusively during a C# refresh on Windows.
+                        const top = path.relative(projectDirectory, file).split(path.sep)[0];
+                        return top === 'obj' || top === 'bin' || inside(scratch, file);
                     } },
                 } };
             }
@@ -423,9 +426,21 @@ function joltVitePlugin(projectDirectory, development, requireFromProject, modul
                     const stateClass = body.find(node => node.type === 'ClassDeclaration' &&
                         node.body.body.some(member => member.type === 'MethodDefinition' && member.key.name === '__JoltRender'));
                     const render = stateClass?.body.body.find(member => member.type === 'MethodDefinition' && member.key.name === '__JoltRender');
-                    // Vue can reuse setup state when the generated script and
-                    // component metadata are identical outside the render body.
-                    const signature = render ? hash(code.slice(0, render.start) + code.slice(render.end)) : null;
+                    // A template can start calling a C# module without changing setup state.
+                    // Keep imports used by state initializers, methods or component metadata in
+                    // the signature. Child component bindings also own their retained VNode identity.
+                    const script = render && body.filter(node => node.type !== 'ImportDeclaration')
+                        .map(node => node === stateClass
+                            ? code.slice(node.start, render.start) + code.slice(render.end, node.end)
+                            : code.slice(node.start, node.end)).join('\n');
+                    const stateNames = new Set(script?.match(/[$\p{ID_Start}_][$\p{ID_Continue}\u200c\u200d]*/gu));
+                    const stateImports = body.filter(node => node.type === 'ImportDeclaration')
+                        .flatMap(node => node.specifiers.length
+                            ? node.specifiers.filter(specifier => specifier.local.name.startsWith('$joltComponent') ||
+                                stateNames.has(specifier.local.name)).map(specifier =>
+                                    [node.source.value, code.slice(specifier.start, specifier.end)])
+                            : [[node.source.value]]);
+                    const signature = render ? hash(JSON.stringify([script, stateImports])) : null;
                     const templateImports = body
                         .filter(node => node.type === 'ImportDeclaration')
                         .flatMap(node => node.specifiers)
@@ -495,8 +510,86 @@ exports.plugins = joltVitePlugins;
 exports.build = async (requestJson, toolchain) => {
     const { projectDirectory, generatedDirectory } = JSON.parse(requestJson);
     const vite = await require(toolchain).loadVite(projectDirectory);
-    await vite.build({ root: projectDirectory, plugins: await joltVitePlugins(projectDirectory, false, generatedDirectory),
+    const inventory = process.env.JOLT_BUNDLE_INPUTS;
+    const plugins = await joltVitePlugins(projectDirectory, false, generatedDirectory);
+    const inputs = new Set();
+    const patterns = new Set();
+    const addInput = id => {
+        if (id.startsWith('\0')) return;
+        const file = id.replace(/[?#].*$/, '');
+        if (path.isAbsolute(file)) inputs.add(file);
+    };
+    if (inventory) plugins.push({
+        name: 'jolt:bundle-inputs',
+        apply: 'build',
+        configResolved(config) {
+            if (config.configFile) inputs.add(config.configFile);
+            for (const file of config.configFileDependencies) inputs.add(file);
+            for (const extension of ['', '.local', '.' + config.mode, '.' + config.mode + '.local'])
+                patterns.add(path.join(config.envDir, '.env' + extension));
+            if (config.publicDir && config.build.copyPublicDir)
+                patterns.add(path.join(config.publicDir, '**', '*'));
+            // Rolldown exposes addWatchFile on its plugin context, but does not
+            // expose the accumulated watch files through that context.
+            for (const plugin of config.plugins) {
+                for (const name of ['load', 'transform']) {
+                    const hook = plugin[name];
+                    if (!hook) continue;
+                    const handler = typeof hook === 'function' ? hook : hook.handler;
+                    function collect(...args) {
+                        const context = this;
+                        return handler.apply(new Proxy(context, {
+                            get(target, key) {
+                            if (key === 'addWatchFile') return id => {
+                                // MSBuild already tracks ordinary SDK items within the project.
+                                if (!id.startsWith('\0')) {
+                                    const file = path.resolve(id);
+                                    const relative = path.relative(projectDirectory, file);
+                                    if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative))
+                                        addInput(file);
+                                }
+                                context.addWatchFile(id);
+                            };
+                                const value = Reflect.get(target, key);
+                                return typeof value === 'function' ? value.bind(target) : value;
+                            },
+                        }), args);
+                    }
+                    plugin[name] = typeof hook === 'function' ? collect : { ...hook, handler: collect };
+                }
+            }
+        },
+        generateBundle(_, bundle) {
+            for (const id of this.getModuleIds()) addInput(id);
+            for (const asset of Object.values(bundle))
+                for (const file of asset.originalFileNames ?? [])
+                    addInput(path.resolve(this.environment.config.root, file));
+        },
+    });
+    await vite.build({ root: projectDirectory, plugins,
         build: { outDir: path.join(generatedDirectory, 'dist'), emptyOutDir: true } });
+    if (inventory) {
+        // Vite leaves unresolved CSS URLs in place. Retain previously resolved files
+        // while absent so recreating one invalidates this bundle as well.
+        const previous = await fs.readFile(inventory, 'utf8').catch(error => {
+            if (error.code !== 'ENOENT') throw error;
+            return '';
+        });
+        for (const file of previous.split('\n').filter(Boolean)) {
+            try { await fs.access(file); }
+            catch (error) {
+                if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
+                inputs.add(file);
+            }
+        }
+        const generated = path.resolve(generatedDirectory) + path.sep;
+        const authored = file => !file.startsWith(generated) &&
+            !file.split(path.sep).some(part => ['node_modules', 'obj', 'bin', '.git'].includes(part));
+        const files = [...inputs].map(file => path.normalize(file)).filter(authored);
+        const globs = [...patterns].map(file => path.normalize(file)).filter(authored);
+        await fs.writeFile(inventory, [...new Set(files)].sort().join('\n') + '\n');
+        await fs.writeFile(inventory + '.globs', [...new Set(globs)].sort().join('\n') + '\n');
+    }
     return JSON.stringify({ operation: 'build', status: 'completed', pid: process.pid });
 };
 

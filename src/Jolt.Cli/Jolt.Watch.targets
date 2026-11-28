@@ -1,0 +1,4 @@
+<Project>
+  <!-- 由当前项目选中的 dotnet SDK 提供 Watch、ProjectReference 和多目标框架的枚举规则。 -->
+  <Import Project="$(MSBuildToolsPath)/DotnetTools/dotnet-watch/*/tools/*/any/DotNetWatch.targets" />
+</Project>

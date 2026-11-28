@@ -92,7 +92,8 @@ public static class JoltViteToolchain
 
     internal static async Task<JoltViteServer> ServeAsync(string projectDirectory, string generatedDirectory, Func<CancellationToken, Task<bool>> compile,
         Action<Action>? subscribeExternal, string? storeDirectory = null, string host = "127.0.0.1", int port = DefaultPort,
-        CancellationToken cancellationToken = default, Action<Exception>? reportError = null, string? basePath = null)
+        CancellationToken cancellationToken = default, Action<Exception>? reportError = null, string? basePath = null,
+        Action? onStarted = null)
     {
         projectDirectory = Path.GetFullPath(projectDirectory);
         await RestoreAsync(projectDirectory, storeDirectory, cancellationToken);
@@ -165,6 +166,8 @@ public static class JoltViteToolchain
             var result = await vite.StartAsync(projectDirectory, host, port, basePath, cancellationToken, ViteModule.Materialize(projectDirectory), generatedDirectory);
             using var response = JsonDocument.Parse(result);
             var origin = new Uri(response.RootElement.GetProperty("origin").GetString()!);
+            if (Volatile.Read(ref sourceChanged) == 0)
+                onStarted?.Invoke();
             return new JoltViteServer(origin, vite, [watcher, dependencyWatcher], changes.Reader, RebuildAsync, reportError);
         }
         catch

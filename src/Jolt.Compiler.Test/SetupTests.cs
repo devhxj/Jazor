@@ -41,6 +41,21 @@ public sealed class SetupTests
     }
 
     [TestMethod]
+    public async Task Compile_ManyComponentsReportsEveryInvalidSetupInSourceOrder()
+    {
+        const string invalid = "<p />\n@code { [Setup] public void Configure() {} }";
+        var paths = Enumerable.Range(0, 20).Select(i => $"Page{i:D2}.jazor").ToArray();
+        var sources = paths.Reverse().Select(path => new JoltSource(path, invalid));
+
+        var result = await JoltProjectCompiler.CompileAsync(sources);
+
+        Assert.IsEmpty(result.Modules);
+        var diagnostics = result.Diagnostics.Select(d => (d.Id, d.Location.GetLineSpan().Path, d.Location.SourceSpan)).ToArray();
+        var setupSpan = new Microsoft.CodeAnalysis.Text.TextSpan(invalid.IndexOf("Setup", StringComparison.Ordinal), "Setup".Length);
+        CollectionAssert.AreEqual(paths.Select(path => ("JOLT1038", path, setupSpan)).ToArray(), diagnostics);
+    }
+
+    [TestMethod]
     [DataRow("[Setup] public void Configure() {}", "Setup")]
     [DataRow("[Setup] private static void Configure() {}", "Setup")]
     [DataRow("[Setup] private async void Configure() {}", "Setup")]

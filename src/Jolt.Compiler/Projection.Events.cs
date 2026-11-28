@@ -57,12 +57,11 @@ internal sealed partial class Projection
         const string task = "global::System.Threading.Tasks.Task";
         string modifierParameter = modifiers.Length == 0 ? "" : $", {action}<global::ECMAScript.EventRef> modifiers";
         const string result = "object";
-        string intrinsicName = IntrinsicPrefix + Intrinsics.Count;
 
         // Overload resolution gives event lambdas and method groups their DOM type and
         // distinguishes synchronous handlers from handlers whose Task Vue must observe.
         int generatedStart = _code.Length;
-        Call(new(IntrinsicKind.DomEvent, handlerSpan ?? span, name), result, $"{action} handler{modifierParameter}");
+        var intrinsicName = Call(new(IntrinsicKind.DomEvent, handlerSpan ?? span, name), result, $"{action} handler{modifierParameter}", hasOverloads: true);
         foreach (string signature in new[] { $"{action}<{type}>", $"{func}<{task}>", $"{func}<{type}, {task}>" })
             _methods.Add($"private static {result} {intrinsicName}({signature} handler{modifierParameter}) => throw new global::System.NotImplementedException();\n");
         if (handlerSpan is { } code)

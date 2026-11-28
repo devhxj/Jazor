@@ -5,7 +5,7 @@ using System.IO.Compression;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
-using System.Text.RegularExpressions;
+using System.Text.Json.Nodes;
 using System.Xml.Linq;
 
 const string packageId = "Jazor.Jolt";
@@ -59,6 +59,7 @@ try
         foreach (var name in new[]
         {
             "DotnetToolSettings.xml",
+            "Jolt.Watch.targets",
             "Microsoft.CodeAnalysis.Razor.Compiler.dll",
             "Microsoft.AspNetCore.Razor.Utilities.Shared.dll",
             "Microsoft.JavaScript.NodeApi.dll",
@@ -114,12 +115,81 @@ try
         if (!File.Exists(Path.Combine(output, "TypedTable.mjs")) || File.Exists(Path.Combine(output, "_Imports.mjs")))
             throw new InvalidOperationException("Installed Jolt must emit TypedTable.mjs and omit _Imports.mjs.");
         var nativeForm = Path.Combine(output, "NativeForm.mjs");
-        var stringModule = Regex.Match(await File.ReadAllTextAsync(nativeForm),
-            """
-            \bfrom\s+"(?<path>\.{1,2}/[^"]*clr/System/StringModule\.js)"
-            """).Groups["path"].Value;
-        if (stringModule.Length == 0 || !File.Exists(Path.Combine(Path.GetDirectoryName(nativeForm)!, stringModule)))
+        const string stringModule = "./clr/System/StringModule.js";
+        if (!(await File.ReadAllTextAsync(nativeForm)).Contains($"from \"{stringModule}\"", StringComparison.Ordinal) ||
+            !File.Exists(Path.Combine(output, stringModule)))
             throw new InvalidOperationException("Installed Jolt did not emit and materialize the NativeForm StringModule import.");
+
+        // Exercise the CLI handoff independently of a host rebuild. RuntimeModule is a
+        // transitive dependency of StringModule, and the Emit inventory stays unchanged.
+        var inventory = Path.Combine(output, "jolt.modules.json");
+        var clr = JsonNode.Parse(await File.ReadAllTextAsync(inventory))!.AsArray()
+            .Select(path => path!.GetValue<string>()).Where(path => path.StartsWith("clr/", StringComparison.Ordinal)).ToArray();
+        var hashes = new JsonObject();
+        foreach (var path in clr)
+            hashes.Add(path, Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(Path.Combine(output, path)))));
+        var emitInventory = Path.Combine(output, "jazor.modules.json");
+        var inputs = Path.Combine(output, "project.inputs");
+        var emitted = new JsonObject
+        {
+            ["modules"] = new JsonArray(),
+            ["clrModules"] = new JsonArray(clr.Select(path => (JsonNode?)JsonValue.Create(path)).ToArray()),
+            ["clrModuleHashes"] = hashes,
+        };
+        await File.WriteAllTextAsync(emitInventory, emitted.ToJsonString());
+        await File.WriteAllTextAsync(inputs, "");
+        await RunInstalledAsync("build");
+        const string reuse = "Reusing built Jolt components.";
+        if (!(await RunInstalledAsync("build", captureOutput: true)).Contains(reuse, StringComparison.Ordinal))
+            throw new InvalidOperationException("Jolt did not reuse the intact shared runtime.");
+        var dependency = Path.Combine(output, "clr", "System", "RuntimeModule.js");
+        var expected = await File.ReadAllBytesAsync(dependency);
+        File.Delete(dependency);
+        var result = await RunInstalledAsync("build", captureOutput: true);
+        var restored = await File.ReadAllBytesAsync(dependency);
+        if (result.Contains(reuse, StringComparison.Ordinal) || !expected.AsSpan().SequenceEqual(restored))
+            throw new InvalidOperationException("Jolt accepted a stale cache or failed to repair its missing transitive shared runtime module.");
+        await File.WriteAllTextAsync(dependency, "export {};\n");
+        result = await RunInstalledAsync("build", captureOutput: true);
+        restored = await File.ReadAllBytesAsync(dependency);
+        if (result.Contains(reuse, StringComparison.Ordinal) || !expected.AsSpan().SequenceEqual(restored))
+            throw new InvalidOperationException("Jolt accepted a stale cache or failed to repair its corrupt transitive shared runtime module.");
+        const string runtimePath = "clr/System/RuntimeModule.js";
+        const string extraPath = "clr/System/AlternateRuntimeDependency.js";
+        var extra = Path.Combine(output, extraPath);
+        var otherVersion = "import './AlternateRuntimeDependency.js';\nexport const alternate = true;\n";
+        await File.WriteAllTextAsync(dependency, otherVersion);
+        hashes[runtimePath] = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(await File.ReadAllBytesAsync(dependency)));
+        await File.WriteAllTextAsync(extra, "import './RuntimeModule.js';\n");
+        hashes[extraPath] = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(await File.ReadAllBytesAsync(extra)));
+        emitted["clrModules"]!.AsArray().Add((JsonNode?)JsonValue.Create(extraPath));
+        await File.WriteAllTextAsync(emitInventory, emitted.ToJsonString());
+        await RunInstalledAsync("build");
+        if (!(await RunInstalledAsync("build", captureOutput: true)).Contains(reuse, StringComparison.Ordinal))
+            throw new InvalidOperationException("Jolt did not reuse the intact alternate runtime from the legacy Emit inventory.");
+        File.Delete(extra);
+        await RunInstalledAsync("build", expectedError: "Rebuild the .NET host to restore the version recorded by Emit.");
+        await File.WriteAllTextAsync(extra, "import './RuntimeModule.js';\n");
+        var dependencies = new JsonObject();
+        var clrCatalog = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(root, "src", "ECMAScript", "manifest.json")))!["imports"]!;
+        foreach (var path in clr)
+            dependencies[path] = clrCatalog[path]!["moduleDependencies"]!.DeepClone();
+        dependencies[runtimePath] = new JsonArray(extraPath);
+        dependencies[extraPath] = new JsonArray(runtimePath);
+        emitted["clrModuleDependencies"] = dependencies;
+        await File.WriteAllTextAsync(emitInventory, emitted.ToJsonString());
+        await RunInstalledAsync("build");
+        if (await File.ReadAllTextAsync(dependency) != otherVersion)
+            throw new InvalidOperationException("Jolt replaced the alternate runtime bytes recorded by Emit.");
+        if (!(await RunInstalledAsync("build", captureOutput: true)).Contains(reuse, StringComparison.Ordinal))
+            throw new InvalidOperationException("Jolt did not reuse the alternate runtime's intact dependency cycle.");
+        File.Delete(extra);
+        await RunInstalledAsync("build", expectedError: "Rebuild the .NET host to restore the version recorded by Emit.");
+        if (File.Exists(extra) || await File.ReadAllTextAsync(dependency) != otherVersion)
+            throw new InvalidOperationException("Jolt changed the alternate runtime's ownership when one dependency was missing.");
+        await File.WriteAllBytesAsync(dependency, expected);
+        File.Delete(inputs);
+        File.Delete(emitInventory);
     }
     if (editorFeatures)
     {
@@ -198,6 +268,19 @@ try
         if (File.Exists(oldCss) || File.Exists(Path.Combine(output, "CounterButton.mjs")) ||
             !File.Exists(newCss) || (await File.ReadAllLinesAsync(newCss))[0] == oldScope)
             throw new InvalidOperationException("A renamed component did not replace its module and scoped stylesheet.");
+
+        File.Move(Path.Combine(consumer, "StyledButton.jazor"), Path.Combine(consumer, "STYLEDBUTTON.jazor"));
+        await File.WriteAllTextAsync(appSource, (await File.ReadAllTextAsync(appSource))
+            .Replace("StyledButton", "STYLEDBUTTON", StringComparison.Ordinal));
+        await RunInstalledAsync("build");
+        var renamedFiles = Directory.GetFiles(output, "*", SearchOption.TopDirectoryOnly)
+            .Select(Path.GetFileName).Where(name => name!.StartsWith("StyledButton.", StringComparison.OrdinalIgnoreCase))
+            .Order(StringComparer.Ordinal).ToArray();
+        string[] expected = ["STYLEDBUTTON.d.jazor.ts", "STYLEDBUTTON.d.jazor.ts.map", "STYLEDBUTTON.d.mts",
+            "STYLEDBUTTON.d.mts.map", "STYLEDBUTTON.jolt.css", "STYLEDBUTTON.mjs", "STYLEDBUTTON.mjs.map"];
+        if (!renamedFiles.SequenceEqual(expected) ||
+            !(await File.ReadAllTextAsync(Path.Combine(output, "App.mjs"))).Contains("STYLEDBUTTON.mjs", StringComparison.Ordinal))
+            throw new InvalidOperationException("A case-only rename did not preserve the exact component filenames and import.");
     }
 
     Console.WriteLine($"Verified {packageId} {version} for {rid} and inspected the four RID packages.");

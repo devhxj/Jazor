@@ -142,7 +142,10 @@ internal sealed class LibraryMaterializer
             plan.PublishAssets.ToArray(),
             plan.MaterializedPaths.ToArray(),
             selectedManifests.Select(static manifest => manifest.SourcePath).ToArray(),
-            packageReferences);
+            packageReferences)
+        {
+            ClrModules = plan.GetClrModules(),
+        };
 
     }
 
@@ -366,12 +369,15 @@ internal sealed class LibraryMaterializer
         ILookup<string, string> projectedDependencies,
         IReadOnlySet<string>? bundlerPackages)
     {
+        // 应用模块自己提供的路径可能也出现在 PackageImports 中。按路径建一次索引。
+        var provided = requiredImports is null ? null :
+            providedModulePaths?.Select(NormalizeComparisonPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var requested = requiredImports is null
             ? importsBySpecifier.Keys
             : requiredImports
                 .Where(static value => !string.IsNullOrWhiteSpace(value))
                 .Select(static value => value.Trim())
-                .Where(value => !IsProvidedModule(value, providedModulePaths));
+                .Where(value => provided is null || !provided.Contains(NormalizeComparisonPath(value)));
 
         var selected = new Dictionary<string, ImportSelection>(StringComparer.Ordinal);
         var visiting = new HashSet<string>(StringComparer.Ordinal);
@@ -617,15 +623,6 @@ internal sealed class LibraryMaterializer
         foreach (var manifest in manifests.OrderBy(static item => item.LibraryId, StringComparer.Ordinal))
             Visit(manifest);
         return ordered.ToArray();
-    }
-
-    private static bool IsProvidedModule(string specifier, IEnumerable<string>? modulePaths)
-    {
-        if (modulePaths is null)
-            return false;
-
-        var normalized = NormalizeComparisonPath(specifier);
-        return modulePaths.Any(path => string.Equals(normalized, NormalizeComparisonPath(path), StringComparison.OrdinalIgnoreCase));
     }
 
     private static string NormalizeComparisonPath(string path)
@@ -895,9 +892,6 @@ internal sealed class LibraryMaterializer
     private static string NormalizeHash(string hash)
         => ArtifactHash.RequireSha256(hash, "Manifest SHA-256 hash");
 
-    private static string ComputeHash(string path)
-        => ArtifactHash.ComputeSha256(File.ReadAllBytes(path));
-
     private sealed class MaterializationPlan(string destinationRoot)
     {
         private readonly Dictionary<string, PlannedFile> _files = new(StringComparer.OrdinalIgnoreCase);
@@ -934,27 +928,30 @@ internal sealed class LibraryMaterializer
 
         public HashSet<string> SelectedEntries { get; } = new(StringComparer.Ordinal);
 
+        public IReadOnlyDictionary<string, MaterializedClrModule> GetClrModules()
+        {
+            var modules = new SortedDictionary<string, MaterializedClrModule>(StringComparer.Ordinal);
+            foreach (var (specifier, owner) in ModuleOwners)
+            {
+                var path = owner.PackageRelativePath;
+                if (owner.Manifest.IsCoreSource && path.StartsWith("clr/", StringComparison.Ordinal) &&
+                    path.EndsWith(".js", StringComparison.Ordinal))
+                {
+                    var dependencies = owner.Manifest.Imports[specifier].ModuleDependencies
+                        .Select(dependency => owner.Manifest.FindModule(dependency, BuildMode.Development)!.Path)
+                        .ToArray();
+                    modules.Add(path, new MaterializedClrModule(_files[path].Hash, dependencies));
+                }
+            }
+            return modules;
+        }
+
         public void Add(LibraryManifest manifest, ManifestFile file, string owner)
         {
             var sourceRelativePath = NormalizePath(file.Path);
             var sourcePath = GetSafePath(manifest.Directory, sourceRelativePath);
-            if (!File.Exists(sourcePath))
-            {
-                throw new LibraryException(
-                    "JAZOR_LIBRARY_FILE_MISSING",
-                    $"Library '{manifest.LibraryId}' file '{sourceRelativePath}' was not found.");
-            }
-
             var expectedHash = NormalizeHash(file.Hash);
-            var actualHash = ComputeHash(sourcePath);
-            if (!string.Equals(expectedHash, actualHash, StringComparison.OrdinalIgnoreCase))
-            {
-                throw new LibraryException(
-                    "JAZOR_LIBRARY_FILE_HASH_MISMATCH",
-                    $"Library '{manifest.LibraryId}' file '{sourceRelativePath}' hash does not match its manifest.");
-            }
-
-            var targetRelativePath = GetTargetRelativePath(manifest, sourceRelativePath);
+            var targetRelativePath = sourceRelativePath;
             if (_files.TryGetValue(targetRelativePath, out var existing))
             {
                 if (!string.Equals(existing.Hash, expectedHash, StringComparison.OrdinalIgnoreCase) ||
@@ -966,6 +963,10 @@ internal sealed class LibraryMaterializer
                 }
                 return;
             }
+
+            // ValidateAllFiles 已校验 embedded 清单里的每个声明；复制后仍校验实际临时文件。
+            if (!manifest.IsEmbedded)
+                manifest.ValidateFile(sourcePath, expectedHash, sourceRelativePath);
 
             _files.Add(targetRelativePath, new PlannedFile(sourcePath, targetRelativePath, expectedHash, owner));
             if (file.Type is StaticType or WorkerType or LicenseType)
@@ -1060,7 +1061,7 @@ internal sealed class LibraryMaterializer
                 // updates and can fail on Windows while a dev-server read handle is open.
                 // 按内容 hash 判断；依赖更新或输出损坏时仍走原来的校验与原子写入。
                 if (File.Exists(target) &&
-                    string.Equals(ComputeHash(target), file.Hash, StringComparison.OrdinalIgnoreCase))
+                    string.Equals(EmitContentHash.ComputeFile(target), file.Hash, StringComparison.OrdinalIgnoreCase))
                     continue;
 
                 var directory = Path.GetDirectoryName(target);
@@ -1071,7 +1072,7 @@ internal sealed class LibraryMaterializer
                 try
                 {
                     File.Copy(file.SourcePath, temporary, overwrite: true);
-                    if (!string.Equals(ComputeHash(temporary), file.Hash, StringComparison.OrdinalIgnoreCase))
+                    if (!string.Equals(EmitContentHash.ComputeFile(temporary), file.Hash, StringComparison.OrdinalIgnoreCase))
                         throw new LibraryException(
                             "JAZOR_LIBRARY_FILE_HASH_MISMATCH",
                             $"Materialized file '{file.TargetRelativePath}' failed hash verification.");
@@ -1109,7 +1110,12 @@ internal sealed record LibraryAssets(
     IReadOnlyList<LibraryPublishAsset> PublishAssets,
     IReadOnlyList<string> MaterializedPaths,
     IReadOnlyList<string> ManifestPaths,
-    IReadOnlyDictionary<string, LibraryPackageReference> PackageReferences);
+    IReadOnlyDictionary<string, LibraryPackageReference> PackageReferences)
+{
+    public IReadOnlyDictionary<string, MaterializedClrModule> ClrModules { get; init; } = new Dictionary<string, MaterializedClrModule>();
+}
+
+internal sealed record MaterializedClrModule(string Hash, string[] Dependencies);
 
 /// <summary>
 /// The package identity that owns a selected import. This is kept alongside the materialized
@@ -1325,15 +1331,18 @@ internal sealed record LibraryManifest(
         {
             var normalizedPath = NormalizeManifestPath(file.Path);
             var sourcePath = GetSafePath(Directory, normalizedPath);
-            if (!File.Exists(sourcePath))
-                throw new LibraryException("JAZOR_LIBRARY_FILE_MISSING", $"Library '{LibraryId}' file '{normalizedPath}' was not found.");
-            var expected = NormalizeManifestHash(file.Hash);
-            var actual = ArtifactHash.ComputeSha256(File.ReadAllBytes(sourcePath));
-            if (!string.Equals(expected, actual, StringComparison.OrdinalIgnoreCase))
-                throw new LibraryException("JAZOR_LIBRARY_FILE_HASH_MISMATCH", $"Library '{LibraryId}' file '{normalizedPath}' hash does not match its manifest.");
+            ValidateFile(sourcePath, NormalizeManifestHash(file.Hash), normalizedPath);
         }
 
         ValidateModuleReferences(files);
+    }
+
+    internal void ValidateFile(string sourcePath, string expectedHash, string relativePath)
+    {
+        if (!File.Exists(sourcePath))
+            throw new LibraryException("JAZOR_LIBRARY_FILE_MISSING", $"Library '{LibraryId}' file '{relativePath}' was not found.");
+        if (!string.Equals(EmitContentHash.ComputeFile(sourcePath), expectedHash, StringComparison.OrdinalIgnoreCase))
+            throw new LibraryException("JAZOR_LIBRARY_FILE_HASH_MISMATCH", $"Library '{LibraryId}' file '{relativePath}' hash does not match its manifest.");
     }
 
     private void ValidateModuleReferences(IReadOnlyList<ManifestFile> files)

@@ -90,7 +90,9 @@ public static partial class JoltProjectCompiler
                 return null;
 
             var previous = _documents[index].Projection;
-            var parsed = JoltProjectImports.ParseDocument(after);
+            var previousAuthorTree = _authorTrees[previous];
+            var parseOptions = (CSharpParseOptions)previousAuthorTree.Options;
+            var parsed = JoltProjectImports.ParseDocument(after, parseOptions);
             // Slot types and their origins are part of a consumer's render projection.
             // Route directives participate in project-wide validation and diagnostics.
             if (_documents[index].Contract.Slots.Count != 0 || ComponentContract.SlotOutlets(parsed).Any() ||
@@ -111,12 +113,11 @@ public static partial class JoltProjectCompiler
             var diagnostics = _baseDiagnostics.Where(diagnostic => diagnostic.Location.GetMappedLineSpan().Path != after.Path).ToList();
             var projection = new Projection(parsed, previous.Name, previous.Namespace, imports, diagnostics);
             AddSourceDiagnostics(projection, options, diagnostics);
-            var authorTree = projection.Build(null, ParseOptions);
-            var previousAuthorTree = _authorTrees[previous];
+            var authorTree = projection.Build(null, parseOptions);
             if (!HasSameAuthorDeclarations(previousAuthorTree, authorTree, cancellationToken))
                 return null;
 
-            var tree = projection.Build(previous.VisibleComponents, ParseOptions);
+            var tree = projection.Build(previous.VisibleComponents, parseOptions);
             var compilation = _compilation.ReplaceSyntaxTree(_documents[index].Model.SyntaxTree, tree);
             var model = compilation.GetSemanticModel(tree);
             var module = compilation.GetTypeByMetadataName($"{projection.Namespace}.{projection.ModuleName}")!;

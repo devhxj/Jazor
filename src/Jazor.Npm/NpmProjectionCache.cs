@@ -22,6 +22,7 @@ internal static class NpmProjectionCache
         typeof(object).Module.ModuleVersionId,
         typeof(CSharpCompilation).Module.ModuleVersionId,
     ];
+    internal static string Version { get; } = string.Join("|", ToolVersions) + "|" + NpmValueMetadataProvider.CacheVersion;
 
     internal static NpmValueProjection LoadComponent(string cache, IReadOnlyList<string> namespaces,
         IReadOnlyList<NpmValueExport> exports, CSharpParseOptions options, CancellationToken cancellationToken)
@@ -113,7 +114,10 @@ internal static class NpmProjectionCache
         };
         using var digest = SHA256.Create();
         using (var stream = new CryptoStream(Stream.Null, digest, CryptoStreamMode.Write))
-            JsonSerializer.Serialize(stream, inputs, new JsonSerializerOptions { Converters = { locations } });
+            JsonSerializer.Serialize(stream, inputs, new JsonSerializerOptions(NpmValueMetadataProvider.JsonOptions)
+            {
+                Converters = { locations }
+            });
         return Path.Combine(cache, Convert.ToHexStringLower(digest.Hash!));
     }
 

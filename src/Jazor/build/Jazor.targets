@@ -48,6 +48,12 @@
     </PropertyGroup>
   </Target>
 
+  <!-- 设计时 npm 投影仍需定位 Emit，但已标记为仅构建的工具不参与应用热重载。 -->
+  <ItemGroup Condition="'$(DesignTimeBuild)' == 'true' and '$(IsGraphBuild)' == 'true'">
+    <_JazorEmitToolProjectReference Include="@(ProjectReference->WithMetadataValue('Filename', 'Jazor.Emit')->WithMetadataValue('Watch', 'false')->WithMetadataValue('ReferenceOutputAssembly', 'false')->WithMetadataValue('OutputItemType', ''))" />
+    <ProjectReference Remove="@(_JazorEmitToolProjectReference)" />
+  </ItemGroup>
+
   <Target Name="_ResolveJazorEmitTool">
     <PropertyGroup>
       <_JazorPackagedToolPath>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\tools\net11.0\Jazor.Emit.dll'))</_JazorPackagedToolPath>
@@ -99,20 +105,14 @@
 
   <!-- The development child builds into an isolated artifacts directory; Emit alone updates the browser modules. -->
   <Target Name="_RefreshJoltDevelopmentModules" AfterTargets="Build"
-          DependsOnTargets="_JazorSelectHandoff;_JazorEmitDebug;_PublishJazorModuleInventory"
+          DependsOnTargets="_JazorSelectHandoff;_JazorEmitDebug;_WriteJoltProjectInputs"
           Condition="'$(_JoltRefreshModules)' == 'true' and '$(_JoltEmitTarget)' != ''" />
   <!-- The consumer bundler owns its entry, dependency restore, and module resolution. -->
-  <Target Name="JazorModules" DependsOnTargets="_JazorSelectHandoff;_JazorEmitDebug;_WriteJoltProjectInputs;_PublishJazorModuleInventory">
+  <Target Name="JazorModules" DependsOnTargets="_JazorSelectHandoff;_JazorEmitDebug;_WriteJoltProjectInputs">
     <ItemGroup Condition="'$(_JazorSourceEmitToolDirectory)' != ''">
       <_JazorSourceEmitToolInput Include="$(_JazorSourceEmitToolDirectory)/*;$(_JazorSourceEmitToolDirectory)/runtimes/**/*"
                                  Exclude="$(_JazorSourceEmitToolDirectory)/*.pdb;$(_JazorSourceEmitToolDirectory)/*.xml" />
     </ItemGroup>
-  </Target>
-
-  <Target Name="_PublishJazorModuleInventory" Condition="Exists('$(_JazorDebugManifestPath)')">
-    <!-- Vite uses the Emit inventory to map public module URLs to generated files. -->
-    <Copy SourceFiles="$(_JazorDebugManifestPath)" DestinationFiles="$(_JazorGeneratedRoot)jazor.modules.json"
-          SkipUnchangedFiles="true" />
   </Target>
 
   <Target Name="_WriteJoltProjectInputsOnBuild" AfterTargets="Build" DependsOnTargets="_WriteJoltProjectInputs"
@@ -120,8 +120,14 @@
 
   <Target Name="_WriteJoltProjectInputs" DependsOnTargets="ResolveReferences"
           Condition="'$(DesignTimeBuild)' != 'true' and Exists('$(MSBuildProjectDirectory)/package.json')">
+    <PropertyGroup>
+      <_JoltProjectInputsFile>$(MSBuildProjectDirectory)/.jazor/project.inputs</_JoltProjectInputsFile>
+      <_JoltProjectInputsFile Condition="'$(_JoltRefreshModules)' == 'true'">$(_JoltDevelopmentProjectInputs)</_JoltProjectInputsFile>
+    </PropertyGroup>
     <ItemGroup>
       <_JoltProjectInput Include="project|$(MSBuildProjectFullPath);namespace|$(RootNamespace)" />
+      <_JoltProjectInput Include="artifacts|$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(ArtifactsPath)'))"
+                         Condition="'$(UseArtifactsOutput)' == 'true' and '$(ArtifactsPath)' != ''" />
       <_JoltProjectInput Include="output|$(_JazorGeneratedRoot);output|$(BaseIntermediateOutputPath);output|$(IntermediateOutputPath);output|$(BaseOutputPath)" />
       <_JoltDefine Include="$(DefineConstants)" />
       <_JoltProjectInput Include="@(_JoltDefine->'define|%(Identity)')" />
@@ -131,7 +137,7 @@
       <_JoltProjectInput Include="@(ReferencePath->'reference|%(FullPath)')" />
     </ItemGroup>
     <!-- Project context is discoverable before the editor knows the generated output directory. -->
-    <WriteLinesToFile File="$(MSBuildProjectDirectory)/.jazor/project.inputs"
+    <WriteLinesToFile File="$(_JoltProjectInputsFile)" Condition="'$(_JoltProjectInputsFile)' != ''"
                       Lines="@(_JoltProjectInput)" Overwrite="true" WriteOnlyWhenDifferent="true" Encoding="UTF-8" />
   </Target>
 
@@ -146,6 +152,8 @@
           Condition="'$(DesignTimeBuild)' != 'true' and ('$(OutputType)' == 'Exe' or '$(OutputType)' == 'WinExe') and Exists('$(TargetPath)')">
     <PropertyGroup>
       <_JazorDebugManifestPath>$(IntermediateOutputPath)jazor-manifest.json</_JazorDebugManifestPath>
+      <!-- 普通宿主与 HMR 的 obj 可以不同。向 Jolt 交接时以实际输出目录中的清单为准。 -->
+      <_JazorDebugManifestPath Condition="'$(_JazorBundlerHandoffArgument)' != ''">$(_JazorGeneratedRoot)jazor.modules.json</_JazorDebugManifestPath>
       <_JazorDebugAssemblyListPath>$(IntermediateOutputPath)jazor-assemblies.txt</_JazorDebugAssemblyListPath>
       <_JazorDebugModuleAssemblyListPath>$(IntermediateOutputPath)jazor-module-assemblies.txt</_JazorDebugModuleAssemblyListPath>
       <_JazorDebugLibraryManifestListPath>$(IntermediateOutputPath)jazor-library-manifests.txt</_JazorDebugLibraryManifestListPath>

@@ -8,6 +8,82 @@ namespace Jolt.Compiler.Test;
 public class DevCompilationTests
 {
     [TestMethod]
+    public async Task ProjectDefinesSelectComponentCodeInBuildEditorAndHotReload()
+    {
+        JoltSource[] sources =
+        [
+            new("Main.jazor", """
+                <div><p>Before</p><p>@Status()</p></div>
+                @code {
+                #if HOST
+                    public static string Status() => "host-branch";
+                    [Parameter] public int HostCount { get; set; }
+                #else
+                    public static string Status() => "default-branch";
+                    [Parameter] public int DefaultCount { get; set; }
+                #endif
+                }
+                """),
+            new("Other.jazor", "<p>Other</p>"),
+        ];
+        var options = new JoltCompileOptions { ProjectDefines = ["HOST"] };
+        var paths = new HashSet<string> { sources[0].Path };
+        var fallback = await JoltProjectCompiler.CompileAsync(sources, new JoltCompileOptions());
+        Assert.IsEmpty(fallback.Diagnostics, string.Join("\n", fallback.Diagnostics));
+        StringAssert.Contains(fallback.Modules[0].Content, "default-branch");
+
+        var built = await JoltProjectCompiler.CompileAsync(sources, options);
+        Assert.IsEmpty(built.Diagnostics, string.Join("\n", built.Diagnostics));
+        StringAssert.Contains(built.Modules[0].Content, "host-branch");
+        Assert.IsFalse(built.Modules[0].Content.Contains("default-branch", StringComparison.Ordinal));
+        var focused = JoltProjectCompiler.ProjectEditorDocument(sources[0], sources, options, default);
+        Assert.IsNotNull(focused);
+        Assert.IsTrue(focused.SemanticModel.Compilation.GetSymbolsWithName("HostCount").Any());
+        Assert.IsFalse(focused.SemanticModel.Compilation.GetSymbolsWithName("DefaultCount").Any());
+        var editor = JoltProjectCompiler.AnalyzeEditor(sources.ToArray(), options, paths, null, default);
+        Assert.IsEmpty(editor.Analysis.Diagnostics, string.Join("\n", editor.Analysis.Diagnostics));
+        await using var session = new JoltDevCompilation();
+        session.UseVerifiedBuild(sources, options, built);
+
+        sources[0] = sources[0] with { Content = sources[0].Content.Replace("Before", "After", StringComparison.Ordinal) };
+        var edited = await session.CompileAsync(sources, options);
+        Assert.IsEmpty(edited.Diagnostics, string.Join("\n", edited.Diagnostics));
+        StringAssert.Contains(edited.Modules[0].Content, "host-branch");
+        StringAssert.Contains(edited.Modules[0].Content, "After");
+        Assert.AreSame(built.Modules[1], edited.Modules[1]);
+        Assert.IsNotNull(editor.State);
+        var updated = editor.State.TryUpdate(sources, options, paths, default);
+        Assert.IsNotNull(updated);
+        Assert.IsEmpty(updated.Value.Item1.Diagnostics, string.Join("\n", updated.Value.Item1.Diagnostics));
+        Assert.IsTrue(updated.Value.Item1.Documents[0].SemanticModel.Compilation.GetSymbolsWithName("HostCount").Any());
+    }
+
+    [TestMethod]
+    public async Task Compile_StaticEditAfterConditionalCodeReusesUnchangedComponent()
+    {
+        const string main = """
+            @code {
+            #if !HOST
+                private void Disabled() {
+            #endif
+            }
+            <p>Before</p>
+            """;
+        var other = new JoltSource("Other.jazor", "<p>Other</p>");
+        var options = new JoltCompileOptions { ProjectDefines = ["HOST"] };
+        await using var session = new JoltDevCompilation();
+        var first = await session.CompileAsync([new("Main.jazor", main), other], options);
+        Assert.IsEmpty(first.Diagnostics, string.Join("\n", first.Diagnostics));
+
+        var edited = new JoltSource("Main.jazor", main.Replace("Before", "After", StringComparison.Ordinal));
+        var next = await session.CompileAsync([edited, other], options);
+
+        Assert.IsEmpty(next.Diagnostics, string.Join("\n", next.Diagnostics));
+        StringAssert.Contains(next.Modules[0].Content, "After");
+        Assert.AreSame(first.Modules[1], next.Modules[1]);
+    }
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public void SourceMapReferencingChangedGeneratedSourcePreventsReuse(bool typeScriptOnly)
@@ -25,9 +101,12 @@ public class DevCompilationTests
     }
 
     [TestMethod]
-    public async Task RouterStaticEditsReuseModulesAndRouteContractChangesMatchFreshBuild()
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public async Task RouterStaticEditsReuseModulesAndRouteContractChangesMatchFreshBuild(bool fromBuild, bool warmup)
     {
-        var session = new JoltDevCompilation();
+        await using var session = new JoltDevCompilation();
         var options = new JoltCompileOptions { Router = true };
         JoltSource[] sources = [
             new("Page.jazor", """
@@ -38,6 +117,15 @@ public class DevCompilationTests
                 """),
             new("MainLayout.jazor", "<main><h1>Title</h1><slot /></main>"),
         ];
+        if (fromBuild)
+        {
+            var built = await JoltProjectCompiler.CompileAsync(sources, options);
+            session.UseVerifiedBuild(sources, options, built);
+            Assert.AreSame(built, await session.CompileAsync(sources, options));
+            Assert.IsNull(session.Snapshot);
+            if (warmup)
+                session.WarmVerifiedBuild();
+        }
         var initial = await CompileAndCompare();
         Assert.IsNotNull(initial.RouterModule);
         Replace(0, "Page ", "New Page ");
@@ -83,12 +171,21 @@ public class DevCompilationTests
     }
 
     [TestMethod]
-    public async Task StaticEditWithChangedSharedCSharpRecompilesOtherModule()
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public async Task StaticEditWithChangedSharedCSharpRecompilesOtherModule(bool fromBuild, bool warmup)
     {
-        var session = new JoltDevCompilation();
+        await using var session = new JoltDevCompilation();
         JoltSource[] sources = [new("Main.jazor", "<p>Log in</p>"), new("Other.jazor", "<p>Other</p>")];
         var options = new JoltCompileOptions { CSharpSources = [new("Shared.cs", "internal static class Shared { public const int Value = 1; }")] };
         var initial = await session.CompileAsync(sources, options);
+        if (fromBuild)
+        {
+            session.UseVerifiedBuild(sources, options, initial);
+            if (warmup)
+                session.WarmVerifiedBuild();
+        }
         sources[0] = sources[0] with { Content = "<p>Welcome</p>" };
         options = options with { CSharpSources = [options.CSharpSources[0] with { Content = "internal static class Shared { public const int Value = 2; }" }] };
         var edited = await session.CompileAsync(sources, options);
@@ -129,7 +226,9 @@ public class DevCompilationTests
     }
 
     [TestMethod]
-    public async Task InvalidStaticPropValueReportsFreshDiagnosticAndKeepsBaseline()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task InvalidStaticPropValueReportsFreshDiagnosticAndKeepsBaseline(bool fromBuild)
     {
         var session = new JoltDevCompilation();
         var options = new JoltCompileOptions();
@@ -139,6 +238,11 @@ public class DevCompilationTests
         Assert.IsEmpty(initial.Diagnostics, string.Join("\n", initial.Diagnostics));
         var baseline = session.Snapshot;
         Assert.IsNotNull(baseline);
+        if (fromBuild)
+        {
+            session = new JoltDevCompilation();
+            session.UseVerifiedBuild(sources, options, initial);
+        }
         sources[0] = sources[0] with { Content = "<Card Count=\"invalid\" />" };
         var rejected = await session.CompileAsync(sources, options);
         var fresh = await JoltProjectCompiler.CompileAsync(sources, options);
@@ -146,7 +250,10 @@ public class DevCompilationTests
         Assert.IsNotEmpty(fresh.Diagnostics);
         CollectionAssert.AreEqual(fresh.Diagnostics.Select(diagnostic => diagnostic.ToString()).ToArray(),
             rejected.Diagnostics.Select(diagnostic => diagnostic.ToString()).ToArray());
-        Assert.AreSame(baseline, session.Snapshot);
+        if (fromBuild)
+            Assert.IsNotNull(session.Snapshot);
+        else
+            Assert.AreSame(baseline, session.Snapshot);
 
         sources[0] = sources[0] with { Content = "<Card Count=\"43\" />" };
         var repaired = await session.CompileAsync(sources, options);
@@ -226,7 +333,9 @@ public class DevCompilationTests
     }
 
     [TestMethod]
-    public async Task StaticEditWithScopedSlotUsesFullBinding()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task StaticEditWithScopedSlotUsesFullBinding(bool fromBuild)
     {
         var session = new JoltDevCompilation();
         var options = new JoltCompileOptions();
@@ -239,6 +348,9 @@ public class DevCompilationTests
         var initial = await session.CompileAsync(sources, options);
         Assert.IsEmpty(initial.Diagnostics, string.Join("\n", initial.Diagnostics));
         Assert.IsNull(session.Snapshot);
+        if (fromBuild)
+            session.UseVerifiedBuild(sources, options, initial);
+        Assert.AreSame(initial, await session.CompileAsync(sources, options));
 
         sources[0] = sources[0] with { Content = sources[0].Content.Replace("Item ", "Entry ", StringComparison.Ordinal) };
         var edited = await session.CompileAsync(sources, options);
@@ -247,6 +359,45 @@ public class DevCompilationTests
         var fresh = await JoltProjectCompiler.CompileAsync(sources, options);
         CollectionAssert.AreEqual(fresh.Modules.ToArray(), edited.Modules.ToArray());
         Assert.AreNotSame(initial.Modules.Single(module => module.Name == "Table"), edited.Modules.Single(module => module.Name == "Table"));
+    }
+
+    [TestMethod]
+    public async Task LargeProjectEmitsModulesAndSourceMapsInSourceOrder()
+    {
+        var sources = Enumerable.Range(0, 18).Select(index => new JoltSource($"Page{index:D2}.jazor",
+            $"<p>Page {index} @Count</p>\n@code {{ private int Count = {index}; }}")).ToArray();
+        var parallel = await JoltProjectCompiler.CompileAsync(sources.Reverse());
+        Assert.IsEmpty(parallel.Diagnostics, string.Join("\n", parallel.Diagnostics));
+        var sequential = (await JoltProjectCompiler.CompileAsync(sources[..9])).Modules
+            .Concat((await JoltProjectCompiler.CompileAsync(sources[9..])).Modules).ToArray();
+        CollectionAssert.AreEqual(sequential, parallel.Modules.ToArray());
+    }
+
+    [TestMethod]
+    public async Task IndependentPageCanUpdateWhileAnotherPageUsesLocalScopedSlots()
+    {
+        var session = new JoltDevCompilation();
+        var options = new JoltCompileOptions();
+        JoltSource[] sources = [
+            new("Table.jazor", "<slot name=\"row\" value=\"@Label\" />\n@code { private string Label = \"item\"; }"),
+            new("Main.jazor", "<Table><Row Context=\"row\"><p>Entry @row.value.Length</p></Row></Table>"),
+            new("About.jazor", "<h1>About</h1>")];
+        var initial = await session.CompileAsync(sources, options);
+        Assert.IsEmpty(initial.Diagnostics, string.Join("\n", initial.Diagnostics));
+        sources[2] = new("About.jazor", "<h1>About this app</h1>");
+        var edited = await session.CompileAsync(sources, options);
+        var fresh = await JoltProjectCompiler.CompileAsync(sources, options);
+        CollectionAssert.AreEqual(fresh.Modules.ToArray(), edited.Modules.ToArray());
+        foreach (var name in new[] { "Table", "Main" })
+            Assert.AreSame(initial.Modules.Single(module => module.Name == name), edited.Modules.Single(module => module.Name == name));
+
+        sources[0] = sources[0] with { Content = sources[0].Content.Replace("@Label", "@Label.Length") };
+        var invalid = await session.CompileAsync(sources, options);
+        Assert.IsNotEmpty(invalid.Diagnostics);
+        Assert.IsEmpty(invalid.Modules);
+        sources[0] = sources[0] with { Content = sources[0].Content.Replace("@Label.Length", "@Label") };
+        Assert.AreSame(edited, await session.CompileAsync(sources, options));
+        Assert.AreNotSame(edited, await session.CompileAsync(sources, options with { RootNamespace = "Changed" }));
     }
 
     [TestMethod]

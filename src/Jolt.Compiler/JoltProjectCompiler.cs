@@ -21,7 +21,9 @@ public static partial class JoltProjectCompiler
         Build(sources, options, cancellationToken, declarations);
         return declarations;
     }
-    private static readonly CSharpParseOptions ParseOptions = new(LanguageVersion.Preview);
+    internal static readonly CSharpParseOptions ParseOptions = new(LanguageVersion.Preview);
+    internal static CSharpParseOptions ProjectParseOptions(JoltCompileOptions options) =>
+        options.ProjectDefines.Count == 0 ? ParseOptions : ParseOptions.WithPreprocessorSymbols(options.ProjectDefines);
     private static readonly SyntaxTree Authoring = CSharpSyntaxTree.ParseText("""
         namespace JoltAuthoring;
         [System.AttributeUsage(System.AttributeTargets.Property)]
@@ -51,9 +53,9 @@ public static partial class JoltProjectCompiler
         => CreateAnalysis(Build(sources, options, cancellationToken, diagnosticPaths: diagnosticPaths), options);
 
     internal static IEnumerable<(JoltDocument Document, SemanticModel SemanticModel, IReadOnlyList<JoltProjectionSpan> Spans)>
-        ProjectDocumentsForNpm(IEnumerable<JoltSource> sources, JoltCompileOptions options,
+        ProjectDocumentsForNpm(JoltProjectImports imports, JoltCompileOptions options,
             IReadOnlySet<string> aliasPaths, CancellationToken cancellationToken) =>
-        Build(sources, options, cancellationToken, aliasPaths: aliasPaths).Documents.Select(document =>
+        Build(imports, options, cancellationToken, aliasPaths: aliasPaths).Documents.Select(document =>
             (document.Projection.Document, document.Model, (IReadOnlyList<JoltProjectionSpan>)document.Projection.Spans));
 
     private static JoltAnalysis CreateAnalysis(BuildResult analysis, JoltCompileOptions options,
@@ -82,24 +84,33 @@ public static partial class JoltProjectCompiler
         if (analysis.Diagnostics.Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error))
             return new([], analysis.Diagnostics);
 
-        var modules = new List<JoltModule>();
-        foreach (var document in analysis.Documents)
+        var documents = analysis.Documents;
+        var emitted = new (JoltModule? Module, Diagnostic? Error)[documents.Count];
+        if (documents.Count < 16)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (await EmitDocumentAsync(document, options, analysis.NpmValues, analysis.Diagnostics, cancellationToken).ConfigureAwait(false) is { } module)
-                modules.Add(module);
+            for (int i = 0; i < documents.Count; i++)
+                emitted[i] = await EmitDocumentAsync(documents[i], options, analysis.NpmValues, cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            // 大项目可以独立生成组件。限制同时存活的 AST 数量，并按输入顺序发布模块和诊断。
+            var workers = new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = Math.Min(4, Environment.ProcessorCount) };
+            await Parallel.ForEachAsync(Enumerable.Range(0, documents.Count), workers, async (i, token) =>
+                emitted[i] = await EmitDocumentAsync(documents[i], options, analysis.NpmValues, token).ConfigureAwait(false)).ConfigureAwait(false);
         }
 
+        analysis.Diagnostics.AddRange(emitted.Select(result => result.Error).OfType<Diagnostic>());
         if (analysis.Diagnostics.Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error))
             return new([], analysis.Diagnostics);
         if (analysis.Snapshot is { } snapshot)
             remember?.Invoke(snapshot);
-        return new(modules, analysis.Diagnostics) { RouterModule = analysis.RouterModule };
+        return new(emitted.Select(result => result.Module!).ToArray(), analysis.Diagnostics) { RouterModule = analysis.RouterModule };
     }
 
-    private static async Task<JoltModule?> EmitDocumentAsync(BoundDocument document, JoltCompileOptions options,
-        NpmValueLowering? npmValues, List<Diagnostic> diagnostics, CancellationToken cancellationToken)
+    private static async Task<(JoltModule? Module, Diagnostic? Error)> EmitDocumentAsync(BoundDocument document, JoltCompileOptions options,
+        NpmValueLowering? npmValues, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var projection = document.Projection;
         var state = document.Module.GetTypeMembers(projection.StateName).Single();
         var host = new VueLowering(projection, document.Contract) { StateType = state, VueSourceRootRelative = options.VueSourceRootRelative };
@@ -112,29 +123,38 @@ public static partial class JoltProjectCompiler
         {
             var module = await new AstConverter(document.Module, document.Model, optionsForModule).Convert(cancellationToken).ConfigureAwait(false)
                 ?? throw new InvalidOperationException("Jazor did not produce a component state module.");
-            return host.Emit(module, document.Module, Util.GetConfigOrSymbolName(state.GetMembers(Projection.Render).Single()),
-                projection.ExposedMethods(state), projection.SetupMethod);
+            return (host.Emit(module, document.Module, Util.GetConfigOrSymbolName(state.GetMembers(Projection.Render).Single()),
+                projection.ExposedMethods(state), projection.SetupMethod, document.Model.Compilation, cancellationToken), null);
         }
         catch (OperationTransformationException error)
         {
-            diagnostics.Add(Error("JOLT2001", Map(projection, error.SourceLocation), error.Message));
+            return (null, Error("JOLT2001", Map(projection, error.SourceLocation), error.Message));
         }
         catch (SymbolTransformationException error)
         {
-            diagnostics.Add(Error("JOLT2001", Map(projection, error.SourceLocation), error.Message));
+            return (null, Error("JOLT2001", Map(projection, error.SourceLocation), error.Message));
         }
-        return null;
     }
 
     private sealed record BuildResult(List<BoundDocument> Documents, List<Diagnostic> Diagnostics,
         NpmValueLowering? NpmValues, string? RouterModule, DevSnapshot? Snapshot = null);
 
+    internal static DevSnapshot? RestoreDevSnapshot(JoltSource[] sources, JoltCompileOptions options, CancellationToken token)
+        => Build(sources, options, token, restoreSnapshot: true).Snapshot;
+
     private static BuildResult Build(IEnumerable<JoltSource> sources, JoltCompileOptions options, CancellationToken cancellationToken,
         Dictionary<string, string>? declarations = null, bool capture = false, IReadOnlySet<string>? diagnosticPaths = null,
+        Action<AnalysisState>? rememberAnalysis = null, Action<JoltAnalysis>? authorDeclarationsReady = null, bool restoreSnapshot = false) =>
+        Build(JoltProjectImports.Parse(sources, cancellationToken, ProjectParseOptions(options)), options, cancellationToken, declarations, capture, diagnosticPaths,
+            rememberAnalysis, authorDeclarationsReady: authorDeclarationsReady, restoreSnapshot: restoreSnapshot);
+
+    private static BuildResult Build(JoltProjectImports projectImports, JoltCompileOptions options, CancellationToken cancellationToken,
+        Dictionary<string, string>? declarations = null, bool capture = false, IReadOnlySet<string>? diagnosticPaths = null,
         Action<AnalysisState>? rememberAnalysis = null, IReadOnlySet<string>? aliasPaths = null,
-        Action<JoltAnalysis>? authorDeclarationsReady = null)
+        Action<JoltAnalysis>? authorDeclarationsReady = null, bool restoreSnapshot = false)
     {
         var diagnostics = new List<Diagnostic>();
+        var projectParseOptions = ProjectParseOptions(options);
         var projections = new List<Projection>();
         var names = new HashSet<(string Namespace, string Name)>();
         if (SyntaxFactory.ParseName(options.RootNamespace).ContainsDiagnostics || string.IsNullOrWhiteSpace(options.RootNamespace))
@@ -142,7 +162,6 @@ public static partial class JoltProjectCompiler
             diagnostics.Add(Error("JOLT1013", Location.None, $"Invalid component namespace '{options.RootNamespace}'."));
             return new([], diagnostics, null, null);
         }
-        var projectImports = JoltProjectImports.Parse(sources, cancellationToken);
         foreach (var document in projectImports.Documents)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -184,10 +203,10 @@ public static partial class JoltProjectCompiler
                 ? NpmProjectionCache.LoadComponent(NpmProjectionCache.ProjectionDirectory, valueNamespaces, options.NpmValues, ParseOptions, cancellationToken)
                 : new NpmValueProjection(valueNamespaces, options.NpmValues, ParseOptions)
             : null;
-        var sharedSourceTrees = ParseSharedSources(options.CSharpSources, cancellationToken);
+        var sharedSourceTrees = ParseSharedSources(options.CSharpSources, projectParseOptions, cancellationToken);
         var sharedTrees = new List<SyntaxTree> { Authoring };
         sharedTrees.AddRange(sharedSourceTrees);
-        var hostTrees = ParseProjectSources(options, cancellationToken);
+        var hostTrees = ParseProjectSources(options, cancellationToken, parallel: true);
         sharedTrees.AddRange(hostTrees);
         if (valueProjection is not null)
             sharedTrees.Add(valueProjection.Tree);
@@ -197,7 +216,7 @@ public static partial class JoltProjectCompiler
         var authorTrees = projections.ToDictionary(projection => projection, projection =>
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return projection.Build(null, ParseOptions);
+            return projection.Build(null, projectParseOptions);
         });
         var compilation = CSharpCompilation.Create("JoltComponents", authorTrees.Values.Concat(sharedTrees),
             references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
@@ -263,6 +282,8 @@ public static partial class JoltProjectCompiler
         }
         if (local.Concat(npm).Any(component => component.TypeParameters.Count != 0))
         {
+            if (restoreSnapshot)
+                return new([], diagnostics, null, null);
             var before = diagnostics.Count;
             var typeTrees = ProjectTrees(probeTypeArguments: true);
             var probe = compilation.RemoveAllSyntaxTrees().AddSyntaxTrees(typeTrees.Keys.Concat(sharedTrees));
@@ -298,8 +319,6 @@ public static partial class JoltProjectCompiler
                 local = contracts;
             }
         }
-        var canCapture = capture && !needsSlotProbe && typeArguments is null &&
-            local.All(contract => contract.Slots.All(slot => slot.Scope is not { Count: > 0 }));
         var trees = ProjectTrees(renderPaths: aliasPaths);
         Dictionary<SyntaxTree, Projection> ProjectTrees(bool probeTypeArguments = false, IReadOnlySet<string>? renderPaths = null)
         {
@@ -314,7 +333,7 @@ public static partial class JoltProjectCompiler
                 var components = local.Where(component => IsVisible(projection, namespacesByPath[component.Path], imports))
                     .Concat(vue.Where(component => IsVisible(projection, component.Npm!.LocalNamespace!, imports)))
                     .Concat(npmNamespaces.Where(entry => imports.Contains(entry.Namespace)).Select(entry => entry.Component)).ToArray();
-                result.Add(projection.Build(components, ParseOptions, typeArguments?.GetValueOrDefault(projection), probeTypeArguments), projection);
+                result.Add(projection.Build(components, projectParseOptions, typeArguments?.GetValueOrDefault(projection), probeTypeArguments), projection);
             }
             return result;
         }
@@ -328,8 +347,8 @@ public static partial class JoltProjectCompiler
             // npm alias discovery reads only importing files. Other files still
             // supply their C# declarations and the slot probe runs independently.
             var contractsByPath = local.ToDictionary(contract => contract.Path, StringComparer.Ordinal);
-            var aliases = trees.Select(pair => BindDocument(compilation, pair.Key, pair.Value,
-                contractsByPath[pair.Value.Document.Path], options, valueProjection, diagnostics, cancellationToken, validate: false)).ToList();
+            var aliases = trees.Select(pair => BindDocument(compilation.GetSemanticModel(pair.Key), pair.Value,
+                contractsByPath[pair.Value.Document.Path])).ToList();
             return new(aliases, diagnostics, null, null);
         }
         if (declarations is not null)
@@ -339,10 +358,12 @@ public static partial class JoltProjectCompiler
         }
 
         var localByPath = local.ToDictionary(contract => contract.Path, StringComparer.Ordinal);
+        if (restoreSnapshot)
+            return new([], diagnostics, null, null, DevSnapshot.Create(compilation, trees, localByPath, valueProjection));
         if (diagnosticPaths is not null)
         {
-            var editorDocuments = trees.Select(pair => BindDocument(compilation, pair.Key, pair.Value,
-                localByPath[pair.Value.Document.Path], options, valueProjection, diagnostics, cancellationToken, validate: false)).ToList();
+            var editorDocuments = trees.Select(pair => BindDocument(compilation.GetSemanticModel(pair.Key), pair.Value,
+                localByPath[pair.Value.Document.Path])).ToList();
             var editorRouter = options.Router
                 ? JoltRouter.Build(editorDocuments.Select(document => (document.Projection, document.Contract)).ToArray(), diagnostics)
                 : null;
@@ -352,25 +373,54 @@ public static partial class JoltProjectCompiler
             return new(editorDocuments, editorState.CollectDiagnostics(options, diagnosticPaths, cancellationToken),
                 valueProjection?.Bind(compilation), editorRouter);
         }
-        var models = trees.Keys.Concat(sharedSourceTrees).Select(tree => compilation.GetSemanticModel(tree)).ToArray();
+        // 诊断和渲染共用同一 SemanticModel，避免 Roslyn 重新绑定组件的方法体。
+        var documents = trees.Select(pair => BindDocument(compilation.GetSemanticModel(pair.Key), pair.Value,
+            localByPath[pair.Value.Document.Path])).ToList();
+        var models = documents.Select(document => document.Model)
+            .Concat(sharedSourceTrees.Select(tree => compilation.GetSemanticModel(tree))).ToArray();
         // Host declarations participate in binding. Their implementation diagnostics belong to the .NET build.
         var diagnosedTrees = trees.Keys.Concat(sharedSourceTrees).ToHashSet();
         var compilerDiagnostics = options.ProjectSources.Count == 0
             ? compilation.GetDiagnostics(cancellationToken)
-            : models.SelectMany(model => model.GetDiagnostics(cancellationToken: cancellationToken))
+            : ComponentDiagnostics()
                 .Concat(compilation.GetDeclarationDiagnostics(cancellationToken).Where(diagnostic =>
                     diagnostic.Location.SourceTree is null || diagnosedTrees.Contains(diagnostic.Location.SourceTree)));
         AddCompilerDiagnostics(compilerDiagnostics, models, trees, diagnostics, cancellationToken);
-        var documents = trees.Select(pair =>
+        if (documents.Count < 16)
         {
-            return BindDocument(compilation, pair.Key, pair.Value, localByPath[pair.Value.Document.Path],
-                options, valueProjection, diagnostics, cancellationToken);
-        }).ToList();
+            foreach (var document in documents)
+                ValidateBoundDocument(document, options, valueProjection, diagnostics, cancellationToken, prepareLowering: true);
+        }
+        else
+        {
+            // Each projection owns its lowering state. Keep per-file diagnostics in source
+            // order and bound the number of Roslyn operation trees being visited at once.
+            var perDocument = new List<Diagnostic>[documents.Count];
+            var workers = new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = Math.Min(4, Environment.ProcessorCount) };
+            Parallel.For(0, documents.Count, workers, index =>
+            {
+                var errors = perDocument[index] = [];
+                ValidateBoundDocument(documents[index], options, valueProjection, errors, cancellationToken, prepareLowering: true);
+            });
+            foreach (var errors in perDocument)
+                diagnostics.AddRange(errors);
+        }
         var routerModule = options.Router
             ? JoltRouter.Build(documents.Select(document => (document.Projection, document.Contract)).ToArray(), diagnostics)
             : null;
         return new(documents, diagnostics, valueProjection?.Bind(compilation), routerModule,
-            canCapture && diagnostics.Count == 0 ? DevSnapshot.Create(compilation, trees, valueProjection) : null);
+            capture && typeArguments is null && diagnostics.Count == 0 ? DevSnapshot.Create(compilation, trees, localByPath, valueProjection) : null);
+
+        IEnumerable<Diagnostic> ComponentDiagnostics()
+        {
+            if (models.Length < 16)
+                return models.SelectMany(model => model.GetDiagnostics(cancellationToken: cancellationToken));
+            // 大项目分文档绑定方法体，保持原始顺序。宿主 C# 的实现诊断仍归 dotnet build。
+            var results = new ImmutableArray<Diagnostic>[models.Length];
+            Parallel.For(0, models.Length, new ParallelOptions { CancellationToken = cancellationToken },
+                index => results[index] = models[index].GetDiagnostics(cancellationToken: cancellationToken));
+            return results.SelectMany(result => result);
+        }
     }
 
     private static void AddSourceDiagnostics(Projection projection, JoltCompileOptions options, List<Diagnostic> diagnostics)
@@ -404,17 +454,8 @@ public static partial class JoltProjectCompiler
         }
     }
 
-    private static BoundDocument BindDocument(CSharpCompilation compilation, SyntaxTree tree, Projection projection,
-        ComponentContract contract, JoltCompileOptions options,
-        NpmValueProjection? valueProjection, List<Diagnostic> diagnostics, CancellationToken cancellationToken, bool validate = true)
-    {
-        var model = compilation.GetSemanticModel(tree);
-        var module = compilation.Assembly.GetTypeByMetadataName($"{projection.Namespace}.{projection.ModuleName}")!;
-        var bound = new BoundDocument(projection, model, module, contract);
-        if (validate)
-            ValidateBoundDocument(bound, options, valueProjection, diagnostics, cancellationToken, prepareLowering: true);
-        return bound;
-    }
+    private static BoundDocument BindDocument(SemanticModel model, Projection projection, ComponentContract contract) =>
+        new(projection, model, model.Compilation.Assembly.GetTypeByMetadataName($"{projection.Namespace}.{projection.ModuleName}")!, contract);
 
     private static void ValidateBoundDocument(BoundDocument bound, JoltCompileOptions options,
         NpmValueProjection? valueProjection, List<Diagnostic> diagnostics, CancellationToken cancellationToken, bool prepareLowering)
@@ -425,6 +466,9 @@ public static partial class JoltProjectCompiler
         {
             foreach (var syntax in tree.GetRoot(cancellationToken).DescendantNodes().OfType<InvocationExpressionSyntax>())
             {
+                // 只跳过投影自己生成的调用。嵌套的作者表达式仍需检查属性路径。
+                if (syntax.Expression is SimpleNameSyntax && projection.Intrinsics.ContainsKey(syntax.SpanStart))
+                    continue;
                 if (model.GetOperation(syntax, cancellationToken) is not IInvocationOperation invocation)
                     continue;
                 foreach (var argument in invocation.Arguments)
