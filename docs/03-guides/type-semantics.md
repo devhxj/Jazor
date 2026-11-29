@@ -64,6 +64,7 @@ Jazor 在编译时确定要调用的 C# 成员。遇到下面这些写法，可�
 | 通过 `dynamic` 读写成员或调用方法，例如 `item.Name`、`item.Save()` | 给接收者声明 class、record、接口或对应的 ECMAScript 绑定。传递回调时可用 `Func` 或 `Action`。 |
 | 通过 `dynamic` 读写索引，例如 `items[key]` 或 `items[row, column]` | 使用数组、字典或声明了相应索引器的类型。 |
 | 对局部变量或字段取地址（`&value`），或计算、转换指针（如 `p + offset`） | 浏览器模块没有 CLR 内存地址。需要回写参数时用受支持的 `ref` 或 `out`；处理二进制数据时用 `Uint8Array` 和字节偏移量。 |
+| 使用 `stackalloc` 分配缓冲区 | 指针目标需要栈地址，`Span<T>` 和 `ReadOnlySpan<T>` 目标需要栈生命周期和按引用访问。编译器在分配表达式上指出对应的限制。仅需索引读写时，用 `new T[length]` 或数组初始化器；处理字节时也可以用 `Uint8Array`。 |
 | 取方法地址（`&Method`）或调用托管、非托管 `delegate*` | 将方法赋给签名匹配的 `Func` 或 `Action`，通过委托调用。 |
 
 ### 泛型和数组

@@ -352,10 +352,11 @@ public partial class SemanticWalker
 	/// <summary>
 	/// 处理内联数组访问操作
 	/// C# 示例：
-	/// Span<int> span = stackalloc int[10]; // 内联数组创建
-	/// span[0] = 42;                        // 内联数组访问
+	/// [System.Runtime.CompilerServices.InlineArray(10)]
+	/// struct Buffer { private int _element0; }
+	/// // buffer[0] 访问 Buffer 的内联元素
 	/// 转换结果：不支持
-	/// 原因：JavaScript 没有对应的内联数组概念，无法在栈上分配固定大小数组
+	/// 原因：JavaScript 无法保留 CLR 固定布局和引用语义
 	/// 替代方案：在 JavaScript 中使用普通数组或 TypedArray 处理高性能场景
 	/// </summary>
 	/// <param name="operation">当前访问的operation</param>

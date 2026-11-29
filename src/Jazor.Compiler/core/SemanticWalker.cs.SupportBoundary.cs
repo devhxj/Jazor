@@ -27,6 +27,21 @@ public partial class SemanticWalker
 
         if (operation.Syntax is FixedStatementSyntax)
             HandleTransformationFailure<Node>(operation, "Fixed statements require CLR pinning and stable memory addresses, which the JavaScript target does not provide.");
+        // Roslyn represents stackalloc as None. An implicit conversion to void* can
+        // reach the generic pointer check before its allocation operand is visited.
+        if (operation.Syntax is StackAllocArrayCreationExpressionSyntax or ImplicitStackAllocArrayCreationExpressionSyntax)
+        {
+            var allocation = operation is IConversionOperation { IsImplicit: true } conversion
+                ? conversion.Operand
+                : operation;
+            if (allocation.Kind == OperationKind.None)
+            {
+                var message = allocation.Type is IPointerTypeSymbol
+                    ? "Pointer-target stackalloc requires a CLR stack address. Use an ordinary array or a typed host buffer for indexed storage."
+                    : "Span and ReadOnlySpan stackalloc require CLR stack lifetime and ref aliasing. Use an ordinary array or a typed host buffer for indexed storage.";
+                HandleTransformationFailure<Node>(allocation, message);
+            }
+        }
         if (operation.Kind == OperationKind.None &&
             (operation.Syntax.IsKind(SyntaxKind.PointerIndirectionExpression) ||
              operation.Syntax is ElementAccessExpressionSyntax && operation.ChildOperations.Any(child => child.Type is IPointerTypeSymbol)))
