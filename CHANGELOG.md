@@ -11,6 +11,7 @@
 #### 体验优化
 
 - C# 快速入门分别演示用 F5 或 `dotnet watch` 调试 Vue 页面，以及在 JavaScript 中调用 C# 方法。每个示例都给出了可检查的运行结果。by @codex
+- 对源码接口使用 `is`、声明模式和 `as` 时，编译器支持由具体类型或泛型约束确定的判断，并在无法确定结果时标出源类型和目标接口。by @codex
 
 #### 问题修复
 
@@ -21,6 +22,7 @@
 Improvements
 
 - The C# quickstarts show how to debug a Vue page with F5 or `dotnet watch` and how to call a C# method from JavaScript. Each example includes the expected result. by @codex
+- `is`, declaration patterns, and `as` support source interfaces when concrete types or generic constraints establish compatibility. Diagnostics identify both types when the result cannot be determined. by @codex
 
 Bug Fixes
 

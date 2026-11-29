@@ -54,6 +54,12 @@ var options = new JsOptions("release");
 
 ## 擦除位置与诊断
 
+### 对源码接口使用 `is` 和 `as`
+
+假设 `Reader` 实现了源码接口 `IReader`。`new Reader() is IReader` 的结果为 `true`。如果 `Read()` 返回 `Reader?`，`Read() is IReader` 只调用一次 `Read()`，并检查结果是否为 `null`。`as IReader` 在匹配时返回原对象；当编译器能证明源值为 `null` 或其具体类型没有实现该接口时，结果为 `null`。
+
+泛型约束 `where T : IReader` 也能证明兼容性。如果参数只声明为 `object`，或者结果取决于已擦除的泛型实参，编译器会在判断或转换的位置报告源类型和目标接口。需要接收任意对象时，可以改用具体源码类做类型模式匹配，例如 `value is Reader reader`。
+
 ### 动态调用和指针怎么改
 
 Jazor 在编译时确定要调用的 C# 成员。遇到下面这些写法，可以按用途选择替代方案。

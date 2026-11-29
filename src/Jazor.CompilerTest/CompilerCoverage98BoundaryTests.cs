@@ -2416,11 +2416,12 @@ public sealed class CompilerCoverage98BoundaryTests
             "TryResolveSingleAssignmentLocalInitializer",
             typeof(ILocalReferenceOperation),
             typeof(IOperation),
-            typeof(IOperation).MakeByRefType());
+            typeof(IOperation).MakeByRefType(),
+            typeof(bool));
         var localReference = body.DescendantsAndSelf().OfType<ILocalReferenceOperation>()
             .Single(reference => reference.Local.Name == "local");
         var useSite = body.DescendantsAndSelf().OfType<IReturnOperation>().Single();
-        var localArguments = new object?[] { localReference, useSite, null };
+        var localArguments = new object?[] { localReference, useSite, null, false };
         Assert.IsTrue((bool)resolveLocal.Invoke(null, localArguments)!);
         Assert.IsNotNull(localArguments[2]);
     }
@@ -3327,11 +3328,12 @@ public sealed class CompilerCoverage98BoundaryTests
             "TryResolveSingleAssignmentLocalInitializer",
             typeof(ILocalReferenceOperation),
             typeof(IOperation),
-            typeof(IOperation).MakeByRefType());
+            typeof(IOperation).MakeByRefType(),
+            typeof(bool));
         foreach (var typeCheck in typeChecks)
         {
             var local = Assert.IsInstanceOfType<ILocalReferenceOperation>(typeCheck.ValueOperand);
-            var arguments = new object?[] { local, typeCheck, null };
+            var arguments = new object?[] { local, typeCheck, null, false };
             var resolved = (bool)resolveInitializer.Invoke(null, arguments)!;
             Assert.AreEqual(local.Local.Name == "stable", resolved);
         }

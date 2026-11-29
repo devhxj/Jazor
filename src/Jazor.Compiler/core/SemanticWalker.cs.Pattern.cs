@@ -120,6 +120,7 @@ using Acornima;
 using Acornima.Ast;
 using Jazor.Common;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
@@ -1245,9 +1246,19 @@ public partial class SemanticWalker
 			{
 				result = new NonLogicalBinaryExpression(Operator.Inequality, value, Null);
 			}
-			// Interface types aliased to Object do not carry a reliable runtime discriminator in JS.
-			// For these cases, only fold at compile-time when Roslyn metadata can prove the outcome.
-			// If not provable, keep the explicit unsupported boundary instead of producing unsound runtime checks.
+			// Source interfaces have no runtime declaration. Only Roslyn type information
+			// can prove their compatibility at an is, pattern, or as use site.
+			else if (typeSymbol.TypeKind == TypeKind.Interface && mapper == TypeMapper.Unknown &&
+				typeSymbol.DeclaringSyntaxReferences.Length != 0 && !Util.HasECMAScriptSupportMarker(typeSymbol))
+			{
+				if (!TryFoldSourceInterfaceCheck(operation, typeSymbol, out var folded))
+					return HandleTransformationFailure<Expression>(operation,
+						$"Cannot prove interface compatibility from '{sourceStaticType?.ToDisplayString() ?? "unknown"}' to '{typeSymbol.ToDisplayString()}'. Use a statically typed value or a supported concrete type test.");
+				result = folded == InterfaceTypeCheckFold.NonNullOnly
+					? new NonLogicalBinaryExpression(Operator.StrictInequality, value, Null)
+					: BuildRuntimeTypeCheckFold(folded, value);
+			}
+			// Interfaces aliased to Object likewise have no reliable runtime discriminator.
 			else if (typeSymbol.TypeKind == TypeKind.Interface && mapper == TypeMapper.Object)
 			{
 				if (TryEvaluateCompileTimeErasedInterfaceIsTypeCheck(operation, typeSymbol, out var folded))
@@ -1326,15 +1337,8 @@ public partial class SemanticWalker
 			// Valid C# local initializers without reassignment form an acyclic graph
 			// under definite assignment; avoid a speculative provenance/dataflow walk.
 			if (current is ILocalReferenceOperation local &&
-				TryResolveSingleAssignmentLocalInitializer(local, useSite, out var initializer))
+				TryResolveSingleAssignmentLocalInitializer(local, useSite, out var initializer, requireImmutable: true))
 			{
-				var root = useSite;
-				while (root.Parent is not null)
-					root = root.Parent;
-				// A later lexical write can run before this use on a subsequent loop
-				// iteration. Only immutable local provenance can prove boxing identity.
-				if (root.Descendants().Any(operation => WritesToLocal(operation, local.Local)))
-					return current;
 				current = initializer;
 				continue;
 			}
@@ -1359,6 +1363,83 @@ public partial class SemanticWalker
 
 	private bool TryEvaluateCompileTimeErasedInterfaceIsTypeCheck(IOperation operation, ITypeSymbol interfaceType, out InterfaceTypeCheckFold result)
 		=> TryEvaluateCompileTimeIsTypeCheck(operation, interfaceType, IsRuntimeTypeAssignableToInterface, out result);
+
+	private bool TryFoldSourceInterfaceCheck(IOperation operation, ITypeSymbol target, out InterfaceTypeCheckFold result)
+	{
+		result = InterfaceTypeCheckFold.AlwaysFalse;
+		var compilation = (CSharpCompilation)operation.SemanticModel!.Compilation;
+		var source = ResolveIsTypeSourceOperation(operation);
+		for (var current = source; current is not null;)
+		{
+			// An identity conversion, upcast or boxing conversion retains the CLR type.
+			// Numeric conversions and downcasts must retain their own result type.
+			if (current is IConversionOperation { Operand.Type: { } operandType, Type: { } convertedType } conversion)
+			{
+				var binding = compilation.ClassifyConversion(operandType, convertedType);
+				if (conversion.OperatorMethod is null && (binding.IsIdentity || binding.IsImplicit && (binding.IsReference || binding.IsBoxing)))
+				{
+					source = current = conversion.Operand;
+					continue;
+				}
+			}
+			if (current is ILocalReferenceOperation local &&
+				TryResolveSingleAssignmentLocalInitializer(local, operation, out var initializer, requireImmutable: true))
+			{
+				source = current = initializer;
+				continue;
+			}
+			break;
+		}
+
+		if (source?.ConstantValue is { HasValue: true, Value: null })
+			return true;
+		var patternInput = (operation as IPatternOperation)?.InputType;
+		var type = source?.Type ?? patternInput;
+		if (type is null)
+			return false;
+		var underlyingType = IsNullableType(type) ? ((INamedTypeSymbol)type).TypeArguments[0] : type;
+		var isCreation = source is IObjectCreationOperation or IAnonymousObjectCreationOperation or IArrayCreationOperation;
+		var exact = isCreation ||
+			underlyingType.IsValueType && underlyingType.TypeKind != TypeKind.TypeParameter ||
+			underlyingType.IsSealed && underlyingType.TypeKind == TypeKind.Class;
+		if (!IsAssignable(underlyingType))
+		{
+			// An earlier pattern in an 'and' can narrow the value beyond the original
+			// discriminant's static type. Use Roslyn's input type at this pattern.
+			if (!exact && patternInput is not null && IsAssignable(patternInput))
+			{
+				result = InterfaceTypeCheckFold.NonNullOnly;
+				return true;
+			}
+			// A closed instance of an open generic type may implement the target
+			// even when its generic body has no implicit conversion to the target.
+			return exact && !underlyingType.AllInterfaces.Any(candidate =>
+				SymbolEqualityComparer.Default.Equals(candidate.OriginalDefinition, target.OriginalDefinition) &&
+				(ContainsOpenTypeArgument(candidate) || ContainsOpenTypeArgument(target)));
+		}
+
+		// A Nullable<T> construction can still produce null when boxed.
+		result = !IsNullableType(type) && (isCreation || type.IsValueType)
+			? InterfaceTypeCheckFold.AlwaysTrue
+			: InterfaceTypeCheckFold.NonNullOnly;
+		return true;
+
+		bool IsAssignable(ITypeSymbol sourceType)
+		{
+			var binding = compilation.ClassifyConversion(sourceType, target);
+			return binding.IsImplicit && (binding.IsIdentity || binding.IsReference || binding.IsBoxing);
+		}
+	}
+
+	private static bool ContainsOpenTypeArgument(ITypeSymbol type)
+		=> type switch
+		{
+			ITypeParameterSymbol => true,
+			IArrayTypeSymbol array => ContainsOpenTypeArgument(array.ElementType),
+			INamedTypeSymbol named => named.TypeArguments.Any(ContainsOpenTypeArgument) ||
+				(named.ContainingType is { } containing && ContainsOpenTypeArgument(containing)),
+			_ => false
+		};
 
 	/// <summary>
 	/// 共用运行时别名的具体类型检查：只在 Roslyn 能证明结果时折叠，否则由调用方保持显式失败。
@@ -1608,10 +1689,11 @@ public partial class SemanticWalker
 		return false;
 	}
 
-    private static bool TryResolveSingleAssignmentLocalInitializer(
+	private static bool TryResolveSingleAssignmentLocalInitializer(
 		ILocalReferenceOperation localReference,
 		IOperation useSiteOperation,
-		out IOperation initializerValue)
+		out IOperation initializerValue,
+		bool requireImmutable = false)
 	{
 		initializerValue = null!;
 
@@ -1619,7 +1701,7 @@ public partial class SemanticWalker
 		if (local.DeclaringSyntaxReferences.Length != 1)
 			return false;
 
-		if (IsLocalReassignedBeforeUse(local, useSiteOperation))
+		if (HasLocalWrite(local, useSiteOperation, requireImmutable))
 			return false;
 
 		var declarationSyntax = local.DeclaringSyntaxReferences[0].GetSyntax();
@@ -1631,7 +1713,7 @@ public partial class SemanticWalker
 		return true;
 	}
 
-	private static bool IsLocalReassignedBeforeUse(ILocalSymbol local, IOperation useSiteOperation)
+	private static bool HasLocalWrite(ILocalSymbol local, IOperation useSiteOperation, bool requireImmutable)
 	{
 		var root = useSiteOperation;
 		while (root.Parent is not null)
@@ -1640,7 +1722,9 @@ public partial class SemanticWalker
 		var usePosition = useSiteOperation.Syntax.SpanStart;
 		foreach (var operation in root.Descendants())
 		{
-			if (operation.Syntax.SpanStart >= usePosition)
+			// A lexically later write can run before this check on a subsequent
+			// loop iteration. Provenance-based type proofs require an immutable local.
+			if (!requireImmutable && operation.Syntax.SpanStart >= usePosition)
 				continue;
 
 			if (WritesToLocal(operation, local))
@@ -1663,11 +1747,9 @@ public partial class SemanticWalker
 
 		return operation switch
 		{
-			ISimpleAssignmentOperation simpleAssignment => IsSameLocal(simpleAssignment.Target, local),
-			ICompoundAssignmentOperation compoundAssignment => IsSameLocal(compoundAssignment.Target, local),
+			IAssignmentOperation assignment => IsSameLocal(assignment.Target, local),
 			IIncrementOrDecrementOperation incrementOrDecrement => IsSameLocal(incrementOrDecrement.Target, local),
-			IDeconstructionAssignmentOperation deconstructionAssignment => IsSameLocal(deconstructionAssignment.Target, local),
-			IArgumentOperation argument when argument.Parameter!.RefKind is RefKind.Out or RefKind.Ref => IsSameLocal(argument.Value, local),
+			IArgumentOperation argument when argument.Parameter?.RefKind is RefKind.Out or RefKind.Ref => IsSameLocal(argument.Value, local),
 			_ => false
 		};
 	}
