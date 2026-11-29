@@ -114,18 +114,20 @@ public sealed class SemanticWalkerLanguageProtocolScenarioTests
 
             static class TestClass
             {
+                class Payload { }
+
                 static void TestMethod()
                 {
                     Type number = typeof(int);
                     Type text = typeof(string);
-                    Type current = typeof(TestClass);
+                    Type current = typeof(Payload);
                 }
             }
             """);
 
-        StringAssert.Contains(script, "let number", StringComparison.Ordinal);
-        StringAssert.Contains(script, "let text", StringComparison.Ordinal);
-        StringAssert.Contains(script, "let current", StringComparison.Ordinal);
+        StringAssert.Contains(script, "let number = Number;", StringComparison.Ordinal);
+        StringAssert.Contains(script, "let text = String;", StringComparison.Ordinal);
+        StringAssert.Contains(script, "let current = Payload;", StringComparison.Ordinal);
         _ = new Parser().ParseScript("function verify() " + script);
     }
 

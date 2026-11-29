@@ -1657,11 +1657,13 @@ public partial class SemanticWalker
 
 		if (type is ITypeParameterSymbol typeParameter)
 		{
-			if (typeParameter.HasReferenceTypeConstraint)
+			// Let Roslyn account for constraints inherited through base types. Interfaces
+			// can also be implemented by structs and do not prove reference identity.
+			if (typeParameter.IsReferenceType)
 				return Null;
 
 			return fail(
-				$"default({typeParameter.Name}) is not supported because the runtime type parameter may be a value type and Jazor cannot synthesize CLR default semantics safely.");
+				$"default({typeParameter.Name}) is not supported because the runtime type parameter may be a value type and Jazor cannot synthesize CLR default semantics safely. Pass an explicit default value from the caller where its concrete type is known.");
 		}
 
 		if (type is INamedTypeSymbol namedType && Util.IsHostErasedUnionType(namedType))

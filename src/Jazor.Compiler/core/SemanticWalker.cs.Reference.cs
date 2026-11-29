@@ -368,6 +368,11 @@ public partial class SemanticWalker
 
 	private Expression BuildRuntimeTypeTokenExpression(IOperation operation, ITypeSymbol typeSymbol, SenseArgument argument)
 	{
+		var displayName = typeSymbol.ToDisplayString(Format.NameFormat);
+		if (typeSymbol is ITypeParameterSymbol)
+			return HandleTransformationFailure<Expression>(operation,
+				$"Type '{displayName}' does not expose a stable runtime type token because generic type parameters are erased. Pass an explicit concrete token or a discriminator.");
+
 		if (typeSymbol is INamedTypeSymbol namedType && IsStructuralType(namedType))
 		{
 			return HandleTransformationFailure<Expression>(
@@ -375,14 +380,20 @@ public partial class SemanticWalker
 				$"Type '{typeSymbol.OriginalDefinition.ToDisplayString(Format.NameFormat)}' does not expose a stable runtime type token because structural lowering is in effect. Use property/positional contracts instead of typeof(...).");
 		}
 
-		if (typeSymbol.IsTupleType || typeSymbol.IsAnonymousType || typeSymbol.TypeKind == TypeKind.Interface)
+		// These shapes erase to existing values or module members; there is no declaration
+		// whose constructor could act as a public token.
+		if (typeSymbol.IsTupleType || typeSymbol.IsAnonymousType ||
+			typeSymbol.TypeKind is TypeKind.Interface or TypeKind.Enum ||
+			typeSymbol.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T ||
+			typeSymbol is INamedTypeSymbol erasedUnion && Util.IsHostErasedUnionType(erasedUnion) ||
+			typeSymbol is INamedTypeSymbol { IsStatic: true } &&
+			(Util.IsECMAScriptModuleType(typeSymbol) || !HasEcmascriptSupportMarker(typeSymbol)))
 		{
 			return HandleTransformationFailure<Expression>(
 				operation,
 				$"Type '{typeSymbol.OriginalDefinition.ToDisplayString(Format.NameFormat)}' does not expose a stable runtime type token in JavaScript conversion.");
 		}
 
-		var displayName = typeSymbol.OriginalDefinition.ToDisplayString(Format.NameFormat);
 		if (TryGetWhiteListRuntimeValueCarrier(typeSymbol, out _))
 		{
 			return HandleTransformationFailure<Expression>(

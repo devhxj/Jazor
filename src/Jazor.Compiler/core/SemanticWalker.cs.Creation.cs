@@ -1944,11 +1944,7 @@ public partial class SemanticWalker
 	private readonly record struct ObjectLiteralNode(Node Node, string Name, ISymbol? OrderSymbol);
 
 	/// <summary>
-	/// 处理泛型对象创建操作
-	/// C# 示例：
-	/// new T()                            // 泛型类型参数构造
-	/// new List<T>()                      // 泛型集合构造
-	/// 转换结果：忽略泛型参数，转换为普通对象创建 new T() / new List()
+	/// 拒绝 <c>new T()</c>。约束保证调用在 C# 中成立，但擦除的类型参数不能提供 JavaScript 构造器。
 	/// </summary>
 	/// <param name="operation">当前访问的operation</param>
 	/// <param name="argument">用于存放当前operation内部需要的全局变量定义</param>
@@ -1957,7 +1953,7 @@ public partial class SemanticWalker
 	{
 		return HandleTransformationFailure<Node>(
 			operation,
-			"Type-parameter object creation ('new T()') is not supported. JavaScript output has no runtime constructor binding for C# generic type parameters, so emitting 'new T()' would be semantically invalid.");
+			"Type-parameter object creation ('new T()') is not supported because JavaScript output has no runtime constructor binding for C# generic type parameters. Pass a typed factory (Func<T>) and invoke it at the construction site.");
 	}
 
 	/// <summary>

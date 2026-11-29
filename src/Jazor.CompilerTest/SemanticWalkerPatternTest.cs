@@ -4819,8 +4819,7 @@ line2"";
     var exception = Assert.Throws<OperationTransformationException>(() =>
       new SemanticWalker(true).Visit(block, new SenseArgument()));
 
-    StringAssert.Contains(exception.Message, "Target='T'", StringComparison.Ordinal);
-    StringAssert.Contains(exception.Message, "Mapper='Unknown'", StringComparison.Ordinal);
+    StringAssert.Contains(exception.Message, "Cannot prove generic type test from 'object' to erased type parameter 'T'.", StringComparison.Ordinal);
   }
 
   [TestMethod]

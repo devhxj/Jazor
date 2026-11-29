@@ -1,0 +1,136 @@
+using Acornima;
+using Jazor.Compiler;
+using Jazor.ComplierTest;
+using Jazor.NodeHost;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+
+namespace Jazor.CompilerTest;
+
+[TestClass]
+public sealed class GenericDefaultAndConstructionBoundaryTests
+{
+    [TestMethod]
+    [DataRow("public static string Run() => Create<string>(); public static T Create<T>() => default;", "default")]
+    [DataRow("public static int Run() => Create<int>(); public static T Create<T>() where T : struct => default(T);", "default(T)")]
+    [DataRow("public static T Create<T>() where T : IDisposable => default(T);", "default(T)")]
+    [DataRow("public static T Create<T, U>() where T : U where U : class => default(T);", "default(T)")]
+    [DataRow("public static int? Run() => Create<int?>(); public static T Create<T>() => default(T);", "default(T)")]
+    public async Task UnknownDefault_ReportsAuthoredExpressionAndExplicitValueAlternative(string members, string expression)
+    {
+        await AssertBoundaryFailure(members, expression, "Pass an explicit default value from the caller", OperationKind.DefaultValue);
+    }
+
+    [TestMethod]
+    [DataRow("public static int Run() => Create<int>();")]
+    [DataRow("public static Widget Run() => Create<Widget>();")]
+    [DataRow("public static T Run<T>() where T : new() => Create<T>();")]
+    public async Task ConstructorConstraint_ReportsAuthoredCreationAndTypedFactoryAlternative(string caller)
+    {
+        await AssertBoundaryFailure(caller + " public static T Create<T>() where T : new() => new T();",
+            "new T()", "Pass a typed factory (Func<T>)", OperationKind.TypeParameterObjectCreation);
+    }
+
+    [TestMethod]
+    [DataRow("public static T? Run<T>() where T : class => default(T);", "return null;")]
+    [DataRow("public static T? Run<T>() where T : class? => default;", "return null;")]
+    [DataRow("public static T? Run<T>() where T : Widget => default(T);", "return null;")]
+    [DataRow("public static T? Run<T, U>() where T : U where U : Widget => default(T);", "return null;")]
+    [DataRow("public static T? Run<T>() where T : struct => default(T?);", "return null;")]
+    [DataRow("public static T? Run<T>() where T : class => Inner<T>(); public static T? Inner<T>() where T : class => default(T);", "return Inner();")]
+    public async Task ProvenDefault_UsesClrNullRepresentation(string members, string expected)
+    {
+        var module = await CreateConverter(members).Convert();
+
+        Assert.IsNotNull(module);
+        StringAssert.Contains(module.ToKnRECMAScript(), expected, StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public async Task TypedFactoryAndExplicitDefaults_PreserveForwardingAndConstructionSideEffects()
+    {
+        var compilation = CreateCompilation("""
+            private static int count;
+            public class Counter
+            {
+                public Counter() { count++; }
+            }
+            private static T Construct<T>(Func<T> factory) => factory();
+            private static T Forward<T>(Func<T> factory) => Construct(factory);
+            private static T Choose<T>(T value) => value;
+            private static T? ReferenceDefault<T>() where T : class => default;
+            private static T? NullableDefault<T>() where T : struct => default(T?);
+            public static int Run()
+            {
+                count = 0;
+                var unused = Forward(() => new Counter());
+                var number = Forward(() => ++count);
+                var explicitDefault = Choose(default(int));
+                return ReferenceDefault<Counter>() == null && NullableDefault<int>() == null
+                    ? count * 100 + number * 10 + explicitDefault : -1;
+            }
+            """);
+        using var dll = new MemoryStream();
+        var emit = compilation.Emit(dll);
+        Assert.IsTrue(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics));
+        var assembly = System.Reflection.Assembly.Load(dll.ToArray());
+        var expected = (int)assembly.GetType("M")!.GetMethod("Run")!.Invoke(null, null)!;
+        Assert.AreEqual(220, expected);
+
+        var module = await CreateConverter(compilation).Convert();
+        Assert.IsNotNull(module);
+        var root = Path.Combine(RepositoryTemp.Root, "generic-runtime-data-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var testPath = Path.Combine(root, "generic-defaults.test.mjs");
+            await System.IO.File.WriteAllTextAsync(Path.Combine(root, "generic-defaults.mjs"), module.ToKnRECMAScript());
+            await System.IO.File.WriteAllTextAsync(testPath, $$"""
+                import { Run } from "./generic-defaults.mjs";
+
+                globalThis.__jazorTest("generic factory and explicit defaults match CLR behavior", () => {
+                    const actual = Run();
+                    if (actual !== {{expected}})
+                        throw new Error(`expected {{expected}}, got ${actual}`);
+                });
+                """);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await NodeModuleRunner.RunAsync(root, testPath, cancellationToken: timeout.Token);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private static async Task AssertBoundaryFailure(string members, string expression, string message, OperationKind kind)
+    {
+        var converter = CreateConverter(members);
+        var failure = await Assert.ThrowsExactlyAsync<OperationTransformationException>(() => converter.Convert());
+
+        Assert.AreEqual(kind, failure.Kind);
+        Assert.AreEqual("generic-runtime-data.cs", failure.SourceLocation.SourceTree?.FilePath);
+        Assert.AreEqual(expression, failure.SourceLocation.SourceTree!.GetText().ToString(failure.SourceLocation.SourceSpan));
+        StringAssert.Contains(failure.Message, message, StringComparison.Ordinal);
+    }
+
+    private static AstConverter CreateConverter(string members) => CreateConverter(CreateCompilation(members));
+
+    private static AstConverter CreateConverter(CSharpCompilation compilation) =>
+        new(compilation.GetTypeByMetadataName("M")!, compilation.GetSemanticModel(compilation.SyntaxTrees.Single()));
+
+    private static CSharpCompilation CreateCompilation(string members)
+    {
+        var tree = CSharpSyntaxTree.ParseText($$"""
+            #nullable enable
+            using System;
+            public class Widget { }
+            public static class M { {{members}} }
+            """, TestMetadataReferences.PreviewParseOptions, "generic-runtime-data.cs");
+        var compilation = CSharpCompilation.Create("GenericRuntimeData", [tree], TestMetadataReferences.Net11,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var errors = compilation.GetDiagnostics().Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ToArray();
+        Assert.IsEmpty(errors, string.Join(Environment.NewLine, errors.Select(error => error.ToString())));
+        return compilation;
+    }
+}

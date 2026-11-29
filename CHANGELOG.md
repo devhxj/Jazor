@@ -15,6 +15,7 @@
 - `checked((char)value)` 现在支持定宽整数、`float` 和 `double`，越界时抛出溢出错误。`long` 和 `ulong` 的 `unchecked` 转换能保留正确的低 16 位。by @codex
 - 可以在模块和成员类中声明委托，并将 lambda 或方法组赋给它。返回 `ref` 或 `ref readonly` 的委托在绑定或调用处报告编译错误。by @codex
 - 同模块派生类可以在 `base(...)` 和主构造函数的基类调用中使用具名参数。实参按源码顺序求值一次，省略的可选参数沿用基类默认值。by @codex
+- 泛型代码中的 `is T`、声明模式和 `as T` 可以处理静态可证明的匹配和空值。已知 `T` 为引用类型时，`default(T)` 生成 `null`。需要具体构造器、类型令牌或默认值时，诊断会指出对应表达式和可用的调用方写法。by @codex
 
 #### 问题修复
 
@@ -31,6 +32,7 @@ Improvements
 - `checked((char)value)` supports fixed-width integers, `float`, and `double`, and throws on overflow. Unchecked casts from `long` and `ulong` preserve the low 16 bits. by @codex
 - Modules and member classes can declare delegate types for lambdas and method groups. Binding or calling a delegate with a `ref` or `ref readonly` return produces a diagnostic at the expression. by @codex
 - Derived classes can use named arguments in base constructor calls, including in primary constructors. Arguments run once in source order and omitted parameters use the base constructor’s defaults. by @codex
+- Generic `is T`, declaration patterns, and `as T` handle statically provable matches and null values. When `T` is known to be a reference type, `default(T)` emits `null`. Diagnostics identify expressions that require a concrete constructor, type token, or default value and explain how to supply it. by @codex
 
 Bug Fixes
 

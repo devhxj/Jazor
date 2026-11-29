@@ -56,6 +56,12 @@ var options = new JsOptions("release");
 
 `ECMAScript.Number` / `BigInt` 的模式检查描述 JavaScript 值域。CLR 数值装箱后的类型检查只有在类型身份可证明时折叠；共享标量 carrier 上的模糊 CLR 身份明确拒绝。
 
+## `typeof` 与 JavaScript 类型令牌
+
+受支持的具体类型可以用 `typeof` 取得 JavaScript 构造器，例如普通源码 class 的构造器、`typeof(string)` 的 `String` 或 `typeof(int)` 的 `Number`。令牌可作为普通值传递，包括经泛型方法转发。用 `object.ReferenceEquals` 比较的是实际 JavaScript 构造器身份。多个 CLR 类型可共享同一构造器，例如 `int` 和 `double` 共用 `Number`。映射的 `Type.Name` 读取 JavaScript 构造器名，例如 `Number`。如果业务需要区分 CLR 类型、读取成员或执行反射，传入显式标识或直接传递所需元数据。
+
+泛型方法体内的 `typeof(T)` 会在该表达式上报错，即使调用已指定具体类型或经过另一个泛型方法转发。可在调用端对受支持的具体类型求取令牌，再把它作为参数传入。结构化 record、元组、接口、枚举、可空值类型、已擦除的宿主 union 及静态模块声明没有独立构造器令牌。`DateTime` 等 CLR 类型的内部值 carrier 也没有公共令牌。处理结构化数据时使用属性或位置契约，需要区分具体值类别时传入显式标识或使用普通源码 class。
+
 ## 擦除位置与诊断
 
 ### 对源码接口使用 `is` 和 `as`
@@ -83,6 +89,10 @@ Jazor 在编译时确定要调用的 C# 成员。遇到下面这些写法，可�
 泛型实参和数组元素类型通常是擦除的编译期信息。Compiler 不会仅因 `List<Unsupported>` 或 `Unsupported[]` 的类型形状而拒绝转换；具体构造、默认值、成员访问和运行时类型检查仍须有可用实现。
 
 Analyzer 可以在封闭的具体外部类型出现在签名、局部推断或集合目标类型时更早诊断。泛型参数 `T` 本身允许使用，不追踪其来源或数据流。这种更早的诊断不改变 Compiler 在实际运行时使用点验证的职责。
+
+当输入已知可赋给 `T` 时，例如输入本身是 `T`，或是受 `where U : T` 约束的 `U`，可以使用 `value is T` 和 `value is T matched`。已知为空的输入匹配失败，其他可证明兼容的输入在非空时匹配成功。
+
+对于 C# 允许的 `value as T`，已知兼容时保留原值，已知为空时得到 `null`。即使有 `where T : class`，仍无法判断任意 `object` 是否匹配擦除后的 `T`。请传入静态可赋给 `T` 的值，或检查受支持的具体类型。
 
 旧标注与 class/record 行为的升级步骤见 [1.2.0 发布说明](../../CHANGELOG.md#jazor-120)。
 

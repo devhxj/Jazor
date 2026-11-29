@@ -62,6 +62,42 @@ public sealed class SyntaxAuditRegressionTests
             """, null, Expected: "true"));
 
     [TestMethod]
+    [DataRow("public static System.Type Run() => Token<int>(); private static System.Type Token<T>() => typeof(T);", "typeof(T)", "generic type parameters are erased")]
+    [DataRow("public static System.Type Run() => Forward<int>(); private static System.Type Forward<T>() => Token<T>(); private static System.Type Token<U>() => typeof(U);", "typeof(U)", "generic type parameters are erased")]
+    [DataRow("public static System.Type Run() => typeof(Payload); public record Payload(int Value);", "typeof(Payload)", "structural lowering")]
+    [DataRow("public static System.Type Run() => typeof((int, string));", "typeof((int, string))", "stable runtime type token")]
+    [DataRow("public static System.Type Run() => typeof(IContract); public interface IContract { }", "typeof(IContract)", "stable runtime type token")]
+    [DataRow("public static System.Type Run() => typeof(System.DateTime);", "typeof(System.DateTime)", "internal value carrier")]
+    [DataRow("public static System.Type Run() => typeof(int?);", "typeof(int?)", "stable runtime type token")]
+    [DataRow("public static System.Type Run() => typeof(Choice); public enum Choice { A }", "typeof(Choice)", "stable runtime type token")]
+    [DataRow("public static System.Type Run() => typeof(M);", "typeof(M)", "stable runtime type token")]
+    public async Task TypeOfErasedTarget_ReportsAuthoredExpression(string members, string expression, string message)
+    {
+        var error = await Assert.ThrowsExactlyAsync<OperationTransformationException>(
+            () => Compile("public static class M { " + members + " }"));
+        Assert.AreEqual(OperationKind.TypeOf, error.Kind);
+        StringAssert.Contains(error.Message, message, StringComparison.Ordinal);
+        Assert.AreEqual(expression, error.SourceLocation.SourceTree!.GetText().ToString(error.SourceLocation.SourceSpan));
+    }
+
+    [TestMethod]
+    public Task ConcreteTypeTokens_PreserveConstructorIdentityThroughGenericForwarding()
+        => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(25, """
+            public static class M
+            {
+                public class Box { }
+                private static T Forward<T>(T value) => value;
+                public static bool Run()
+                {
+                    var token = Forward<System.Type>(typeof(Box));
+                    return object.ReferenceEquals(token, typeof(Box)) &&
+                        !object.ReferenceEquals(token, typeof(string)) &&
+                        token.Name == "Box";
+                }
+            }
+            """, null, Expected: "true"));
+
+    [TestMethod]
     public async Task NestedDelegateDeclarations_EraseAndPreserveLambdaAndMethodGroupCalls()
     {
         const string source = """

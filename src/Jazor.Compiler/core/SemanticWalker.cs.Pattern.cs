@@ -1219,6 +1219,10 @@ public partial class SemanticWalker
 
 		var source = ResolveIsTypeSourceOperation(operation);
 		var sourceStaticType = source?.Type ?? (operation as IPatternOperation)?.InputType;
+		if (typeSymbol is ITypeParameterSymbol typeParameter)
+			return PrependEvaluation(initialization,
+				BuildErasedTypeParameterMatch(operation, source, sourceStaticType, typeParameter, value));
+
 		// Explicit host scalars describe JS value domains, not CLR boxing identities.
 		// In particular, erased host unions must still project Number/BigInt by typeof.
 		if (!Util.HasECMAScriptSupportMarker(typeSymbol) &&
@@ -1386,28 +1390,7 @@ public partial class SemanticWalker
 	{
 		result = InterfaceTypeCheckFold.AlwaysFalse;
 		var compilation = (CSharpCompilation)operation.SemanticModel!.Compilation;
-		var source = ResolveIsTypeSourceOperation(operation);
-		for (var current = source; current is not null;)
-		{
-			// An identity conversion, upcast or boxing conversion retains the CLR type.
-			// Numeric conversions and downcasts must retain their own result type.
-			if (current is IConversionOperation { Operand.Type: { } operandType, Type: { } convertedType } conversion)
-			{
-				var binding = compilation.ClassifyConversion(operandType, convertedType);
-				if (conversion.OperatorMethod is null && (binding.IsIdentity || binding.IsImplicit && (binding.IsReference || binding.IsBoxing)))
-				{
-					source = current = conversion.Operand;
-					continue;
-				}
-			}
-			if (current is ILocalReferenceOperation local &&
-				TryResolveSingleAssignmentLocalInitializer(local, operation, out var initializer, requireImmutable: true))
-			{
-				source = current = initializer;
-				continue;
-			}
-			break;
-		}
+		var source = ResolveIdentityPreservingTypeCheckSource(ResolveIsTypeSourceOperation(operation), operation, compilation);
 
 		if (source?.ConstantValue is { HasValue: true, Value: null })
 			return true;
@@ -1447,6 +1430,72 @@ public partial class SemanticWalker
 			var binding = compilation.ClassifyConversion(sourceType, target);
 			return binding.IsImplicit && (binding.IsIdentity || binding.IsReference || binding.IsBoxing);
 		}
+	}
+
+	private Expression BuildErasedTypeParameterMatch(
+		IOperation operation,
+		IOperation? source,
+		ITypeSymbol? sourceStaticType,
+		ITypeParameterSymbol target,
+		Expression value)
+	{
+		var compilation = (CSharpCompilation)operation.SemanticModel!.Compilation;
+		var resolved = ResolveIdentityPreservingTypeCheckSource(source, operation, compilation);
+		if (resolved?.ConstantValue is { HasValue: true, Value: null } ||
+			resolved is IDefaultValueOperation { Type.IsReferenceType: true })
+			return new BooleanLiteral(false, "false");
+
+		var patternInput = (operation as IPatternOperation)?.InputType;
+		var resolvedType = resolved?.Type;
+		var inputType = new[] { sourceStaticType, resolvedType, patternInput }
+			.Distinct(SymbolEqualityComparer.Default)
+			.OfType<ITypeSymbol>()
+			.FirstOrDefault(ProvesCompatibility);
+
+		// A source of type T (or U constrained to T) already has the right CLR
+		// identity whenever it is non-null. Generic annotations erase in JS.
+		if (inputType is not null)
+			return inputType.IsValueType && !IsNullableType(inputType)
+				? new BooleanLiteral(true, "true")
+				: new NonLogicalBinaryExpression(Operator.StrictInequality, value, Null);
+
+		var action = operation is IConversionOperation { IsTryCast: true } ? "cast" : "type test";
+		return HandleTransformationFailure<Expression>(operation,
+			$"Cannot prove generic {action} from '{sourceStaticType?.ToDisplayString() ?? "unknown"}' to erased type parameter '{target.Name}'. Use a value statically assignable to '{target.Name}' or check a supported concrete type.");
+
+		bool ProvesCompatibility(ITypeSymbol input)
+		{
+			// Boxed Nullable<T> matches T exactly when it has a value.
+			var conversion = compilation.ClassifyConversion(UnwrapNullableValueType(input), target);
+			return conversion.IsImplicit && (conversion.IsIdentity || conversion.IsReference || conversion.IsBoxing);
+		}
+	}
+
+	private static IOperation? ResolveIdentityPreservingTypeCheckSource(
+		IOperation? source, IOperation useSite, CSharpCompilation compilation)
+	{
+		while (source is not null)
+		{
+			// Identity, upcasts and boxing retain the CLR type. Numeric conversions
+			// and downcasts must retain their own result type and null behavior.
+			if (source is IConversionOperation { OperatorMethod: null, Operand.Type: { } operandType, Type: { } convertedType } conversion)
+			{
+				var binding = compilation.ClassifyConversion(operandType, convertedType);
+				if (binding.IsIdentity || binding.IsImplicit && (binding.IsReference || binding.IsBoxing))
+				{
+					source = conversion.Operand;
+					continue;
+				}
+			}
+			if (source is ILocalReferenceOperation local &&
+				TryResolveSingleAssignmentLocalInitializer(local, useSite, out var initializer, requireImmutable: true))
+			{
+				source = initializer;
+				continue;
+			}
+			break;
+		}
+		return source;
 	}
 
 	private static bool ContainsOpenTypeArgument(ITypeSymbol type)
