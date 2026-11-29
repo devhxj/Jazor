@@ -151,6 +151,7 @@ public sealed class SemanticWalkerRangeAndSizeOfTests
                 public unsafe void TestMethod()
                 {
                     int byteSize = sizeof(byte);
+                    int intSize = sizeof(int);
                     int doubleSize = sizeof(double);
                     int decimalSize = sizeof(decimal);
                     int enumSize = sizeof(SmallCode);
@@ -163,6 +164,7 @@ public sealed class SemanticWalkerRangeAndSizeOfTests
         Assert.AreEqual("""
             {
               let byteSize = 1;
+              let intSize = 4;
               let doubleSize = 8;
               let decimalSize = 16;
               let enumSize = 2;
@@ -171,25 +173,36 @@ public sealed class SemanticWalkerRangeAndSizeOfTests
     }
 
     [TestMethod]
-    public void Visit_SizeOfCarrierBackedType_RejectsInventedJavaScriptLayout()
+    [DataRow("T", "T")]
+    [DataRow("Packed", "Packed")]
+    [DataRow("DateTime", "System.DateTime")]
+    [DataRow("nint", "nint")]
+    [DataRow("int*", "int*")]
+    public void Visit_SizeOfWithoutConstant_ReportsLayoutTypeAtExpression(string operand, string typeName)
     {
-        var block = GetBlockOperation("""
+        var block = GetBlockOperation($$"""
             using System;
+            using System.Runtime.InteropServices;
 
+            [StructLayout(LayoutKind.Sequential, Pack = 1)]
+            public struct Packed { public byte First; public int Second; }
             public sealed class SizeOfScenarios
             {
-                public unsafe void TestMethod()
+                public unsafe int TestMethod<T>() where T : unmanaged
                 {
-                    int dateTimeSize = sizeof(DateTime);
+                    return sizeof({{operand}});
                 }
             }
             """);
 
-        var exception = Assert.Throws<OperationTransformationException>(() =>
+        var exception = Assert.ThrowsExactly<OperationTransformationException>(() =>
             new SemanticWalker(true).Visit(block, new SenseArgument()));
 
         Assert.AreEqual(OperationKind.SizeOf, exception.Kind);
-        StringAssert.Contains(exception.Message, "compile-time primitive scalar or enum-underlying sizes");
+        StringAssert.Contains(exception.Message, $"'{typeName}'", StringComparison.Ordinal);
+        StringAssert.Contains(exception.Message, "compile-time", StringComparison.Ordinal);
+        Assert.AreSame(block.Syntax.SyntaxTree, exception.SourceLocation.SourceTree);
+        Assert.AreEqual($"sizeof({operand})", block.Syntax.SyntaxTree.GetText().ToString(exception.SourceLocation.SourceSpan));
     }
 
     private static int CountOccurrences(string value, string fragment)

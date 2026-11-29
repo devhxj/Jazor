@@ -1143,38 +1143,18 @@ public partial class SemanticWalker
 	/// </remarks>
 	public override Node? VisitSizeOf(ISizeOfOperation operation, SenseArgument argument)
 	{
-		if (!IsSupportedSizeOfType(operation.TypeOperand))
+		// Roslyn supplies a constant for fixed-size scalars and enum underlying types.
+		// An unmanaged constraint or explicit layout alone does not supply a byte count.
+		if (operation.ConstantValue is not { HasValue: true, Value: int size })
 		{
 			return HandleTransformationFailure<Node>(
 				operation,
-				"sizeof is supported only for compile-time primitive scalar or enum-underlying sizes; CLR carrier and user-defined layouts have no JavaScript storage-layout contract.");
+				$"sizeof is supported only for compile-time sizes. The CLR layout of '{operation.TypeOperand.ToDisplayString()}' has no constant byte count here. Pass the required byte count explicitly.");
 		}
-		var size = (int)operation.ConstantValue.Value!;
 
 		return WithOriginIfMissing(
 			new NumericLiteral(size, size.ToString(System.Globalization.CultureInfo.InvariantCulture)),
 			operation);
-	}
-
-	private static bool IsSupportedSizeOfType(ITypeSymbol type)
-	{
-		if (type.TypeKind == TypeKind.Enum && type is INamedTypeSymbol enumType && enumType.EnumUnderlyingType is not null)
-			return IsSupportedSizeOfType(enumType.EnumUnderlyingType);
-
-		return type.OriginalDefinition.SpecialType is
-			SpecialType.System_Boolean or
-			SpecialType.System_Char or
-			SpecialType.System_SByte or
-			SpecialType.System_Byte or
-			SpecialType.System_Int16 or
-			SpecialType.System_UInt16 or
-			SpecialType.System_Int32 or
-			SpecialType.System_UInt32 or
-			SpecialType.System_Int64 or
-			SpecialType.System_UInt64 or
-			SpecialType.System_Single or
-			SpecialType.System_Double or
-			SpecialType.System_Decimal;
 	}
 
 	/// <summary>
@@ -1666,6 +1646,9 @@ public partial class SemanticWalker
 		Func<ITypeSymbol, bool> isSupportedExternalType,
 		Func<string, Expression> fail)
 	{
+		if (IsInlineArrayType(type))
+			return fail("Inline array defaults require zero-initializing each element of CLR fixed-length value storage.");
+
 		if (!IsDefaultValueTypeSupported(type, isSupportedExternalType))
 		{
 			return fail(

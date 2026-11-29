@@ -74,6 +74,13 @@ public partial class SemanticWalker
         if (delegateMethod is { ReturnsByRef: true } or { ReturnsByRefReadonly: true })
             HandleTransformationFailure<Node>(operation, "Delegates with by-reference returns require a storage-location protocol; use a delegate returning an ordinary value.");
 
+        // InlineArray storage is a value. Ordinary struct lowering would retain only
+        // the backing field and can make a copy alias that same JavaScript object.
+        if (operation is IConversionOperation inlineArrayConversion && IsInlineArrayType(inlineArrayConversion.Operand.Type))
+            HandleTransformationFailure<Node>(operation, "Inline array conversions require CLR fixed-length value storage and reference aliasing.");
+        if (operation is not (IDefaultValueOperation or IInlineArrayAccessOperation) && IsInlineArrayType(operation.Type))
+            HandleTransformationFailure<Node>(operation, "Inline array values require CLR fixed-length storage and independent copies.");
+
         var callable = operation switch
         {
             ILocalFunctionOperation localFunction => localFunction.Symbol,
@@ -140,6 +147,10 @@ public partial class SemanticWalker
     }
 
     private static bool IsPointer(ITypeSymbol? type) => type?.TypeKind is TypeKind.Pointer or TypeKind.FunctionPointer;
+
+    private static bool IsInlineArrayType(ITypeSymbol? type) =>
+        type is INamedTypeSymbol { TypeKind: TypeKind.Struct, SpecialType: SpecialType.None } &&
+        Util.HasAttribute(type.OriginalDefinition, "System.Runtime.CompilerServices.InlineArrayAttribute");
 
     private static bool IsGenericStaticStorage(ISymbol member)
         => member is IFieldSymbol { IsConst: false } || member is IPropertySymbol property &&

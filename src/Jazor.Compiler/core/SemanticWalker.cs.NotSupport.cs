@@ -363,7 +363,7 @@ public partial class SemanticWalker
 	/// <param name="argument">用于存放当前operation内部需要的全局变量定义</param>
 	/// <returns>Acornima的ESTree的Node</returns>
 	public override Node? VisitInlineArrayAccess(IInlineArrayAccessOperation operation, SenseArgument argument)
-		=> HandleTransformationFailure<Node>(operation, "Inline array access operations are not supported in JavaScript conversion.");
+		=> HandleTransformationFailure<Node>(operation, "Inline array access is not supported because it requires CLR fixed-length storage, bounds checks and reference aliasing. Use an ordinary array or a typed host buffer.");
 
 	/// <summary>
 	/// 处理 IInvalidOperation，它包装了在当前上下文中无法用单一类型表示其结果的操作。
