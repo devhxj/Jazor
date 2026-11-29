@@ -4,7 +4,7 @@
 
 <h1>Jazor</h1>
 
-<p><strong>用 Jolt 和 C# 开发 Vue 应用，用 Jazor 将 C# 编译为 ECMAScript 模块。</strong></p>
+<p><strong>用 Jazor 将 C# 编译为 ECMAScript 模块，用 Jolt 和 C# 开发 Vue 应用。</strong></p>
 
 <p>
   <a href="https://dotnet.microsoft.com/"><img alt=".NET 11" src="https://img.shields.io/badge/.NET-11-512BD4?logo=dotnet&amp;logoColor=white" /></a>
@@ -19,24 +19,43 @@
   <a href="docs/04-roadmap/current-status.md"><img alt="编译器分支覆盖率至少 97%" src="https://img.shields.io/badge/compiler%20branch%20coverage-97%25%2B-2ea44f" /></a>
 </p>
 
-<p><a href="docs/03-guides/jolt-authoring.md">Jolt 快速开始</a> · <a href="samples/Jero/README.md">C# SPA 示例</a> · <a href="docs/README.md">文档</a> · <a href="CHANGELOG.md">更新日志</a></p>
+<p><a href="docs/03-guides/quick-start.md">Jazor 快速开始</a> · <a href="docs/03-guides/jolt-authoring.md">Jolt 快速开始</a> · <a href="samples/Jero/README.md">C# SPA 示例</a> · <a href="docs/README.md">文档</a> · <a href="CHANGELOG.md">更新日志</a></p>
 
 <p><a href="README.md">English</a> · <strong>简体中文</strong></p>
 
 </div>
 
-## 运行 Jolt 应用
+## 用 Jazor 把 C# 编译成 JavaScript 模块
 
-使用 .NET 11 SDK，在 Visual Studio 打开 `samples/Jolt.AspNetCore/Jolt.AspNetCore.csproj`，选择同名启动配置，按 **F5**。在终端也可以从仓库根目录进入项目后运行。
+Jazor 是一个 C# 编译器，也是可以直接引用的 .NET SDK。你在 `.cs` 文件里写方法，Jazor 在构建时把受支持的 C# 代码编译成标准 ES 模块。已有的 JavaScript 应用可以直接 `import` 这些方法，浏览器无需加载 .NET 运行时。
 
-```sh
-cd samples/Jolt.AspNetCore
-dotnet watch --launch-profile Jolt.AspNetCore
+```csharp
+using ECMAScript;
+
+[ECMAScriptModule("features/greetings.js")]
+public static class Greetings
+{
+    public static string Create(string name) => $"Hello, {name}";
+}
 ```
 
-打开 `http://localhost:5168/portal/frontend/index.html`，点击计数器，再修改项目根目录下 `Counter.jazor` 中的标题。页面会更新并保留计数。Web 宿主启动由本仓库源码构建的 Jolt 开发服务。Jero 管理应用也支持 F5 和 `dotnet watch`。[计数器项目](samples/Jolt.AspNetCore/README.md) · [Jero 开发说明](samples/Jero/README.md)
+构建后，在生成目录根部的 JavaScript 文件中可以这样调用它。
 
-在 `.jazor` 文件中编写标记和 C#。
+```js
+import { Create } from "./features/greetings.js";
+
+console.log(Create("Ada")); // Hello, Ada
+```
+
+只想把一段 C# 逻辑交给前端时，可以单独使用 Jazor。它也能编译引用类库里用到的方法，前提是这些方法依赖的 .NET API 有相应的 JavaScript 实现。[编译第一个模块](docs/03-guides/quick-start.md) · [复用 .NET 类库](docs/03-guides/dotnet-library-import.md)
+
+```sh
+dotnet add package Jazor --version 2.7.5
+```
+
+## 用 Jolt 和 C# 编写 Vue 组件
+
+Jolt 建立在 Jazor 之上。你在 `.jazor` 文件里写页面模板和 C# 事件处理方法，Jazor 编译其中的 C#，Jolt 把整个文件编译成 Vue 组件。点击下面的按钮时，`Increment` 把 `Count` 加一，Vue 将新值显示在按钮上。
 
 ```razor
 <button @onclick="@Increment">Count: @Count</button>
@@ -48,6 +67,29 @@ dotnet watch --launch-profile Jolt.AspNetCore
 ```
 
 每个 `.jazor` 文件生成一个 ES 模块，默认导出 Vue 组件，公开静态方法和字段以及公开常量生成具名导出。每个挂载的组件实例持有自己的状态。Jolt 读取 npm 包的公开 TypeScript 声明来检查组件用法，并导入包发布的 ESM 导出。 [组件写法](docs/03-guides/jolt-authoring.md)
+
+## 和 Blazor 相比，按钮点击后发生了什么？
+
+Jolt 和 Blazor 都能用 C# 写上面的计数器。两者的区别在于谁执行 `Increment`、谁更新页面，以及你能直接复用哪套组件。
+
+| 比较项 | Jolt | Blazor |
+| --- | --- | --- |
+| 组件 | `.jazor` 生成 Vue 组件，可以和 `.vue` 混用。 | `.razor` 编译为 .NET Razor 组件，可以直接复用现有的 Blazor 组件库。 |
+| 点击按钮 | 浏览器执行由 C# 生成的 JavaScript，Vue 更新计数。 | Interactive Server 通过 SignalR 把事件传到服务器执行；Interactive WebAssembly 在浏览器的 .NET 运行时执行。 |
+| 接入现有库 | 例如 Jero 直接使用 Vue Router 和 Element Plus。Jolt 根据 npm 包的 TypeScript 声明检查组件参数。 | C# 代码可调用运行平台支持的 .NET 库；接入 JavaScript 库时可以使用 JS 互操作。 |
+
+已有 Vue 应用、想用 C# 增加页面，可以从 Jolt 开始。已有 Razor 组件库，或希望在服务器上运行组件事件处理方法，可以从 Blazor 开始。Blazor Web App 也支持静态 SSR 和 Interactive Auto。静态 SSR 输出 HTML；Auto 首次使用服务端交互，下载完成后的后续访问可以在浏览器执行。[Jero 示例](samples/Jero/README.md) · [微软文档：Blazor 渲染模式](https://learn.microsoft.com/zh-cn/aspnet/core/blazor/components/render-modes) · [JavaScript 互操作](https://learn.microsoft.com/zh-cn/aspnet/core/blazor/javascript-interoperability/)
+
+## 运行 Jolt 应用
+
+使用 .NET 11 SDK，在 Visual Studio 打开 `samples/Jolt.AspNetCore/Jolt.AspNetCore.csproj`，选择同名启动配置，按 **F5**。在终端也可以从仓库根目录进入项目后运行。
+
+```sh
+cd samples/Jolt.AspNetCore
+dotnet watch --launch-profile Jolt.AspNetCore
+```
+
+打开 `http://localhost:5168/portal/frontend/index.html`，点击计数器，再修改项目根目录下 `Counter.jazor` 中的标题。页面会更新并保留计数。Web 宿主启动由本仓库源码构建的 Jolt 开发服务。Jero 管理应用也支持 F5 和 `dotnet watch`。[计数器项目](samples/Jolt.AspNetCore/README.md) · [Jero 开发说明](samples/Jero/README.md)
 
 ### 编辑与构建
 
@@ -61,13 +103,7 @@ dotnet watch --launch-profile Jolt.AspNetCore
 
 在 Web 项目目录运行 `dotnet build` 构建项目，`dotnet publish -c Release` 将宿主、前端入口和生产资源一起发布。[计数器项目的发布目标](samples/Jolt.AspNetCore/Jolt.AspNetCore.csproj)
 
-## 编译 C# 模块
-
-在 .NET 项目中引用 `Jazor` SDK，即可编译带 `[ECMAScriptModule]` 的类。该包包含编译器、分析器、产物工具和 ASP.NET Core 集成。 [C# 模块快速开始](docs/03-guides/quick-start.md)
-
-```sh
-dotnet add package Jazor --version 2.7.5
-```
+## 相关文档
 
 | 主题 | 文档 |
 | --- | --- |

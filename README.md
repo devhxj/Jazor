@@ -4,7 +4,7 @@
 
 <h1>Jazor</h1>
 
-<p><strong>Build Vue applications in C# with Jolt and compile C# modules to ECMAScript with Jazor.</strong></p>
+<p><strong>Compile C# modules to ECMAScript with Jazor and build Vue applications in C# with Jolt.</strong></p>
 
 <p>
   <a href="https://dotnet.microsoft.com/"><img alt=".NET 11" src="https://img.shields.io/badge/.NET-11-512BD4?logo=dotnet&amp;logoColor=white" /></a>
@@ -19,24 +19,43 @@
   <a href="docs/04-roadmap/current-status.md"><img alt="At least 97 percent compiler branch coverage" src="https://img.shields.io/badge/compiler%20branch%20coverage-97%25%2B-2ea44f" /></a>
 </p>
 
-<p><a href="docs/03-guides/jolt-authoring.md">Get started with Jolt</a> · <a href="samples/Jero/README.en.md">C# SPA example</a> · <a href="docs/README.md">Documentation</a> · <a href="CHANGELOG.md">Changelog</a></p>
+<p><a href="docs/03-guides/quick-start.md">Get started with Jazor</a> · <a href="docs/03-guides/jolt-authoring.md">Get started with Jolt</a> · <a href="samples/Jero/README.en.md">C# SPA example</a> · <a href="docs/README.md">Documentation</a> · <a href="CHANGELOG.md">Changelog</a></p>
 
 <p><strong>English</strong> · <a href="README_CN.md">简体中文</a></p>
 
 </div>
 
-## Run a Jolt app
+## Jazor compiles C# into JavaScript modules
 
-With the .NET 11 SDK, open `samples/Jolt.AspNetCore/Jolt.AspNetCore.csproj` in Visual Studio, select the **Jolt.AspNetCore** launch profile, and press **F5**. To start the same application in a terminal, run from the repository root.
+Jazor is a C# compiler packaged as a .NET SDK. Write a method in a `.cs` file and Jazor compiles the supported C# code into a standard ES module at build time. An existing JavaScript app can import the method directly. The browser runs it without loading a .NET runtime.
 
-```sh
-cd samples/Jolt.AspNetCore
-dotnet watch --launch-profile Jolt.AspNetCore
+```csharp
+using ECMAScript;
+
+[ECMAScriptModule("features/greetings.js")]
+public static class Greetings
+{
+    public static string Create(string name) => $"Hello, {name}";
+}
 ```
 
-Open `http://localhost:5168/portal/frontend/index.html`, increment the counter, and edit the heading in `Counter.jazor` at the project root. The page updates and keeps the count. The web host starts the Jolt development service built from this repository. Jero, a full administration app, also supports F5 and `dotnet watch`. [Counter project](samples/Jolt.AspNetCore/README.md) · [Jero development guide](samples/Jero/README.en.md)
+After building, a JavaScript file at the root of the generated output can import the method by name.
 
-A `.jazor` file combines markup and C#.
+```js
+import { Create } from "./features/greetings.js";
+
+console.log(Create("Ada")); // Hello, Ada
+```
+
+You can use Jazor on its own to share C# logic with a frontend. It can also compile methods from referenced .NET libraries when the APIs those methods use have JavaScript implementations. [Compile your first module](docs/03-guides/quick-start.md) · [Use a .NET library](docs/03-guides/dotnet-library-import.md)
+
+```sh
+dotnet add package Jazor --version 2.7.5
+```
+
+## Jolt builds Vue components from C#
+
+Jolt builds on Jazor. Write the template and its C# event handler in a `.jazor` file. Jazor compiles the C# and Jolt turns the whole file into a Vue component. When you click the button below, `Increment` adds one to `Count` and Vue displays the new value on the button.
 
 ```razor
 <button @onclick="@Increment">Count: @Count</button>
@@ -48,6 +67,29 @@ A `.jazor` file combines markup and C#.
 ```
 
 Each `.jazor` file becomes one ES module. The Vue component is the default export. Public static methods and fields and public constants become named exports. Instance state belongs to each mounted component. Jolt checks npm components against their public TypeScript declarations and imports their published ESM exports. [Component authoring](docs/03-guides/jolt-authoring.md)
+
+## How does the same button work in Blazor?
+
+You can write this counter in C# with either Jolt or Blazor. The differences are where `Increment` runs, how the page updates, and which components you can reuse.
+
+| Topic | Jolt | Blazor |
+| --- | --- | --- |
+| Components | A `.jazor` file produces a Vue component you can use alongside `.vue` files. | A `.razor` file compiles into a .NET Razor component. Existing Blazor component libraries work directly. |
+| Button clicks | The browser executes JavaScript compiled from C#, and Vue updates the count. | Interactive Server sends the event over SignalR to run on the server. Interactive WebAssembly runs the handler in the browser's .NET runtime. |
+| Existing libraries | Jero uses Vue Router and Element Plus directly. Jolt checks component parameters against TypeScript declarations from the npm package. | C# code can call .NET libraries supported on the hosting platform. JS interop lets components call JavaScript libraries. |
+
+Start with Jolt to add a page written in C# to a Vue app. Start with Blazor to reuse a Razor component library or run component event handlers on the server. Blazor Web Apps also offer static SSR and Interactive Auto. Static SSR produces HTML. Auto starts with server interactivity and can run in the browser on subsequent visits after the download completes. [Jero sample](samples/Jero/README.en.md) · [Microsoft Learn: Blazor render modes](https://learn.microsoft.com/en-us/aspnet/core/blazor/components/render-modes) · [JavaScript interop](https://learn.microsoft.com/en-us/aspnet/core/blazor/javascript-interoperability/)
+
+## Run a Jolt app
+
+With the .NET 11 SDK, open `samples/Jolt.AspNetCore/Jolt.AspNetCore.csproj` in Visual Studio, select the **Jolt.AspNetCore** launch profile, and press **F5**. To start the same application in a terminal, run from the repository root.
+
+```sh
+cd samples/Jolt.AspNetCore
+dotnet watch --launch-profile Jolt.AspNetCore
+```
+
+Open `http://localhost:5168/portal/frontend/index.html`, increment the counter, and edit the heading in `Counter.jazor` at the project root. The page updates and keeps the count. The web host starts the Jolt development service built from this repository. Jero, a full administration app, also supports F5 and `dotnet watch`. [Counter project](samples/Jolt.AspNetCore/README.md) · [Jero development guide](samples/Jero/README.en.md)
 
 ### Edit and build
 
@@ -61,13 +103,7 @@ The 2.7.5 extensions launch the language server from the matching .NET tool. Fol
 
 From the web project directory, use `dotnet build` to build the project and `dotnet publish -c Release` to publish the host, frontend entry and production assets together. [Counter project publish target](samples/Jolt.AspNetCore/Jolt.AspNetCore.csproj)
 
-## Compile C# modules
-
-Add the `Jazor` SDK to a .NET project to compile `[ECMAScriptModule]` classes. The SDK includes the compiler, analyzer, Emit tooling and ASP.NET Core integration. [C# module quickstart](docs/03-guides/quick-start.md)
-
-```sh
-dotnet add package Jazor --version 2.7.5
-```
+## Related documentation
 
 | Topic | Documentation |
 | --- | --- |
