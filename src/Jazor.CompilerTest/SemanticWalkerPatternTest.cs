@@ -5874,7 +5874,7 @@ line2"";
 
     AssertScriptEqual(@"{
   let point = { X: 1, Y: 2 };
-  let result = point.X === 1 && point.Y === 2;
+  let result = point != null && point.X === 1 && point.Y === 2;
 }".ReplaceLineEndings(), script?.ReplaceLineEndings());
   }
 
@@ -5903,7 +5903,7 @@ line2"";
 
     AssertScriptEqual(@"{
   let point = { X: 1, Y: 2 };
-  let result = point.X > 0 && point.Y > 0;
+  let result = point != null && point.X > 0 && point.Y > 0;
 }".ReplaceLineEndings(), script?.ReplaceLineEndings());
   }
 
@@ -5936,7 +5936,7 @@ line2"";
     AssertScriptEqual(@"{
   let x, y;
   let point = { X: 1, Y: 2 };
-  if ((x = point.X, true) && (y = point.Y, true)) {
+  if (point != null && (x = point.X, true) && (y = point.Y, true)) {
     console.log(`(${x}, ${y})`);
   }
 }".ReplaceLineEndings(), script?.ReplaceLineEndings());
@@ -8212,7 +8212,7 @@ line2"";
     catch (OperationTransformationException exception)
     {
       StringAssert.Contains(exception.Message, "structural lowering");
-      StringAssert.Contains(exception.Message, "bare type pattern");
+      StringAssert.Contains(exception.Message, "property or positional pattern on a statically typed record");
     }
   }
 

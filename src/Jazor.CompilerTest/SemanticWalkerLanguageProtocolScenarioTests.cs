@@ -178,20 +178,17 @@ public sealed class SemanticWalkerLanguageProtocolScenarioTests
     }
 
     [TestMethod]
-    public void Visit_PositionalRecordPatternWithoutMappedDeconstruct_RejectsAnUnownedProtocol()
+    public void Visit_PositionalPatternWithoutMappedDeconstruct_RejectsAnUnownedProtocol()
     {
         var block = GetBlock(
             """
-            using ECMAScript;
-
-            [ECMAScript]
-            record Release(string Name, int Priority);
+            using System.Collections.Generic;
 
             static class TestClass
             {
-                static bool TestMethod(object value)
+                static bool TestMethod(KeyValuePair<string, int> value)
                 {
-                    return value is Release(var name, > 3) && name.Length > 0;
+                    return value is (var name, > 3) && name.Length > 0;
                 }
             }
             """);
@@ -199,7 +196,7 @@ public sealed class SemanticWalkerLanguageProtocolScenarioTests
         var exception = Assert.ThrowsExactly<OperationTransformationException>(() =>
             new SemanticWalker(true).Visit(block, new SenseArgument()));
 
-        StringAssert.Contains(exception.Message, "Release.Deconstruct", StringComparison.Ordinal);
+        StringAssert.Contains(exception.Message, "KeyValuePair<TKey, TValue>.Deconstruct", StringComparison.Ordinal);
         StringAssert.Contains(exception.Message, "explicit host mapping is required", StringComparison.Ordinal);
     }
 

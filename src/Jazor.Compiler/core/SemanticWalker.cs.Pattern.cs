@@ -330,10 +330,13 @@ public partial class SemanticWalker
 		if (targetInitialization is not null)
 			patternArgument = argument.WithPatternInput(targetExpr);
 
-		// 类型匹配条件（排除匿名类型、元组类型、object）
+		// A recursive record pattern can inspect a value already known to be a
+		// record. A type prefix on a broader input still needs nominal identity.
+		var knownStructuralType = IsStructuralType(operation.MatchedType) &&
+			IsStaticallyCompatibleStructuralPattern(operation);
 		if (!operation.MatchedType.IsAnonymousType &&
 			!operation.MatchedType.IsTupleType &&
-			!(operation.MatchedType is INamedTypeSymbol matchedNamedType && IsStructuralType(matchedNamedType)) &&
+			!knownStructuralType &&
 			operation.MatchedType.SpecialType != SpecialType.System_Object &&
 			!IsRecursivePatternTypeMatchStaticallyTrue(operation))
 		{
@@ -372,8 +375,14 @@ public partial class SemanticWalker
 		// 位置式解构子模式（如 (int x, string y) 或 Person("John", 18)）
 		if (operation.DeconstructionSubpatterns.Length > 0)
 		{
-			// Valid positional patterns are bound to an explicit tuple/record shape.
-			ProcessPositionalSubpatterns(operation, (INamedTypeSymbol)operation.InputType!, targetExpr, conditions, patternArgument);
+			if (knownStructuralType && operation.PropertySubpatterns.Length == 0 &&
+				(operation.InputType.IsReferenceType || IsNullableType(operation.InputType)))
+				conditions.Add(new NonLogicalBinaryExpression(Operator.Inequality, targetExpr, Null));
+
+			// Positional record members come from the matched record, including when
+			// the input is a nullable record struct.
+			var positionalType = knownStructuralType ? operation.MatchedType : operation.InputType;
+			ProcessPositionalSubpatterns(operation, (INamedTypeSymbol)positionalType!, targetExpr, conditions, patternArgument);
 		}
 
 		if (conditions.Count == 0)
@@ -782,7 +791,8 @@ public partial class SemanticWalker
 	private static Expression BuildRecursivePatternFallbackMatch(IRecursivePatternOperation operation, Expression targetExpr)
 	{
 		if (operation.MatchedType?.IsValueType == true &&
-			operation.MatchedType.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T)
+			operation.MatchedType.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T &&
+			!IsNullableType(operation.InputType))
 		{
 			return new BooleanLiteral(true, "true");
 		}
@@ -810,6 +820,14 @@ public partial class SemanticWalker
 			!IsNullableType(inputType) &&
 			!TryGetWhiteListRuntimeValueCarrier(inputType, out _) &&
 			SymbolEqualityComparer.Default.Equals(inputType, operation.MatchedType);
+	}
+
+	private static bool IsStaticallyCompatibleStructuralPattern(IRecursivePatternOperation operation)
+	{
+		var inputType = UnwrapNullableValueType(operation.InputType);
+		var compilation = (CSharpCompilation)operation.SemanticModel!.Compilation;
+		var conversion = compilation.ClassifyConversion(inputType, operation.MatchedType);
+		return conversion.IsImplicit && (conversion.IsIdentity || conversion.IsReference);
 	}
 
 	private Expression BuildListPatternCarrierCheck(IListPatternOperation operation, Expression targetExpr, SenseArgument argument)
@@ -1763,9 +1781,12 @@ public partial class SemanticWalker
 	{
 		if (typeSymbol is INamedTypeSymbol namedType && IsStructuralType(namedType))
 		{
+			var guidance = operation is IConversionOperation { IsTryCast: true }
+				? "Use a typed assignment or explicitly project known data into the record. Use a class when runtime identity is required."
+				: "Use a property or positional pattern on a statically typed record, or use a class when runtime identity is required.";
 			return HandleTransformationFailure<Expression>(
 				operation,
-				$"Structural type '{namedType.ToDisplayString(Format.NameFormat)}' uses structural lowering and does not support nominal runtime type checks. Use property/positional patterns instead of a bare type pattern.");
+				$"Structural type '{namedType.ToDisplayString(Format.NameFormat)}' uses structural lowering and does not support nominal runtime type checks. {guidance}");
 		}
 
 		RejectUnsupportedTypeFallback(operation, typeSymbol, "type checks");

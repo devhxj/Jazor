@@ -21,6 +21,7 @@
 - 修复 C# 指针运算可能生成错误 JavaScript 的问题。编译器现在会拒绝这些运算，构建诊断也会标出引发错误的指针或动态表达式，包括写在另一个文件里的 `partial` 类成员。by @codex
 - `stackalloc` 编译错误现在标出分配表达式，并根据目标是指针还是 `Span<T>` / `ReadOnlySpan<T>` 给出原因。by @codex
 - 编译器会在 `[InlineArray]` 的索引、复制、初始化和转换处报告缺少的 CLR 存储语义。`sizeof` 直接采用 C# 编译期确定的字节数，无法确定时会指出具体类型。by @codex
+- 修复 `object` 上的 record 模式可能误匹配另一个同形类型的问题。对静态类型已知的可空 record 使用位置模式时，空值现在会匹配失败。by @codex
 
 Improvements
 
@@ -35,6 +36,7 @@ Bug Fixes
 - Fixed pointer operations that could compile to incorrect JavaScript. The compiler now rejects them, and build diagnostics point to the failing pointer or dynamic expression, including in a partial class member declared in another file. by @codex
 - `stackalloc` diagnostics now highlight the allocation and explain the constraint for pointer or `Span<T>` / `ReadOnlySpan<T>` targets. by @codex
 - Diagnostics for `[InlineArray]` identify the unsupported storage operation at the index, copy, initialization, or conversion. `sizeof` emits the C# compile-time byte count and identifies the type when that count is unavailable. by @codex
+- Fixed record patterns on `object` that could match a different type with the same properties. Positional patterns on a statically typed nullable record now reject null before reading its members. by @codex
 
 ## 2026-11-28
 

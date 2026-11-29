@@ -847,7 +847,7 @@ public sealed class SemanticWalkerSourceOriginTest
             {
                 private sealed record Person(string Name, int Age);
 
-                string M(int number, int[] numbers)
+                string M(int number, int[] numbers, Person? person)
                 {
                     object value = number;
                     bool isType = value is int;
@@ -856,27 +856,26 @@ public sealed class SemanticWalkerSourceOriginTest
                     bool hasTypePattern = value is int and > 0;
                     bool listMatch = numbers is [1, .. var tail];
 
-                    if (value is Person { Age: > 18, Name: not null })
+                    if (person is Person { Age: > 18, Name: not null })
                     {
                         _ = listMatch;
                     }
 
-                    return value switch
+                    return person switch
                     {
                         Person { Name: "A" } => "A",
-                        int i when i > 0 => "positive",
+                        Person { Age: var age } when age > 0 => "positive",
                         null => "null",
                         _ => "other"
                     };
                 }
 
-                string N(int number)
+                string N(Person? person)
                 {
-                    object value = number;
-                    return value switch
+                    return person switch
                     {
                         Person { Name: "A" } => "A",
-                        int i when i > 0 => "positive",
+                        Person { Age: var age } when age > 0 => "positive",
                         null => "null",
                         _ => "other"
                     };
