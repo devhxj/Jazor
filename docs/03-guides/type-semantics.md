@@ -54,6 +54,20 @@ var options = new JsOptions("release");
 
 ## 擦除位置与诊断
 
+### 动态调用和指针怎么改
+
+Jazor 在编译时确定要调用的 C# 成员。遇到下面这些写法，可以按用途选择替代方案。
+
+| 写法 | 改法 |
+| --- | --- |
+| 构造函数或方法的实参是 `dynamic`，例如 `new Box(value)`、`box.Read(value)` | 给实参声明具体类型，让 C# 选定重载。 |
+| 通过 `dynamic` 读写成员或调用方法，例如 `item.Name`、`item.Save()` | 给接收者声明 class、record、接口或对应的 ECMAScript 绑定。传递回调时可用 `Func` 或 `Action`。 |
+| 通过 `dynamic` 读写索引，例如 `items[key]` 或 `items[row, column]` | 使用数组、字典或声明了相应索引器的类型。 |
+| 对局部变量或字段取地址（`&value`），或计算、转换指针（如 `p + offset`） | 浏览器模块没有 CLR 内存地址。需要回写参数时用受支持的 `ref` 或 `out`；处理二进制数据时用 `Uint8Array` 和字节偏移量。 |
+| 取方法地址（`&Method`）或调用托管、非托管 `delegate*` | 将方法赋给签名匹配的 `Func` 或 `Action`，通过委托调用。 |
+
+### 泛型和数组
+
 泛型实参和数组元素类型通常是擦除的编译期信息。Compiler 不会仅因 `List<Unsupported>` 或 `Unsupported[]` 的类型形状而拒绝转换；具体构造、默认值、成员访问和运行时类型检查仍须有可用实现。
 
 Analyzer 可以在封闭的具体外部类型出现在签名、局部推断或集合目标类型时更早诊断。泛型参数 `T` 本身允许使用，不追踪其来源或数据流。这种更早的诊断不改变 Compiler 在实际运行时使用点验证的职责。

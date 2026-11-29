@@ -324,7 +324,7 @@ public sealed class ESGenerator : IIncrementalGenerator
                     return;
                 errors[index] = Diagnostic.Create(
                     ModuleGenerationFailed,
-                    candidate.Location,
+                    GetFailureLocation(compilation, ex, candidate.Location),
                     plan.TypeName,
                     ex.Message);
             }
@@ -672,6 +672,23 @@ public sealed class ESGenerator : IIncrementalGenerator
 
     private static string EscapeCSharpString(string value)
         => Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(value, quote: true);
+
+    private static Location GetFailureLocation(Compilation compilation, Exception exception, Location fallback)
+    {
+        var location = exception switch
+        {
+            OperationTransformationException operation => operation.SourceLocation,
+            SyntaxNodeTransformationException syntax => syntax.SourceLocation,
+            SymbolTransformationException symbol => symbol.SourceLocation,
+            _ => Location.None
+        };
+
+        // Partial declarations can span several input trees. Recovered library source belongs
+        // to a separate compilation and cannot be reported through this generator's context.
+        return location.SourceTree is { } tree && compilation.ContainsSyntaxTree(tree)
+            ? location
+            : fallback;
+    }
 
     private sealed record ModuleCandidate(
         INamedTypeSymbol ClassSymbol,

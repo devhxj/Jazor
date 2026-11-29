@@ -72,17 +72,17 @@ public partial class SemanticWalker
 	/// <summary>
 	/// 处理动态对象创建操作
 	/// C# 示例：
-	/// dynamic obj = new ExpandoObject();  // 动态对象创建
-	/// dynamic result = Activator.CreateInstance(type);  // 动态类型实例化
+	/// dynamic arg = GetArgument();
+	/// var obj = new Box(arg);            // 运行时选择构造函数
 	/// 转换结果：不支持，JavaScript 的动态性与 C# dynamic 语义不同
 	/// 原因：C# 动态绑定语义（运行时解析、重载决策、动态分派）与 JavaScript 静态分派模型根本不可通约
-	/// 替代方案：在 JavaScript 中使用普通对象字面量 {} 或 Map 数据结构
+	/// 替代方案：使用静态类型实参，让 C# 在编译时选择构造函数。
 	/// </summary>
 	/// <param name="operation">当前访问的operation</param>
 	/// <param name="argument">用于存放当前operation内部需要的全局变量定义</param>
 	/// <returns>Acornima的ESTree的Node</returns>
 	public override Node? VisitDynamicObjectCreation(IDynamicObjectCreationOperation operation, SenseArgument argument)
-		 => HandleTransformationFailure<Node>(operation, "Dynamic object creation is not supported in JavaScript conversion.");
+		=> HandleTransformationFailure<Node>(operation, "Dynamic object creation is not supported. Use a statically typed argument so C# can select the constructor.");
 
 	/// <summary>
 	/// 处理动态成员引用操作
@@ -91,13 +91,13 @@ public partial class SemanticWalker
 	/// var value = obj.SomeMember;         // 动态成员访问
 	/// 转换结果：不支持，需要编译时确定成员信息
 	/// 原因：C# 动态绑定语义（运行时解析、重载决策、动态分派）与 JavaScript 静态分派模型根本不可通约
-	/// 替代方案：在 JavaScript 中使用 obj.property 或 obj['property'] 访问属性
+	/// 替代方案：在 C# 类型或宿主绑定上声明成员。
 	/// </summary>
 	/// <param name="operation">当前访问的operation</param>
 	/// <param name="argument">用于存放当前operation内部需要的全局变量定义</param>
 	/// <returns>Acornima的ESTree的Node</returns>
 	public override Node? VisitDynamicMemberReference(IDynamicMemberReferenceOperation operation, SenseArgument argument)
-		=> HandleTransformationFailure<Node>(operation, "Dynamic member references are not supported in JavaScript conversion.");
+		=> HandleTransformationFailure<Node>(operation, "Dynamic member references are not supported. Declare the member on a concrete type, interface or host binding.");
 
 	/// <summary>
 	/// 处理动态方法调用操作
@@ -106,13 +106,13 @@ public partial class SemanticWalker
 	/// obj.SomeMethod(arg1, arg2);         // 动态方法调用
 	/// 转换结果：不支持，需要编译时确定方法签名
 	/// 原因：C# 动态绑定语义（运行时解析、重载决策、动态分派）与 JavaScript 静态分派模型根本不可通约
-	/// 替代方案：在 JavaScript 中使用 obj.method(arg1, arg2) 或 obj['method'](arg1, arg2) 调用方法
+	/// 替代方案：使用有具体参数类型的方法或委托。
 	/// </summary>
 	/// <param name="operation">当前访问的operation</param>
 	/// <param name="argument">用于存放当前operation内部需要的全局变量定义</param>
 	/// <returns>Acornima的ESTree的Node</returns>
 	public override Node? VisitDynamicInvocation(IDynamicInvocationOperation operation, SenseArgument argument)
-	 => HandleTransformationFailure<Node>(operation, "Dynamic method invocations are not supported in JavaScript conversion.");
+		=> HandleTransformationFailure<Node>(operation, "Dynamic method invocations are not supported. Use a typed receiver and arguments, or call a typed delegate.");
 
 	/// <summary>
 	/// 处理动态索引器访问操作
@@ -122,13 +122,13 @@ public partial class SemanticWalker
 	/// obj[0] = newValue;                  // 动态索引器赋值
 	/// 转换结果：不支持，需要编译时确定索引器类型
 	/// 原因：C# 动态绑定语义（运行时解析、重载决策、动态分派）与 JavaScript 静态分派模型根本不可通约
-	/// 替代方案：在 JavaScript 中使用 obj[key] 或 obj[index] 访问属性
+	/// 替代方案：使用有静态类型的索引器、数组或字典。
 	/// </summary>
 	/// <param name="operation">当前访问的operation</param>
 	/// <param name="argument">用于存放当前operation内部需要的全局变量定义</param>
 	/// <returns>Acornima的ESTree的Node</returns>
 	public override Node? VisitDynamicIndexerAccess(IDynamicIndexerAccessOperation operation, SenseArgument argument)
-		=> HandleTransformationFailure<Node>(operation, "Dynamic indexer access is not supported in JavaScript conversion.");
+		=> HandleTransformationFailure<Node>(operation, "Dynamic indexer access is not supported. Use a typed indexer, array or dictionary.");
 
 	/// <summary>
 	/// 处理取地址运算符操作
@@ -137,15 +137,13 @@ public partial class SemanticWalker
 	///     int x = 42;
 	///     int* ptr = &x;                   // 获取变量地址
 	/// }
-	/// 转换结果：不支持，JavaScript 是安全语言，不支持指针操作
-	/// 原因：JavaScript 是安全语言，不支持指针、函数指针或 unsafe 语义，以防止内存安全问题
-	/// 替代方案：在 JavaScript 中使用引用传递（对象）或 ArrayBuffer 处理二进制数据
+	/// JS 模块没有 CLR 存储地址。需要回写时可使用受支持的 ref/out，处理字节可使用类型化数组。
 	/// </summary>
 	/// <param name="operation">当前访问的operation</param>
 	/// <param name="argument">用于存放当前operation内部需要的全局变量定义</param>
 	/// <returns>Acornima的ESTree的Node</returns>
 	public override Node? VisitAddressOf(IAddressOfOperation operation, SenseArgument argument)
-		=> HandleTransformationFailure<Node>(operation, "Address of operator is not supported in JavaScript conversion.");
+		=> HandleTransformationFailure<Node>(operation, "Address of operator is not supported. JavaScript modules cannot expose a CLR memory address.");
 
 	/// <summary>
 	/// 处理捕获异常操作（编译器内部）
@@ -343,14 +341,13 @@ public partial class SemanticWalker
 	///     int result = ptr(42);    // 函数指针调用
 	/// }
 	/// 转换结果：不支持
-	/// 原因：JavaScript 是安全语言，不支持指针、函数指针或 unsafe 语义
-	/// 替代方案：在 JavaScript 中使用函数引用或箭头函数
+	/// JS 函数没有 CLR 函数指针的调用约定。需传递回调时使用 Func 或 Action。
 	/// </summary>
 	/// <param name="operation">当前访问的operation</param>
 	/// <param name="argument">用于存放当前operation内部需要的全局变量定义</param>
 	/// <returns>Acornima的ESTree的Node</returns>
 	public override Node? VisitFunctionPointerInvocation(IFunctionPointerInvocationOperation operation, SenseArgument argument)
-		=> HandleTransformationFailure<Node>(operation, "Function pointer invocation operations are not supported in JavaScript conversion.");
+		=> HandleTransformationFailure<Node>(operation, "Function pointer invocations are not supported. Use a typed delegate such as Func or Action for JavaScript callbacks.");
 
 	/// <summary>
 	/// 处理内联数组访问操作

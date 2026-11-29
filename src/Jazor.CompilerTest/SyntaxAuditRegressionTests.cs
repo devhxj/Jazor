@@ -14,6 +14,93 @@ public sealed class SyntaxAuditRegressionTests
     public void IntegralBoundaries_MatchClrResultsAndExceptions()
         => NumericAuditOracle.AssertBoundaries();
 
+    [TestMethod]
+    [DataRow("int* Run() { int value = 2; return &value; }", "&value")]
+    [DataRow("int* Run(Pair pair) => &pair.Value;", "&pair.Value")]
+    [DataRow("int* Run(int* p, int offset) => p + offset;", "p + offset")]
+    [DataRow("int* Run(int offset, int* p) => offset + p;", "offset + p")]
+    [DataRow("long Run(int* p, int* start) => p - start;", "p - start")]
+    [DataRow("bool Run(int* p, int* end) => p < end;", "p < end")]
+    [DataRow("void Run(int* p) { p += 2; }", "p += 2")]
+    [DataRow("void Run(int* p) { p--; }", "p--")]
+    [DataRow("long Run(int* p) => (long)p;", "(long)p")]
+    [DataRow("int* Run(long address) => (int*)address;", "(int*)address")]
+    [DataRow("int* Run(int* p) => p;", "p")]
+    [DataRow("delegate*<int> Run(delegate*<int> p) => p;", "p")]
+    [DataRow("bool Run(delegate* unmanaged<int> p) => p == null;", "p == null")]
+    public async Task PointerValue_ReportsAuthoredExpression(string method, string expression)
+    {
+        var source = $$"""
+            public struct Pair { public int Value; }
+            public static class M { public static unsafe {{method}} }
+            """;
+        var error = await Assert.ThrowsAsync<OperationTransformationException>(() => Compile(source));
+        Assert.AreEqual(expression, error.SourceLocation.SourceTree!.GetText().ToString(error.SourceLocation.SourceSpan));
+        StringAssert.Contains(error.Message, "address", StringComparison.OrdinalIgnoreCase);
+    }
+
+    [TestMethod]
+    [DataRow("new Box(value)", "public static object Run(dynamic value) => new Box(value);", OperationKind.DynamicObjectCreation, "Dynamic object creation")]
+    [DataRow("value.Value", "public static object Run(dynamic value) => value.Value;", OperationKind.DynamicMemberReference, "Dynamic member references")]
+    [DataRow("value.Value", "public static void Run(dynamic value) { value.Value = 1; }", OperationKind.DynamicMemberReference, "Dynamic member references")]
+    [DataRow("value.Missing", "public static object Run(dynamic value) => value.Missing;", OperationKind.DynamicMemberReference, "Dynamic member references")]
+    [DataRow("value.Read(1)", "public static object Run(dynamic value) => value.Read(1);", OperationKind.DynamicInvocation, "Dynamic method invocations")]
+    [DataRow("box.Read(value)", "public static object Run(Box box, dynamic value) => box.Read(value);", OperationKind.DynamicInvocation, "Dynamic method invocations")]
+    [DataRow("value[1]", "public static object Run(dynamic value) => value[1];", OperationKind.DynamicIndexerAccess, "Dynamic indexer access")]
+    [DataRow("value[1]", "public static void Run(dynamic value) { value[1] = 2; }", OperationKind.DynamicIndexerAccess, "Dynamic indexer access")]
+    [DataRow("value[i++, i++]", "public static object Run(dynamic value) { var i = 0; return value[i++, i++]; }", OperationKind.DynamicIndexerAccess, "Dynamic indexer access")]
+    [DataRow("pointer(1)", "public static unsafe int Run(delegate* managed<int, int> pointer) => pointer(1);",
+        OperationKind.FunctionPointerInvocation, "Function pointer invocation")]
+    [DataRow("pointer(1)", "public static unsafe int Run(delegate* unmanaged<int, int> pointer) => pointer(1);",
+        OperationKind.FunctionPointerInvocation, "Function pointer invocation")]
+    [DataRow("&Target", "public static unsafe delegate*<int, int> Run() => &Target;",
+        OperationKind.AddressOf, "Address of operator")]
+    [DataRow("&NativeTarget", "public static unsafe delegate* unmanaged<int, int> Run() => &NativeTarget;",
+        OperationKind.AddressOf, "Address of operator")]
+    public async Task RuntimeBinding_ReportsAuthoredExpression(string expression, string declaration,
+        OperationKind kind, string message)
+    {
+        var error = await Assert.ThrowsExactlyAsync<OperationTransformationException>(() => Compile(RuntimeBindingModule(declaration)));
+        Assert.AreEqual(kind, error.Kind);
+        StringAssert.Contains(error.Message, message, StringComparison.Ordinal);
+        Assert.AreEqual("syntax-audit.cs", error.SourceLocation.SourceTree!.FilePath);
+        Assert.AreEqual(expression, error.SourceLocation.SourceTree.GetText().ToString(error.SourceLocation.SourceSpan));
+    }
+
+    [TestMethod]
+    public Task TypedConstructorMemberIndexerAndDelegates_PreserveEvaluationOrder()
+        => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(8, RuntimeBindingModule("""
+            public static int Run()
+            {
+                var box = new Box(1);
+                box.Value += 1;
+                var i = 0;
+                var indexed = box[i++, i++];
+                System.Func<int, int> read = box.Read;
+                System.Action update = () => { box.Value = 4; };
+                update();
+                return indexed * 1000 + i * 100 + read(3) * 10 + box.Value;
+            }
+            """), null, Expected: "3274"));
+
+    private static string RuntimeBindingModule(string declaration) => $$"""
+        public static class M
+        {
+            public class Box
+            {
+                public int Value { get; set; }
+                public Box(int value) { Value = value; }
+                public int Read(int value) => Value + value;
+                public int this[int left, int right] => Value + left * 10 + right;
+            }
+
+            private static int Target(int value) => value;
+            [System.Runtime.InteropServices.UnmanagedCallersOnly]
+            private static int NativeTarget(int value) => value;
+            {{declaration}}
+        }
+        """;
+
     public static IEnumerable<TestDataRow<AuditCase>> ProtocolCases
     {
         get

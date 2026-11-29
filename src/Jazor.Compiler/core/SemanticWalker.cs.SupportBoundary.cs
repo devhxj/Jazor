@@ -32,6 +32,17 @@ public partial class SemanticWalker
              operation.Syntax is ElementAccessExpressionSyntax && operation.ChildOperations.Any(child => child.Type is IPointerTypeSymbol)))
             HandleTransformationFailure<Node>(operation, "Pointer dereference and indexing require an unmanaged memory location; JavaScript array access is not a pointer protocol.");
 
+        // A pointer difference, comparison or cast can produce an ordinary scalar.
+        // Diagnose the operation that consumes the address before visiting its operands.
+        if (operation.Kind is not (OperationKind.AddressOf or OperationKind.FunctionPointerInvocation) &&
+            (IsPointer(operation.Type) || operation switch
+            {
+                IBinaryOperation binary => IsPointer(binary.LeftOperand.Type) || IsPointer(binary.RightOperand.Type),
+                IConversionOperation conversion => IsPointer(conversion.Operand.Type),
+                _ => false
+            }))
+            HandleTransformationFailure<Node>(operation, "Pointer values are not supported because the JavaScript target cannot represent a CLR memory address.");
+
         if (operation is IVariableDeclaratorOperation { Symbol.RefKind: not RefKind.None } ||
             operation is ISimpleAssignmentOperation { IsRef: true } ||
             operation is IConditionalOperation { IsRef: true })
@@ -101,6 +112,8 @@ public partial class SemanticWalker
                 (declaration.Body?.Statements.Count > 0 || declaration.ExpressionBody is not null || declaration.Initializer is not null)))
             HandleTransformationFailure<Node>(operation, "Structural record construction cannot discard an executable constructor body. Use positional data initialization or a class for constructor behavior.");
     }
+
+    private static bool IsPointer(ITypeSymbol? type) => type?.TypeKind is TypeKind.Pointer or TypeKind.FunctionPointer;
 
     private static bool IsGenericStaticStorage(ISymbol member)
         => member is IFieldSymbol { IsConst: false } || member is IPropertySymbol property &&
