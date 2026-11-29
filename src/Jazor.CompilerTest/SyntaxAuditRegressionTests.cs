@@ -15,6 +15,102 @@ public sealed class SyntaxAuditRegressionTests
         => NumericAuditOracle.AssertBoundaries();
 
     [TestMethod]
+    public async Task NestedDelegateDeclarations_EraseAndPreserveLambdaAndMethodGroupCalls()
+    {
+        const string source = """
+            public static class M
+            {
+                public delegate TResult ModuleCallback<T, TResult>(T value);
+
+                public class Box
+                {
+                    public delegate int MemberCallback(int value);
+                    private int total;
+                    private int Add(int value) => total += value;
+                    public int Read()
+                    {
+                        MemberCallback add = Add;
+                        return add(2) * 10 + add.Invoke(3);
+                    }
+                }
+
+                public static int Run()
+                {
+                    int calls = 0;
+                    ModuleCallback<int, int> next = value => value + ++calls;
+                    return next(2) * 1000 + next.Invoke(3) * 100 + new Box().Read();
+                }
+            }
+            """;
+
+        var script = await Compile(source);
+        Assert.DoesNotContain("ModuleCallback", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("MemberCallback", script, StringComparison.Ordinal);
+        await Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(59, source, null, Expected: "3525"));
+    }
+
+    [TestMethod]
+    [DataRow("ref")]
+    [DataRow("ref readonly")]
+    public async Task ByReferenceLambdaCapturingStorage_ReportsAuthoredLambda(string refKind)
+    {
+        var source = $$"""
+            public static class M
+            {
+                public delegate {{refKind}} int D();
+                public static int Run()
+                {
+                    var cell = new int[1];
+                    D d = () => ref cell[0];
+                    return d();
+                }
+            }
+            """;
+        var error = await Assert.ThrowsExactlyAsync<OperationTransformationException>(() => Compile(source));
+        Assert.AreEqual(OperationKind.AnonymousFunction, error.Kind);
+        StringAssert.Contains(error.Message, "by-reference returns", StringComparison.Ordinal);
+        Assert.AreEqual("() => ref cell[0]", error.SourceLocation.SourceTree!.GetText().ToString(error.SourceLocation.SourceSpan));
+    }
+
+    [TestMethod]
+    [DataRow("ref", "return callback() + callback();", "callback()")]
+    [DataRow("ref readonly", "return callback.Invoke() + callback();", "callback.Invoke()")]
+    [DataRow("ref", "callback() = 2; return 0;", "callback()")]
+    public async Task ByReferenceDelegateInvocation_ReportsAuthoredCall(string refKind, string body, string expression)
+    {
+        var source = $$"""
+            public static class M
+            {
+                public delegate {{refKind}} int D();
+                public static int Run(D callback) { {{body}} }
+            }
+            """;
+        var error = await Assert.ThrowsExactlyAsync<OperationTransformationException>(() => Compile(source));
+        Assert.AreEqual(OperationKind.Invocation, error.Kind);
+        StringAssert.Contains(error.Message, "Delegates with by-reference returns", StringComparison.Ordinal);
+        Assert.AreEqual(expression, error.SourceLocation.SourceTree!.GetText().ToString(error.SourceLocation.SourceSpan));
+    }
+
+    [TestMethod]
+    [DataRow("=> slot.Read;")]
+    [DataRow("{ return slot.Read; }")]
+    public async Task ByReferenceDelegateMethodGroup_ReportsAuthoredBinding(string body)
+    {
+        var source = $$"""
+            public static class M
+            {
+                public interface ISlot { ref int Read(); }
+                public delegate ref int D();
+                public static D Run(ISlot slot) {{body}}
+            }
+            """;
+        var error = await Assert.ThrowsExactlyAsync<OperationTransformationException>(() => Compile(source));
+        Assert.AreEqual(OperationKind.MethodReference, error.Kind);
+        StringAssert.Contains(error.Message, "Delegates with by-reference returns", StringComparison.Ordinal);
+        Assert.AreEqual("slot.Read", error.SourceLocation.SourceTree!.GetText().ToString(error.SourceLocation.SourceSpan));
+    }
+
+    [TestMethod]
     [DataRow("int* Run() { int value = 2; return &value; }", "&value")]
     [DataRow("int* Run(Pair pair) => &pair.Value;", "&pair.Value")]
     [DataRow("int* Run(int* p, int offset) => p + offset;", "p + offset")]

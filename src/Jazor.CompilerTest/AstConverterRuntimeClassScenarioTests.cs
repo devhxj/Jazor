@@ -3599,9 +3599,9 @@ public sealed class AstConverterRuntimeClassScenarioTests
     }
 
     [TestMethod]
-    public void ConvertRuntimeClass_NestedDelegate_RejectsUnimplementedRuntimeDeclaration()
+    public void ConvertRuntimeClass_NestedDelegate_ErasesDeclarationAndPreservesCall()
     {
-        const string scenarioId = "ast-converter-runtime-class.nested-delegate-rejected";
+        const string scenarioId = "ast-converter-runtime-class.nested-delegate";
         var fixture = CompileModule(
             """
             public static class TestModule
@@ -3609,17 +3609,19 @@ public sealed class AstConverterRuntimeClassScenarioTests
                 public sealed class Widget
                 {
                     public delegate void Changed();
+                    public void Notify(Changed callback) => callback();
                 }
             }
             """,
             scenarioId);
         var converter = new AstConverter(fixture.Module, fixture.SemanticModel);
 
-        var exception = Assert.ThrowsExactly<NotSupportedException>(
-            () => converter.ConvertRuntimeClass(fixture.GetType("Widget")),
-            scenarioId);
+        var script = converter.ConvertRuntimeClass(fixture.GetType("Widget")).ToKnRECMAScript();
 
-        StringAssert.Contains(exception.Message, "does not support NamedType:Changed", StringComparison.Ordinal, scenarioId);
+        StringAssert.Contains(script, "class Widget", StringComparison.Ordinal, scenarioId);
+        StringAssert.Contains(script, "Notify(callback)", StringComparison.Ordinal, scenarioId);
+        StringAssert.Contains(script, "callback();", StringComparison.Ordinal, scenarioId);
+        Assert.DoesNotContain("Changed", script, StringComparison.Ordinal, scenarioId);
     }
 
     [TestMethod]

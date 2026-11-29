@@ -3302,23 +3302,26 @@ Numbers = createDefault();
     #region 特殊类型测试
 
     [TestMethod]
-    public async Task Convert_ClassWithDelegate_ThrowsNotSupportedException()
+    public async Task Convert_ClassWithDelegate_ErasesDeclarationAndPreservesCall()
     {
         // Arrange
         var code = """
             public static class TestClass
             {
                 public delegate int MathOp(int a, int b);
+                public static int Apply(MathOp operation, int a, int b) => operation(a, b);
             }
             """;
 
         var (classSymbol, semanticModel) = CompileAndGetSymbol(code);
         var converter = new AstConverter(classSymbol, semanticModel);
 
-        // Assert
-        var exception = await Assert.ThrowsAsync<NotSupportedException>(converter.Convert);
-        Assert.AreEqual("Jazor module class does not support NamedType:MathOp.", exception.Message);
-
+        var module = await converter.Convert();
+        Assert.IsNotNull(module);
+        var script = module.ToKnRECMAScript();
+        StringAssert.Contains(script, "export function Apply(operation, a, b)", StringComparison.Ordinal);
+        StringAssert.Contains(script, "return operation(a, b);", StringComparison.Ordinal);
+        Assert.DoesNotContain("MathOp", script, StringComparison.Ordinal);
     }
 
     [TestMethod]

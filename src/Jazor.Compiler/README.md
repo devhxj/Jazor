@@ -20,6 +20,7 @@
 - 支持范围由已绑定的 Roslyn 语义、白名单映射和测试共同定义；不支持的运行时敏感类型或成员必须显式失败。
 - `Jazor.Analyzer` 可以在 erased positions 提前诊断，`SemanticWalker` 仍在真正 lowering 处做最终裁定。
 - interface 只作为编译期契约，不发射 runtime declaration；enum、tuple、record、`ref/out` 等按照各自已实现的擦除或协议语义处理。
+- 模块或成员类内的委托声明保留编译期签名。普通 lambda 和方法组转为 JavaScript 函数，委托调用沿用函数调用 lowering。`ref` / `ref readonly` 返回需要可持久引用的存储位置，编译器在 lambda、方法组绑定或委托调用处报告源码诊断。
 - temp 名、import alias、helper 名、声明排序和 source-origin 锚点都是长期输出契约。
 - 内建整数算术遵守声明位宽：除法向零截断，零除和有符号除法溢出抛错，`checked` 检查范围，`unchecked` 回绕；显式整数转换、复合赋值和更新复用同一数值规则。浮点到整数先截断，非有限值转换显式抛错；这不扩展 decimal、Int128 或完整 CLR 异常类型体系。
 - `checked((char)value)` 支持定宽整数、`float` 和 `double`。浮点数先向零截断，结果必须在 `0` 到 `65535` 之间。非有限值或越界值触发溢出。`long` 和 `ulong` 在 BigInt 上检查范围，`unchecked` 转换则取低 16 位。涉及可空数值或 `char?` 的数值转换请显式处理空值，对非空数值转换到 `char`。

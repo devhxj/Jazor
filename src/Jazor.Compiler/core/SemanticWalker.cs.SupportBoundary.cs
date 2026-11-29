@@ -63,6 +63,17 @@ public partial class SemanticWalker
             operation is IConditionalOperation { IsRef: true })
             HandleTransformationFailure<Node>(operation, "Reference aliases (ref locals, ref reassignment and conditional ref expressions) require a persistent storage-location protocol. Use ordinary values or supported ref/out calls.");
 
+        // A direct expression-body root can expose the method reference without the
+        // implicit DelegateCreation wrapper. Guard the reference in both shapes.
+        var delegateMethod = operation switch
+        {
+            IInvocationOperation { TargetMethod.MethodKind: MethodKind.DelegateInvoke } invocation => invocation.TargetMethod,
+            IMethodReferenceOperation reference => reference.Method,
+            _ => null
+        };
+        if (delegateMethod is { ReturnsByRef: true } or { ReturnsByRefReadonly: true })
+            HandleTransformationFailure<Node>(operation, "Delegates with by-reference returns require a storage-location protocol; use a delegate returning an ordinary value.");
+
         var callable = operation switch
         {
             ILocalFunctionOperation localFunction => localFunction.Symbol,

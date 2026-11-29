@@ -13,6 +13,7 @@
 - C# 快速入门分别演示用 F5 或 `dotnet watch` 调试 Vue 页面，以及在 JavaScript 中调用 C# 方法。每个示例都给出了可检查的运行结果。by @codex
 - 对源码接口使用 `is`、声明模式和 `as` 时，编译器支持由具体类型或泛型约束确定的判断，并在无法确定结果时标出源类型和目标接口。by @codex
 - `checked((char)value)` 现在支持定宽整数、`float` 和 `double`，越界时抛出溢出错误。`long` 和 `ulong` 的 `unchecked` 转换能保留正确的低 16 位。by @codex
+- 可以在模块和成员类中声明委托，并将 lambda 或方法组赋给它。返回 `ref` 或 `ref readonly` 的委托在绑定或调用处报告编译错误。by @codex
 
 #### 问题修复
 
@@ -25,6 +26,7 @@ Improvements
 - The C# quickstarts show how to debug a Vue page with F5 or `dotnet watch` and how to call a C# method from JavaScript. Each example includes the expected result. by @codex
 - `is`, declaration patterns, and `as` support source interfaces when concrete types or generic constraints establish compatibility. Diagnostics identify both types when the result cannot be determined. by @codex
 - `checked((char)value)` supports fixed-width integers, `float`, and `double`, and throws on overflow. Unchecked casts from `long` and `ulong` preserve the low 16 bits. by @codex
+- Modules and member classes can declare delegate types for lambdas and method groups. Binding or calling a delegate with a `ref` or `ref readonly` return produces a diagnostic at the expression. by @codex
 
 Bug Fixes
 
