@@ -15,6 +15,53 @@ public sealed class SyntaxAuditRegressionTests
         => NumericAuditOracle.AssertBoundaries();
 
     [TestMethod]
+    public Task NamedBaseArguments_PreserveOrderDefaultsAndConstructorSelection()
+        => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(44, """
+            public static class M
+            {
+                private static int trace;
+                private static int Mark(int value) { trace = trace * 10 + value; return value; }
+                public class Base
+                {
+                    public int Code;
+                    public Base(int first, int middle = 7, int last = 8)
+                    { Mark(4); Code = first * 100 + middle * 10 + last; }
+                    public Base(string first) { Mark(9); }
+                }
+                public class Derived : Base
+                {
+                    public Derived(int value) : base(last: Mark(3), first: Mark(value)) { Mark(5); }
+                    public Derived() : base(Mark(2), middle: Mark(1)) { Mark(6); }
+                }
+                public class Primary(int value) : Base(last: Mark(value), first: Mark(1))
+                {
+                    public int Original => value;
+                }
+                public class OptionalBase
+                {
+                    public int Code;
+                    private OptionalBase() { Code = -1; }
+                    protected OptionalBase(int code = 7) { Code = code; }
+                }
+                public class ImplicitCall : OptionalBase { public ImplicitCall() { } }
+                public class Synthesized : OptionalBase { }
+                public class PrimaryImplicit(int extra) : OptionalBase { public int Extra => extra; }
+                public static bool Run()
+                {
+                    var reversed = new Derived(1);
+                    if (trace != 3145 || reversed.Code != 173) return false;
+                    trace = 0;
+                    var mixed = new Derived();
+                    if (trace != 2146 || mixed.Code != 218) return false;
+                    trace = 0;
+                    var primary = new Primary(2);
+                    return trace == 214 && primary.Code == 172 && primary.Original == 2 &&
+                        new ImplicitCall().Code == 7 && new Synthesized().Code == 7 && new PrimaryImplicit(1).Code == 7;
+                }
+            }
+            """, null, Expected: "true"));
+
+    [TestMethod]
     public async Task NestedDelegateDeclarations_EraseAndPreserveLambdaAndMethodGroupCalls()
     {
         const string source = """

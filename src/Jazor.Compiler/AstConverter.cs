@@ -43,8 +43,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
 {
     private sealed record MemberConstructorLowering(
         IMethodSymbol Symbol,
-        ImmutableArray<ArgumentSyntax> BaseArguments,
-        IMethodSymbol? BaseConstructorSymbol,
+        IInvocationOperation? BaseInvocation,
         FunctionBody Body,
         string HelperName,
         ImmutableArray<PrimaryConstructorParameterStorage> PrimaryParameterStorage);
@@ -1340,9 +1339,13 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                 parameters.Add(ConvertParameter(parameterSymbol));
         }
 
-        var body = baseType is null
-            ? lowering.Body
-            : PrependSuperConstructorCall(lowering.Body, lowering.BaseArguments, lowering.BaseConstructorSymbol, cancellationToken);
+        var body = lowering.Body;
+        if (baseType is not null)
+        {
+            var statements = CreateSuperConstructorStatements(lowering.BaseInvocation, lowering.Symbol.ContainingType, cancellationToken);
+            statements.AddRange(body.Body);
+            body = new FunctionBody(NodeList.From(statements), body.Strict);
+        }
 
         var writableParameters = lowering.Symbol.Parameters
             .Where(static parameter => parameter.RefKind is RefKind.Ref or RefKind.Out)
@@ -1412,7 +1415,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                 branchStatements.Add(binding);
 
             if (baseType is not null)
-                branchStatements.Add(CreateSuperConstructorCallStatement(lowering.BaseArguments, lowering.BaseConstructorSymbol, cancellationToken));
+                branchStatements.AddRange(CreateSuperConstructorStatements(lowering.BaseInvocation, containingType, cancellationToken));
 
             branchStatements.Add(new NonSpecialExpressionStatement(
                 new CallExpression(
@@ -1599,7 +1602,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         }
 
         if (baseType is not null && !hasExplicitConstructor)
-            nodes.Insert(0, CreateImplicitBaseConstructor(baseType));
+            nodes.Insert(0, CreateImplicitBaseConstructor(symbol, cancellationToken));
 
         if (needsStaticInitializationBlock)
         {
@@ -1857,8 +1860,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         cancellationToken.ThrowIfCancellationRequested();
 
         ConstructorDeclarationSyntax? constructorSyntax = null;
-        ImmutableArray<ArgumentSyntax> baseArguments = ImmutableArray<ArgumentSyntax>.Empty;
-        IMethodSymbol? baseConstructorSymbol = null;
+        IInvocationOperation? baseInvocation = null;
         foreach (var reference in symbol.DeclaringSyntaxReferences)
         {
             switch (reference.GetSyntax())
@@ -1871,10 +1873,11 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                         throw new NotSupportedException($"Jazor member class does not support constructor initializer on {symbol.Name}.");
                     }
 
-                    if (ctorDecl.Initializer is not null)
+                    if (baseType is not null)
                     {
-                        baseArguments = ctorDecl.Initializer.ArgumentList.Arguments.ToImmutableArray();
-                        baseConstructorSymbol = GetSemanticModel(ctorDecl.Initializer).GetSymbolInfo(ctorDecl.Initializer).Symbol as IMethodSymbol;
+                        // Roslyn also binds an omitted base() to the accessible overload.
+                        var bodyOperation = (IConstructorBodyOperation)GetSemanticModel(ctorDecl).GetOperation(ctorDecl, cancellationToken)!;
+                        baseInvocation = (bodyOperation.Initializer as IExpressionStatementOperation)?.Operation as IInvocationOperation;
                     }
 
                     break;
@@ -1907,8 +1910,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
 
         return new MemberConstructorLowering(
             Symbol: symbol,
-            BaseArguments: baseArguments,
-            BaseConstructorSymbol: baseConstructorSymbol,
+            BaseInvocation: baseInvocation,
             Body: body,
             HelperName: GetMemberConstructorHelperName(symbol),
             PrimaryParameterStorage: ImmutableArray<PrimaryConstructorParameterStorage>.Empty);
@@ -1964,13 +1966,9 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                     expression)));
         }
 
-        var (baseArguments, baseConstructorSymbol) = GetPrimaryConstructorBaseInvocation(
-            declaration,
-            baseType);
         return new MemberConstructorLowering(
             Symbol: symbol,
-            BaseArguments: baseArguments,
-            BaseConstructorSymbol: baseConstructorSymbol,
+            BaseInvocation: GetPrimaryConstructorBaseInvocation(declaration, baseType),
             Body: new FunctionBody(NodeList.From(statements), strict: true),
             HelperName: GetMemberConstructorHelperName(symbol),
             PrimaryParameterStorage: parameterStorage);
@@ -2044,7 +2042,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             optional: false);
     }
 
-    private (ImmutableArray<ArgumentSyntax> Arguments, IMethodSymbol? Constructor) GetPrimaryConstructorBaseInvocation(
+    private IInvocationOperation? GetPrimaryConstructorBaseInvocation(
         ClassDeclarationSyntax declaration,
         INamedTypeSymbol? baseType)
     {
@@ -2052,14 +2050,12 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             .OfType<PrimaryConstructorBaseTypeSyntax>()
             .SingleOrDefault();
         if (baseTypeSyntax is null)
-            return (ImmutableArray<ArgumentSyntax>.Empty, null);
+            return null;
 
         if (baseType is null)
             throw new NotSupportedException($"Jazor member class does not support primary constructor base initializer on {declaration.Identifier.ValueText}.");
 
-        return (
-            baseTypeSyntax.ArgumentList?.Arguments.ToImmutableArray() ?? ImmutableArray<ArgumentSyntax>.Empty,
-            GetSemanticModel(baseTypeSyntax).GetSymbolInfo(baseTypeSyntax).Symbol as IMethodSymbol);
+        return (IInvocationOperation)GetSemanticModel(baseTypeSyntax).GetOperation(baseTypeSyntax)!;
     }
 
     private IEnumerable<Statement> BuildConstructorDispatcherParameterBindings(
@@ -2094,16 +2090,6 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
 
         yield return new VariableDeclaration(VariableDeclarationKind.Let, NodeList.From(declarators));
     }
-
-    private Statement CreateSuperConstructorCallStatement(
-        ImmutableArray<ArgumentSyntax> baseArguments,
-        IMethodSymbol? baseConstructorSymbol,
-        CancellationToken cancellationToken)
-        => new NonSpecialExpressionStatement(
-            new CallExpression(
-                new Super(),
-                CreateConstructorInitializerArguments(baseArguments, baseConstructorSymbol, cancellationToken),
-                optional: false));
 
     private static string GetMemberConstructorHelperName(IMethodSymbol symbol)
         => Util.GetMemberConstructorHelperName(symbol);
@@ -2216,25 +2202,11 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         throw new NotSupportedException($"Jazor runtime class does not support inheritance {symbol.Name} : {baseType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}.");
     }
 
-    private static MethodDefinition CreateImplicitBaseConstructor(INamedTypeSymbol baseType)
+    private MethodDefinition CreateImplicitBaseConstructor(INamedTypeSymbol derivedType, CancellationToken cancellationToken)
     {
-        var arguments = new List<Expression>();
-        var baseConstructor = ResolveImplicitBaseConstructor(baseType);
-        if (baseConstructor is not null &&
-            HasMultipleExplicitConstructors(baseType))
-        {
-            var helperName = GetMemberConstructorHelperName(baseConstructor);
-            arguments.Add(JavaScriptAstFactory.CreateStringLiteral(helperName));
-        }
-
         var body = new FunctionBody(
             strict: true,
-            body: NodeList.From<Statement>(
-                new NonSpecialExpressionStatement(
-                    new CallExpression(
-                        new Super(),
-                        NodeList.From(arguments),
-                        optional: false))));
+            body: NodeList.From(CreateSuperConstructorStatements(null, derivedType, cancellationToken)));
 
         return new MethodDefinition(
             PropertyKind.Method,
@@ -2250,65 +2222,43 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             decorators: NodeList.Empty<Decorator>());
     }
 
-    private FunctionBody PrependSuperConstructorCall(
-        FunctionBody body,
-        ImmutableArray<ArgumentSyntax> baseArguments,
-        IMethodSymbol? baseConstructorSymbol,
+    private List<Statement> CreateSuperConstructorStatements(
+        IInvocationOperation? baseInvocation,
+        INamedTypeSymbol derivedType,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-
-        var statements = new List<Statement>
+        var context = CreateImportAwareArgument(Sense.Any);
+        // Primary constructor parameters still live in the parameter list here.
+        // Reading a captured field would access 'this' before super().
+        var arguments = baseInvocation is null
+            ? new List<Expression>()
+            : CreateSemanticWalker(cancellationToken).LowerBaseConstructorArguments(baseInvocation, context);
+        MergeImports(context);
+        if (HasMultipleExplicitConstructors(derivedType.BaseType!))
         {
-            new NonSpecialExpressionStatement(
-                new CallExpression(
-                    new Super(),
-                    CreateConstructorInitializerArguments(baseArguments, baseConstructorSymbol, cancellationToken),
-                    optional: false))
-        };
+            var constructor = baseInvocation?.TargetMethod ?? ResolveImplicitBaseConstructor(derivedType);
+            arguments.Insert(0, JavaScriptAstFactory.CreateStringLiteral(GetMemberConstructorHelperName(constructor)));
+        }
 
-        statements.AddRange(body.Body);
-        return new FunctionBody(NodeList.From(statements), body.Strict);
-    }
-
-    private NodeList<Expression> CreateConstructorInitializerArguments(
-        ImmutableArray<ArgumentSyntax> baseArguments,
-        IMethodSymbol? baseConstructorSymbol,
-        CancellationToken cancellationToken)
-    {
-        var arguments = baseArguments
-            .Select(argument => ConvertConstructorInitializerArgument(argument, cancellationToken))
-            .ToList();
-
-        if (baseConstructorSymbol is not null && HasMultipleExplicitConstructors(baseConstructorSymbol.ContainingType))
-            arguments.Insert(0, JavaScriptAstFactory.CreateStringLiteral(GetMemberConstructorHelperName(baseConstructorSymbol)));
-
-        return NodeList.From(arguments);
+        var statements = MaterializeTemporaryDeclarationPrefix(context);
+        statements.Add(new NonSpecialExpressionStatement(new CallExpression(new Super(), NodeList.From(arguments), optional: false)));
+        return statements;
     }
 
     private static bool HasMultipleExplicitConstructors(INamedTypeSymbol typeSymbol)
         => typeSymbol.InstanceConstructors.Count(static ctor => !ctor.IsImplicitlyDeclared) > 1;
 
-    private static IMethodSymbol? ResolveImplicitBaseConstructor(INamedTypeSymbol baseType)
+    private IMethodSymbol ResolveImplicitBaseConstructor(INamedTypeSymbol derivedType)
     {
-        var explicitConstructors = baseType.InstanceConstructors
-            .Where(static ctor => !ctor.IsImplicitlyDeclared)
-            .ToList();
-        return explicitConstructors.FirstOrDefault(static ctor => ctor.Parameters.Length == 0) ??
-            explicitConstructors.SingleOrDefault(static ctor => ctor.Parameters.All(static parameter => parameter.HasExplicitDefaultValue));
-    }
-
-    private Expression ConvertConstructorInitializerArgument(ArgumentSyntax argumentSyntax, CancellationToken cancellationToken = default)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        if (argumentSyntax.NameColon is not null)
-            throw new NotSupportedException("Jazor member class does not support named constructor initializer arguments.");
-
-        if (argumentSyntax.RefKindKeyword.Kind() is Microsoft.CodeAnalysis.CSharp.SyntaxKind.RefKeyword or Microsoft.CodeAnalysis.CSharp.SyntaxKind.OutKeyword)
-            throw new NotSupportedException("Jazor member class does not support ref/out constructor initializer arguments.");
-
-        return ConvertExpressionSyntax(argumentSyntax.Expression, cancellationToken);
+        // A synthesized constructor has no source invocation. Its implicit base() can
+        // select an optional overload even when the base has a private parameterless one.
+        var accessible = derivedType.BaseType!.InstanceConstructors
+            .Where(ctor => _classModel.Compilation.IsSymbolAccessibleWithin(ctor, derivedType))
+            .ToArray();
+        return accessible.FirstOrDefault(static ctor => ctor.Parameters.Length == 0) ??
+            accessible.SingleOrDefault(static ctor => ctor.Parameters.All(static parameter => parameter.HasExplicitDefaultValue)) ??
+            throw new NotSupportedException($"No supported base constructor for the implicit base() call on {derivedType.Name}.");
     }
 
     private Expression ConvertParameter(IParameterSymbol parameter)

@@ -418,7 +418,7 @@ JavaScript 原生支持 `class extends`、`super(...)` 和 prototype dispatch。
 - 同一模块成员类之间的单继承；
 - declaration emission 必须先基类、后派生类，即使源码书写顺序相反；
 - `extends`；
-- `: base(args)` -> `super(...)`；
+- `: base(args)` -> `super(...)`。具名实参和主构造函数的基类实参复用普通构造调用的 Roslyn 绑定。实参按书写顺序求值，按形参位置传递，主构造函数的参数在 `super` 前从参数槽读取。
 - 派生类未显式声明构造函数时，合成 `constructor() { super(); }`，避免静默擦除基类链；
 - `base.Method(...)` -> `super.Method(...)`；
 - `base.Property` / `base.Property = value` -> `super.Property` / `super.Property = value`；
@@ -430,7 +430,7 @@ JavaScript 原生支持 `class extends`、`super(...)` 和 prototype dispatch。
 - `base.Field`；
 - `this(...)` 构造函数链；
 - 外部基类；
-- 需要独立协议设计的构造函数初始化器能力，例如 named/ref/out 参数传递以及其他非常规参数绑定；
+- 基类构造函数初始化器中的 `ref/out` 回写；
 - 任何仍依赖 CLR 运行时身份或 metadata shape 的继承相关语义。
 
 这里要特别记录一个实现约束：
@@ -489,7 +489,6 @@ JS 的 `super.Field` 查找的是基类原型链，不会自然命中这类实�
 
 - `this(...)` 构造函数链；
 - `ref/out/in/params` 参与的构造函数重载分派；
-- 命名 `base(...)` 构造函数初始值设定项；
 - 外部基类上的构造函数协议模拟。
 
 这条设计的重点不是“尽量像手写 JS”，而是：

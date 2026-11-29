@@ -671,10 +671,11 @@ public sealed class AstConverterReachableBranchClosureTests
             """);
         var converter = new AstConverter(fixture.Module, fixture.SemanticModel);
 
-        var exception = Assert.ThrowsExactly<NotSupportedException>(() =>
+        var exception = Assert.ThrowsExactly<OperationTransformationException>(() =>
             converter.ConvertRuntimeClass(fixture.GetType("Derived")));
 
         StringAssert.Contains(exception.Message, "ref/out constructor initializer arguments", StringComparison.Ordinal);
+        Assert.AreEqual("ref value", exception.SourceLocation.SourceTree!.GetText().ToString(exception.SourceLocation.SourceSpan));
     }
 
     [TestMethod]

@@ -1883,10 +1883,9 @@ public sealed class CompilerInternalBoundaryContractTests
             "GetPrimaryConstructorBaseInvocation",
             BindingFlags.Instance | BindingFlags.NonPublic)!;
 
-        var invocation = ((System.Collections.Immutable.ImmutableArray<ArgumentSyntax> Arguments, IMethodSymbol? Constructor))
-            method.Invoke(converter, [derivedDeclaration, baseType])!;
+        var invocation = Assert.IsInstanceOfType<IInvocationOperation>(method.Invoke(converter, [derivedDeclaration, baseType]));
         Assert.HasCount(1, invocation.Arguments);
-        Assert.IsNotNull(invocation.Constructor);
+        Assert.IsTrue(SymbolEqualityComparer.Default.Equals(baseType, invocation.TargetMethod.ContainingType));
         Assert.Throws<TargetInvocationException>(() => method.Invoke(converter, [derivedDeclaration, null]));
     }
 

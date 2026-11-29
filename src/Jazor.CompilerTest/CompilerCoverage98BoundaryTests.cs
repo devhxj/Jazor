@@ -1030,21 +1030,8 @@ public sealed class CompilerCoverage98BoundaryTests
         Assert.IsInstanceOfType<NotSupportedException>(baseFailure.InnerException);
         Assert.IsNotNull(getBaseInvocation.Invoke(converter, [primarySyntax, module]));
 
-        var initializerArguments = GetPrivateInstance(
-            typeof(AstConverter),
-            "CreateConstructorInitializerArguments",
-            typeof(ImmutableArray<ArgumentSyntax>),
-            typeof(IMethodSymbol),
-            typeof(CancellationToken));
-        var derivedConstructor = derived.InstanceConstructors
-            .Single(static ctor => !ctor.IsImplicitlyDeclared && ctor.Parameters.Length == 1);
-        var derivedSyntax = tree.GetRoot().DescendantNodes().OfType<ConstructorDeclarationSyntax>()
-            .Single(static declaration => declaration.Parent is ClassDeclarationSyntax type && type.Identifier.ValueText == "Derived" && declaration.ParameterList.Parameters.Count == 1);
-        var baseInitializer = derivedSyntax.Initializer!;
-        var baseModel = compilation.GetSemanticModel(tree);
-        var baseConstructor = baseModel.GetSymbolInfo(baseInitializer).Symbol as IMethodSymbol;
-        var arguments = baseInitializer.ArgumentList.Arguments.ToImmutableArray();
-        Assert.IsNotNull(initializerArguments.Invoke(converter, [arguments, baseConstructor, CancellationToken.None]));
+        var baseSelector = Util.GetMemberConstructorHelperName(baseType.InstanceConstructors.Single(ctor => ctor.Parameters.Length == 1));
+        StringAssert.Contains(converter.ConvertRuntimeClass(derived).ToKnRECMAScript(), $"super(\"{baseSelector}\", value);");
 
         var createLiteral = GetPrivateStatic(typeof(AstConverter), "CreateLiteralExpression", typeof(object));
         Assert.AreEqual("null", ((Expression)createLiteral.Invoke(null, [null])!).ToKnRECMAScript());
@@ -1958,11 +1945,6 @@ public sealed class CompilerCoverage98BoundaryTests
         var hasMultiple = GetPrivateStatic(typeof(AstConverter), "HasMultipleExplicitConstructors", typeof(INamedTypeSymbol));
         Assert.IsTrue((bool)hasMultiple.Invoke(null, [baseType])!);
         Assert.IsFalse((bool)hasMultiple.Invoke(null, [plainType])!);
-
-        var resolveImplicit = GetPrivateStatic(typeof(AstConverter), "ResolveImplicitBaseConstructor", typeof(INamedTypeSymbol));
-        Assert.IsNotNull(resolveImplicit.Invoke(null, [baseType]));
-        var implicitConstructor = GetPrivateStatic(typeof(AstConverter), "CreateImplicitBaseConstructor", typeof(INamedTypeSymbol));
-        Assert.IsNotNull(implicitConstructor.Invoke(null, [baseType]));
 
         var prepareConstructor = GetPrivateInstance(
             typeof(AstConverter),

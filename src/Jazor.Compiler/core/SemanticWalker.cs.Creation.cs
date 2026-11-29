@@ -46,19 +46,7 @@ public partial class SemanticWalker
 		RejectUnsupportedTypeFallback(operation, type, "object creation");
 		RejectUnsupportedNativeMapSetEqualityBoundaryIfNeeded(operation, type, "object creation");
 
-		var loweredArguments = new List<LoweredBoundArgument>(operation.Arguments.Length);
-		var lastSuppliedParameterOrdinal = GetLastSuppliedParameterOrdinal(operation.Arguments);
-		for (var index = 0; index < operation.Arguments.Length; index++)
-		{
-			var arg = operation.Arguments[index];
-			if (arg.ArgumentKind == ArgumentKind.DefaultValue &&
-				arg.Parameter!.Ordinal > lastSuppliedParameterOrdinal)
-				continue;
-			// 构造器参数同样属于 tuple 边界。具名参数和 ref/out 位置都通过同一条
-			// bound-argument lowering；前者保持源码求值顺序，后者保证回写目标不重算。
-			loweredArguments.Add(LowerBoundArgument(operation, arg, argument, LowerOmittedHostArgument(arg)));
-		}
-		var orderedArguments = CanonicalizeBoundArguments(operation, loweredArguments, argument);
+		var orderedArguments = LowerConstructorArguments(operation, operation.Arguments, argument);
 		var arguments = orderedArguments.Select(static item => item.Value).ToList();
 		var refParameters = orderedArguments
 			.Where(static item => item.Operation.Parameter!.RefKind is RefKind.Out or RefKind.Ref)

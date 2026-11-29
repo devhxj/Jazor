@@ -1616,7 +1616,7 @@ export class NestedClass extends BaseClass {{
     }
 
     [TestMethod]
-    public async Task Convert_ClassWithNestedClassNamedBaseConstructorInitializer_ThrowsNotSupportedException()
+    public async Task Convert_ClassWithNamedBaseConstructorInitializer_UsesBoundParameterOrder()
     {
         var code = """
             public static class TestClass
@@ -1630,7 +1630,7 @@ export class NestedClass extends BaseClass {{
 
                 public class NestedClass : BaseClass
                 {
-                    public NestedClass() : base(second: 2, first: 1)
+                    public NestedClass() : base(first: 1, second: 2)
                     {
                     }
                 }
@@ -1640,9 +1640,9 @@ export class NestedClass extends BaseClass {{
         var (classSymbol, semanticModel) = CompileAndGetSymbol(code);
         var converter = new AstConverter(classSymbol, semanticModel);
 
-        var exception = await Assert.ThrowsAsync<NotSupportedException>(converter.Convert);
-
-        Assert.AreEqual("Jazor member class does not support named constructor initializer arguments.", exception.Message);
+        var module = await converter.Convert();
+        Assert.IsNotNull(module);
+        StringAssert.Contains(module.ToKnRECMAScript(), "super(1, 2);", StringComparison.Ordinal);
     }
 
     [TestMethod]

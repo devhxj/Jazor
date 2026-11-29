@@ -2,7 +2,7 @@
 
 本文件按日期记录发布与面向用户的变更。它保留版本演进历史，不替代当前产品契约、测试结果或架构文档。
 
-## 2026-11-29
+## 2026-11-30
 
 ### 未发布 | Unreleased
 
@@ -14,6 +14,7 @@
 - 对源码接口使用 `is`、声明模式和 `as` 时，编译器支持由具体类型或泛型约束确定的判断，并在无法确定结果时标出源类型和目标接口。by @codex
 - `checked((char)value)` 现在支持定宽整数、`float` 和 `double`，越界时抛出溢出错误。`long` 和 `ulong` 的 `unchecked` 转换能保留正确的低 16 位。by @codex
 - 可以在模块和成员类中声明委托，并将 lambda 或方法组赋给它。返回 `ref` 或 `ref readonly` 的委托在绑定或调用处报告编译错误。by @codex
+- 同模块派生类可以在 `base(...)` 和主构造函数的基类调用中使用具名参数。实参按源码顺序求值一次，省略的可选参数沿用基类默认值。by @codex
 
 #### 问题修复
 
@@ -29,6 +30,7 @@ Improvements
 - `is`, declaration patterns, and `as` support source interfaces when concrete types or generic constraints establish compatibility. Diagnostics identify both types when the result cannot be determined. by @codex
 - `checked((char)value)` supports fixed-width integers, `float`, and `double`, and throws on overflow. Unchecked casts from `long` and `ulong` preserve the low 16 bits. by @codex
 - Modules and member classes can declare delegate types for lambdas and method groups. Binding or calling a delegate with a `ref` or `ref readonly` return produces a diagnostic at the expression. by @codex
+- Derived classes can use named arguments in base constructor calls, including in primary constructors. Arguments run once in source order and omitted parameters use the base constructor’s defaults. by @codex
 
 Bug Fixes
 

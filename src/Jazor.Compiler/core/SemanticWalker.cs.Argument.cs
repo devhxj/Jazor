@@ -29,6 +29,33 @@ public partial class SemanticWalker
         Expression Value,
         Expression? WriteBackTarget);
 
+    internal List<Expression> LowerBaseConstructorArguments(IInvocationOperation initializer, SenseArgument context)
+    {
+        foreach (var argument in initializer.Arguments)
+        {
+            if (argument.Parameter!.RefKind is RefKind.Ref or RefKind.Out)
+                throw new OperationTransformationException(argument, "Jazor member class does not support ref/out constructor initializer arguments.");
+        }
+
+        var scope = EnsureScopeContext(initializer, context);
+        return LowerConstructorArguments(initializer, initializer.Arguments, scope)
+            .Select(static item => item.Value).ToList();
+    }
+
+    private IReadOnlyList<LoweredBoundArgument> LowerConstructorArguments(
+        IOperation owner, IReadOnlyList<IArgumentOperation> arguments, SenseArgument context)
+    {
+        var lowered = new List<LoweredBoundArgument>(arguments.Count);
+        var lastSupplied = GetLastSuppliedParameterOrdinal(arguments);
+        foreach (var argument in arguments)
+        {
+            if (argument.ArgumentKind == ArgumentKind.DefaultValue && argument.Parameter!.Ordinal > lastSupplied)
+                continue;
+            lowered.Add(LowerBoundArgument(owner, argument, context, LowerOmittedHostArgument(argument)));
+        }
+        return CanonicalizeBoundArguments(owner, lowered, context);
+    }
+
     private LoweredBoundArgument LowerBoundArgument(
         IOperation ownerOperation,
         IArgumentOperation operation,
