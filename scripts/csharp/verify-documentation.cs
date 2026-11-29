@@ -5,6 +5,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using Markdig;
 using Markdig.Extensions.AutoIdentifiers;
 using Markdig.Renderers.Html;
@@ -31,6 +32,11 @@ var failures = new List<LinkFailure>();
 var versionMatch = Regex.Match(File.ReadAllText("docs/04-roadmap/current-status.md"), @"releases/tag/v(?<version>[^\)\s]+)");
 if (!versionMatch.Success) throw new InvalidOperationException("Current status must identify the published release tag.");
 var currentVersion = versionMatch.Groups["version"].Value;
+// The tag identifies the public release. The samples and Wiki must install that version.
+const string sampleProps = "samples/Directory.Build.props";
+var packageVersion = XDocument.Load(sampleProps).Descendants("JazorPackageVersion").Single().Value;
+if (packageVersion != currentVersion)
+    failures.Add(new(sampleProps, 1, packageVersion, $"Sample package version differs from the published release {currentVersion}"));
 var links = 0;
 var excluded = paths.Where(IsPreserved).ToArray();
 foreach (var path in paths.Where(path => !IsPreserved(path)))
@@ -72,6 +78,10 @@ void CheckVersions(string path)
             RequireCurrent(reference.Groups[1].Value, "Stale Jazor/ECMAScript installation version");
         foreach (Match command in Regex.Matches(line, @"\bdotnet add(?:\s+\S+)?\s+package\s+(?:Jazor|ECMAScript)(?:\.[\w.]+)?\s+--version\s+([\w.+-]+)"))
             RequireCurrent(command.Groups[1].Value, "Stale package install command");
+        foreach (Match tool in Regex.Matches(line, @"\bdotnet tool (?:install|update)\s+(?:--global\s+)?Jazor\.Jolt\s+--version\s+([\w.+-]+)"))
+            RequireCurrent(tool.Groups[1].Value, "Stale Jolt tool version");
+        foreach (Match asset in Regex.Matches(line, @"\bjolt(?:-rider)?-(\d+\.\d+\.\d+(?:-[\w.-]+)?)\.(?:vsix|zip)\b"))
+            RequireCurrent(asset.Groups[1].Value, "Stale editor download");
         if (path is "README.md" or "README_CN.md")
         {
             foreach (Match intro in Regex.Matches(line, @"\bJazor\s+(\d+\.\d+\.\d+(?:-[\w.-]+)?)\b"))

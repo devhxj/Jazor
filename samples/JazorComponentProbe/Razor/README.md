@@ -1,6 +1,6 @@
 # Razor language probe
 
-Run from the repository root with SDK 11.0.100.
+Run from the repository root with the .NET SDK selected by [global.json](../../../global.json).
 
 ```sh
 dotnet run --project samples/JazorComponentProbe/Razor

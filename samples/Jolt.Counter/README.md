@@ -8,7 +8,7 @@ Start the dev server from the repository root after installing the CLI. [Jolt CL
 jolt dev samples/Jolt.Counter --port 15658
 ```
 
-To run with the CLI built from source, use `dotnet run --project src/Jolt.Cli -- dev samples/Jolt.Counter`. Open the printed URL or run the browser check from a second terminal. Pass the installed Chrome or Chromium executable. The final argument makes the check edit and restore the source file to verify hot updates.
+To run with the CLI built from source, use `dotnet run --project src/Jolt.Cli -- dev samples/Jolt.Counter --port 15658`. Open the printed URL and click the counter. Change the button text in [CounterButton.jazor](CounterButton.jazor) and save. The open page should show the new text with the count preserved. To automate the check from a second terminal, pass the path to Chrome or Chromium. The final argument enables the hot-update check, which edits and restores the source.
 
 ```sh
 dotnet run --file samples/Jolt.Counter/verify-browser.cs -- chromium http://127.0.0.1:15658/ samples/Jolt.Counter/CounterButton.jazor

@@ -20,7 +20,7 @@ dotnet run --file samples/ECMAScript.Pinia.Counter/build-local.cs
 dotnet run --file samples/ECMAScript.Pinia.Counter/verify-smoke.cs -- -Configuration Release
 ```
 
-常规构建产物位于 `Pinia.Counter.Host/jazor/`；smoke 会使用隔离的 `.tmp/` 输出，避免在项目目录写入生成物。
+常规构建产物位于 `Pinia.Counter.Host/.jazor/`。Smoke 验证将构建产物写到隔离的 `.tmp/` 目录。
 
 如需单独检查前端 consumer：
 

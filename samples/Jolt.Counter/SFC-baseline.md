@@ -25,15 +25,3 @@ dotnet run --no-build --file samples/Jolt.Counter/verify-browser.cs -- chromium 
 ```
 
 The timed sequence starts after the initial controls are ready. It covers text commit on blur, immediate text input and IME composition, checkbox and Reka model updates, parent-driven updates, then two keyed reorders with DOM identity, focus, bubbling and default action checks. The reported time includes CDP calls and assertion polling. Each invocation uses a fresh browser profile. The two-row fixture measures the interaction as a whole. Percentiles use the nearest-rank method.
-
-## November 20, 2026
-
-Headless Chrome 157.0.8103.79 on Windows 11 with an Intel Core i5-12500H. After one warm-up on each page, all six alternating production runs per page passed the shared browser assertions.
-
-| Production page | Samples | p50 (ms) | p95 (ms) | Minified JS (kB) | Gzip JS (kB) |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Vue SFC | 6 | 43.617 | 66.968 | 77.94 | 30.23 |
-| Jolt | 6 | 41.396 | 63.031 | 79.71 | 30.07 |
-| Jolt / SFC | | 0.95× | 0.94× | 1.02× | 0.99× |
-
-Native Vue timings in run order were 29.941, 47.684, 43.617, 48.303, 66.968 and 37.217 ms. Jolt timings were 41.396, 63.031, 39.490, 47.012, 45.113 and 39.364 ms. An earlier six-run SFC-only batch had p50 32.346 ms and p95 52.402 ms. The SFC inter-batch change exceeds the observed differences in the paired batch.

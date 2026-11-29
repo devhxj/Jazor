@@ -2,7 +2,7 @@
 
 > 面向：Jazor 仓库维护者与贡献者。
 
-## 环境与构建
+## 构建解决方案
 
 使用仓库 [global.json](../../global.json) 指定的 .NET SDK。在仓库根目录执行：
 
@@ -25,7 +25,7 @@ dotnet run --file scripts/csharp/clean-workspace.cs -- --apply
 
 清理前结束正在运行的构建和样例。脚本清理 `.tmp/`、`artifacts/`、`test/` 等忽略目录，以及 `src/`、`samples/` 中的 `bin/`、`obj/`、`node_modules/` 和生成输出；保留 Git 管理的文件、未忽略的新文件、NuGet 缓存、worktree 和 IDE 设置。清理后下一次构建会重新生成产物，npm 验证输入按对应脚本恢复。
 
-## 聚焦测试
+## 运行聚焦回归
 
 | 领域 | 命令 |
 | --- | --- |
@@ -38,7 +38,7 @@ dotnet run --file scripts/csharp/clean-workspace.cs -- --apply
 | Vue Devtools binding | `dotnet test src/ECMAScript.Vue.Devtools.Test/ECMAScript.Vue.Devtools.Test.csproj` |
 | 单个编译器类别 | `dotnet test src/Jazor.CompilerTest/Jazor.CompilerTest.csproj --filter "SemanticWalkerPatternTest"` |
 
-`emit-consumer` 包含真实打包、SDK、NodeApi 与浏览器场景。日常修改应按 fixture 家族选择对应 lane；CI 也以同样的四条 lane 并行执行，避免一个测试进程串行占用全部门禁时间：
+`emit-consumer` 包含真实打包、SDK、NodeApi 与浏览器场景。运行以下命令可单独检查对应的消费者场景：
 
 ```bash
 dotnet run --file scripts/csharp/test-dotnet.cs -- --project emit-consumer-packages

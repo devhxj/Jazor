@@ -49,7 +49,7 @@ ASP.NET Core 接入说明：[静态资源、SPA 与 SSR](../Jazor.AspNetCore/REA
 </ItemGroup>
 ```
 
-这会恢复并编译可达的受支持成员；生产者无需标注类型。实例 class、共享状态、增量与限制见[普通类库导入](../../docs/04-roadmap/ordinary-nuget-compilation-research.md)。
+这会恢复并编译可达的受支持成员；生产者无需标注类型。实例 class、共享状态、增量与限制见[普通类库导入](../../docs/03-guides/dotnet-library-import.md)。
 
 ```xml
 <PropertyGroup>
@@ -81,7 +81,7 @@ Vue Router、Pinia、UI 组件库与 CSS-in-JS 均需按使用场景显式引用
 </ItemGroup>
 ```
 
-从 `2.1.0-preview.6` 起，Vue Router、Pinia 等共享绑定通过包依赖引入 `ECMAScript.Vue`。`ECMAScript.Pinia.Testing` 是叠加在 `ECMAScript.Pinia` 之上的测试期 opt-in 包。
+Vue Router、Pinia 等共享绑定通过包依赖引入 `ECMAScript.Vue`。`ECMAScript.Pinia.Testing` 是叠加在 `ECMAScript.Pinia` 之上的测试期 opt-in 包。
 
 Blazor framework CLR mapping 由 `Jazor.CLR.Generator` 生成并由 `Jazor.CLR` 唯一持有；其 runtime
 JavaScript 由 `ECMAScript` 的 manifest 与 `src/ECMAScript/clr/**` embedded carrier 提供。
@@ -106,7 +106,7 @@ app.UseJazorHost();
 app.UseJazorSsr("components/app.mjs", new { Title = "Jazor" });
 ```
 
-ASP.NET Core 持有请求管线与响应文档，在同一进程内执行 Vue SSR 与 Vite API。pnpm API 恢复项目的 `node_modules` 和 `pnpm-lock.yaml`，无需全局 Node、pnpm 或 CDN。Windows 宿主配置 `CETCompat=false`，随包 Emit apphost 按构建机 RID 选择，部署运行库按目标 RID 解析；原生 pnpm 安装期间的取消需等待引擎实际结束。运行条件与升级步骤见[工具链指南](../../docs/03-guides/toolchain-migration.md)，当前支持范围与门禁见[当前状态](../../docs/04-roadmap/current-status.md)。
+ASP.NET Core 持有请求管线与响应文档，在同一进程内执行 Vue SSR 与 Vite API。pnpm API 恢复项目的 `node_modules` 和 `pnpm-lock.yaml`，无需全局 Node、pnpm 或 CDN。Windows 宿主配置 `CETCompat=false`，随包 Emit apphost 按构建机 RID 选择，部署运行库按目标 RID 解析；原生 pnpm 安装期间的取消需等待引擎实际结束。运行条件与升级步骤见[工具链指南](../../docs/03-guides/toolchain.md)，当前支持范围与门禁见[当前状态](../../docs/04-roadmap/current-status.md)。
 
 ## 组件开发
 

@@ -12,7 +12,7 @@ Jazor 官方网站通过 GitHub Pages 发布，生产地址为
 - `scripts/csharp/wiki-*.cs`
 - 工作流自身
 
-工作流以完整 git 历史检出，保证内容目录中的“最后更新”日期来自真实文件提交。它安装 `global.json` 指定的 SDK，执行静态导出，上传 `output/wiki/`，再由 GitHub Pages 部署。仓库 Settings 中将 Pages 的 Source 设为 `GitHub Actions` 后即可启用站点。
+工作流也支持手动触发。它检出完整 Git 历史，使“最后更新”日期可从文件提交记录取得。安装 `global.json` 指定的 SDK 后，工作流执行静态导出，将 `output/wiki/` 上传并部署到 GitHub Pages。仓库 Settings 中将 Pages 的 Source 设为 `GitHub Actions` 后即可启用站点。
 
 统一配置位于工作流顶层：
 

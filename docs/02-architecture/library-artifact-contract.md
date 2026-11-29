@@ -4,7 +4,7 @@
 
 ## 核心模型
 
-普通 C# 类库通过 DLL 内的 `ModuleCatalog` 交付模块。下图展示最终宿主选择 `debug` 或 `release` 后，Emit 在 `JazorDir` 写入的项目布局。Jolt 应用使用自己的前端项目根和 Vite 配置。[模块交付](../../src/Jazor.Emit/README.md) · [工具链指南](../03-guides/toolchain-migration.md)
+普通 C# 类库通过 DLL 内的 `ModuleCatalog` 交付模块。下图展示最终宿主选择 `debug` 或 `release` 后，Emit 在 `JazorDir` 写入的项目布局。Jolt 应用使用自己的前端项目根和 Vite 配置。[模块交付](../../src/Jazor.Emit/README.md) · [工具链指南](../03-guides/toolchain.md)
 
 **交接边界**：Jazor 物化标准项目并拥有内嵌环境生命周期；包解析由 pnpm、HMR/debug/bundle 由 Vite、渲染由 Vue SSR 负责。编译器不重写工具的解析或运行语义。
 

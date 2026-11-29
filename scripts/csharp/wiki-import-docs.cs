@@ -24,6 +24,8 @@ using Markdig;
 using Markdig.Syntax;
 using Markdig.Syntax.Inlines;
 using Markdig.Extensions.Tables;
+using Markdig.Extensions.AutoIdentifiers;
+using Markdig.Renderers.Html;
 
 // ── 定位仓库根 / Locate repository root ──
 // file-based app 的 AppContext.BaseDirectory 位于临时缓存目录，改从当前目录向上找 Jazor.slnx
@@ -104,6 +106,8 @@ var groups = new (string Dir, string Id, string Label, string Route)[]
 
 var pipeline = new MarkdownPipelineBuilder()
     .UsePipeTables()
+    .UseGenericAttributes()
+    .UseAutoIdentifiers(AutoIdentifierOptions.GitHub)
     .Build();
 
 // ── 收集页面：/（docs/README.md）+ /search（工具页）+ 各分组落地页与内容页 ──
@@ -254,6 +258,7 @@ internal sealed class PageModel
     public string Path = "";
     public string GroupId = "";
     public string? Title;
+    public string TitleAnchorId = "";
     public string? Summary;
     public string? SourceFile;
     public string? LastUpdated;
@@ -306,20 +311,22 @@ internal static partial class Importer
 
         var plainText = new StringBuilder();
         var summaryText = "";
-        var sectionIndex = 0;
         var sections = new List<(string, string)>();
         var blocks = new List<BlockModel>();
         var anchorIds = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var block in document)
-            WalkBlock(block, page, blocks, sections, plainText, ref summaryText, ref sectionIndex, anchorIds);
+            WalkBlock(block, page, blocks, sections, plainText, ref summaryText, anchorIds);
 
         page.Blocks = blocks;
         // 右侧目录和锚点交互要求每个 docs 页面至少有一个稳定章节。
         // 文档没有 h2 时补一个概览分节，避免在渲染层猜测内容边界。
         if (sections.Count == 0)
         {
-            const string defaultSectionId = "section-1";
+            var defaultSectionId = "section-1";
+            while (page.TitleAnchorId == defaultSectionId || blocks.Any(block => block.AnchorId == defaultSectionId) ||
+                anchorIds.Contains(defaultSectionId))
+                defaultSectionId += "-overview";
             sections.Add((defaultSectionId, "概览"));
             blocks.Insert(0, new BlockModel
             {
@@ -345,7 +352,6 @@ internal static partial class Importer
         List<(string, string)> sections,
         StringBuilder plainText,
         ref string summaryText,
-        ref int sectionIndex,
         HashSet<string> anchorIds)
     {
         switch (block)
@@ -353,23 +359,22 @@ internal static partial class Importer
             case HeadingBlock heading:
             {
                 var text = InlinePlainText(heading.Inline);
+                var id = heading.GetAttributes().Id ?? "";
                 plainText.Append(text).Append('\n');
                 if (heading.Level <= 1)
                 {
                     // h1 是页面标题，由 hero 渲染，不进入正文块 / h1 is the hero title
                     if (page.Title == null)
+                    {
                         page.Title = text;
+                        page.TitleAnchorId = id;
+                    }
                     return;
                 }
 
-                var blockModel = new BlockModel { Kind = 0, Level = heading.Level, Text = text };
+                blocks.Add(new BlockModel { Kind = 0, Level = heading.Level, Text = text, AnchorId = id });
                 if (heading.Level == 2)
-                {
-                    sectionIndex++;
-                    blockModel.AnchorId = "section-" + sectionIndex;
-                    sections.Add((blockModel.AnchorId, text));
-                }
-                blocks.Add(blockModel);
+                    sections.Add((id, text));
                 return;
             }
             case ParagraphBlock paragraph:
@@ -879,6 +884,7 @@ internal static class Emitter
         AppendParallelArray(builder, "PagePaths", pages, page => CsString(page.Path));
         AppendParallelArray(builder, "PageGroups", pages, page => CsString(page.GroupId));
         AppendParallelArray(builder, "PageTitles", pages, page => CsString(page.Title!));
+        AppendParallelArray(builder, "PageTitleAnchorIds", pages, page => CsString(page.TitleAnchorId));
         AppendParallelArray(builder, "PageSummaries", pages, page => CsString(page.Summary!));
         AppendParallelArray(builder, "PageStatuses", pages, page => CsString(GroupLabel(groups, page.GroupId)));
         AppendParallelArray(builder, "PageOwners", pages, page => page.Blocks == null ? CsString("Jazor") : CsString("Jazor 文档"));

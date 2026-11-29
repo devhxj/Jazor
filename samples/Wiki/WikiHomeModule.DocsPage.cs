@@ -132,11 +132,8 @@ public static partial class WikiHomeModule
             return;
         }
 
-        if (sectionChildren.Count > 0)
-        {
-            children.Add(PageSection(sectionId, sectionTitle, sectionChildren.ToArray()));
-            sectionChildren.Clear();
-        }
+        children.Add(PageSection(sectionId, sectionTitle, sectionChildren.ToArray()));
+        sectionChildren.Clear();
 
         inSection = false;
     }
@@ -148,7 +145,7 @@ public static partial class WikiHomeModule
             case DocsBlockHeading:
             {
                 var headingTag = block.Level >= 4 ? "h4" : "h3";
-                return H(headingTag, new VueObject { Class = "md-heading md-heading-" + block.Level }, block.Text);
+                return H(headingTag, new VueObject { Id = block.AnchorId, Class = "md-heading md-heading-" + block.Level }, block.Text);
             }
             case DocsBlockParagraph:
                 return H("p", new VueObject { Class = "md-paragraph" }, RenderDocsRuns(block.Runs));
@@ -269,7 +266,7 @@ public static partial class WikiHomeModule
         {
             var hashIndex = run.Href.IndexOf('#');
             var targetPath = hashIndex < 0 ? run.Href : run.Href.Substring(0, hashIndex);
-            var targetHash = hashIndex < 0 ? "" : run.Href.Substring(hashIndex + 1);
+            var targetHash = hashIndex < 0 ? "" : DecodeHashFragment(run.Href.Substring(hashIndex));
             var normalizedPath = NormalizePath(targetPath);
             var isKnown = normalizedPath == SearchPath || IsKnownPage(normalizedPath);
             var className = isKnown ? "md-link" : "md-link md-link-external";
@@ -293,7 +290,7 @@ public static partial class WikiHomeModule
         // 锚点链接（页内显式 <a id>）/ Fragment-only link to explicit in-page anchors
         if (run.Href.StartsWith("#", StringComparison.Ordinal))
         {
-            var anchorId = NormalizeHash(run.Href);
+            var anchorId = DecodeHashFragment(run.Href);
             return H("a", new VueObject
             {
                 Class = "md-link",

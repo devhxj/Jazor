@@ -1,41 +1,12 @@
-# 产品范围
+# 为你的 C# 项目选择 Jazor 或 Jolt
 
-> 本页定义 Jazor 已公开承诺的产品边界，以及阅读当前文档时应遵循的依据。
+Jazor 把受支持的 C# 代码编译成 JavaScript。如果你需要写 Vue 页面，Jolt 让你在一个 `.jazor` 文件里写模板、事件处理方法和组件状态。
 
-## 产品定位
+| 你在做什么 | 怎么开始 |
+| --- | --- |
+| 在已有网页中调用 C# 函数 | 在 .NET 项目中引用 `Jazor`，给静态类加上 `[ECMAScriptModule("greetings.js")]`。[生成第一个模块](../03-guides/quick-start.md) |
+| 在 ASP.NET Core 中写交互页面 | 用 Jolt 写 `.jazor` 组件。按 F5 或运行 `dotnet watch` 启动 Web 项目。[运行计数器](../../samples/Jolt.AspNetCore/README.md) |
+| 在 C# 中调用 npm 库 | 在项目的 `package.json` 中声明依赖。Jazor 读取该包的 TypeScript 类型，让 C# 可以检查参数和返回值。[调用 npm 函数](../03-guides/jolt-authoring.md#直接调用-npm-函数) |
+| 让服务器先返回渲染好的 HTML | 让 ASP.NET Core 渲染 Vue 首屏，浏览器加载后接管页面交互。[SSR 示例](../../samples/Jolt.Mixed.Ssr/README.md) |
 
-Jazor 是一套 C# 至 ECMAScript 的 .NET 工具链。它以 Roslyn `IOperation` 为语义输入，以标准 ECMAScript AST 为中间表示，编译受支持的 C# 语义，产出确定性的浏览器模块，并提供模块物化、source map、浏览器打包与 ASP.NET Core 集成。
-
-它的价值在于：作者在编写阶段依然保留类型检查、符号绑定与明确的宿主 API 边界，同时得到可被标准 JavaScript 工具链直接消费的模块。编译期负责判断，浏览器负责执行，两者之间只保留已声明的语义，杜绝未经声明的语义跳跃。
-
-Jolt 是应用开发主线。它将 .jazor 中的模板与 C# 语义投影到 Vue 组件，使用 npm 声明支持类型检查，并提供 VS Code 和 Visual Studio 的语义编辑。 [Jolt 作者指南](../03-guides/jolt-authoring.md)
-
-## 层级与产品路径
-
-核心平台、框架集成与应用方向依次建立，彼此协作，又各司其职。
-
-| 层级 | 路径 | 输入 | 输出 | 启用方式 |
-| --- | --- | --- | --- | --- |
-| 核心平台 | ECMAScript 模块 | 标注为 `[ECMAScriptModule]` 的 C# 模块 | `.mjs`、源映射与 manifest | 引用 `Jazor` |
-| 核心平台 | 浏览器交付 | 程序集内 `ModuleCatalog`、npm/JSR package metadata 与明确声明的 embedded carrier 组成的显式依赖图 | debug 模块或项目配置的生产构建输出 | 在最终宿主项目设置 `JazorMode` |
-| 应用主线 | Jolt | .jazor 与 npm 声明 | Vue render-function 模块、源映射与 Vite 应用 | C# Web 项目通过 F5 或 `dotnet run` 启动，`dotnet publish` 交付前端资源 |
-| 应用方向 | ASP.NET Core SSR | 物化后的 Vue 模块图 | 服务器渲染 HTML 与客户端 hydration | 设置 `JazorSSR` 并注册 SSR 服务 |
-
-Jazor 维护并发布 Vue、Vue Router、Pinia、Pinia Testing、Vue Devtools 的手写绑定，以及 CSS-in-JS 样式库。普通 npm 值由 Jazor 从锁定版本的公开声明推导，Jolt 为 Vue 组件提供标签、属性、事件和插槽检查。[平台与绑定](../02-architecture/platform-and-bindings.md)
-
-## 范围边界
-
-Jazor 聚焦受支持 C# 语义在浏览器中的确定性执行。外部类型与成员进入运行时前，须具备明确的宿主映射；映射缺失或语义表达条件不足时，编译器在实际使用点报告诊断。每项可用能力均由实现、映射和可复现证据共同定义。
-
-## 产品组成
-
-下列项目共同构成这条工程路径；每一层只承担本层应当承担的责任。
-
-| 层级 | 主要项目 | 责任 |
-| --- | --- | --- |
-| 编译核心 | `Jazor.Compiler`、`Jazor.Common`、`ECMAScript` | Roslyn 语义降低、ESTree、命名和公共契约 |
-| 宿主映射 | `Jazor.CLR`、`Jazor.Analyzer`、生成器项目 | CLR 白名单、静态诊断和映射生成 |
-| Jolt | Jolt.Syntax、Jolt.Compiler、Jolt.LanguageServer、Jolt.Cli | .jazor、npm 类型投影、编辑与交付 |
-| 交付与宿主 | `Jazor.Emit`、`Jazor.AspNetCore`、`Jazor.AspNetCore.Dev` | 物化、打包、SSR、开发期集成 |
-| 生态与样式 | `ECMAScript.*` | ECMAScript、Vue 生态绑定和 CSS-in-JS |
-| 示例 | `samples/` | 真实集成、浏览器验证和使用参考 |
+浏览器代码只能使用有对应 JavaScript 实现的 .NET 功能。例如，读服务器文件的逻辑应留在 ASP.NET Core 里，前端通过 API 请求结果。[C# 支持范围](../04-roadmap/csharp-syntax-gap-audit.md)

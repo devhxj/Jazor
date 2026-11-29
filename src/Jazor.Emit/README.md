@@ -20,7 +20,7 @@ Jazor.Emit 将 C# 编译器写入程序集的 `Jazor.Generated.ModuleCatalog` �
 
 用 `--assembly` 指定可供解析依赖的程序集，`--module-assembly` 可添加额外的模块根。`--source-root` 用于定位 catalog 引用的本地资源。`--write-manifest` 指向生成目录以外的构建状态文件。内容不变的模块和 map 保留时间戳。
 
-`--library-manifest` 提供运行时资源声明，`--browser-entry` 指定浏览器入口，`--ssr true` 启用服务端渲染。Windows 上 MSBuild 按构建机 RID 选择 `CETCompat=false` 的 Emit apphost。[工具链指南](../../docs/03-guides/toolchain-migration.md) · [宿主项目配置](../../docs/03-guides/installation-and-configuration.md)
+`--library-manifest` 提供运行时资源声明，`--browser-entry` 指定浏览器入口，`--ssr true` 启用服务端渲染。Windows 上 MSBuild 按构建机 RID 选择 `CETCompat=false` 的 Emit apphost。[工具链指南](../../docs/03-guides/toolchain.md) · [宿主项目配置](../../docs/03-guides/installation-and-configuration.md)
 
 Jolt Web 项目的 SDK 构建通过 `JazorModules` 从宿主及其引用的 DLL 中提取模块。Jolt 将组件写入同一 `JazorDir`，Vite 按清单从应用入口解析逻辑模块路径。例如声明 `widgets/picker.mjs` 的模块可直接通过 `/widgets/picker.mjs` 导入。发布时收集 `$(JazorDir)/dist/` 中的浏览器文件，部署到 `wwwroot/`。
 

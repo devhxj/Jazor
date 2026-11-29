@@ -49,30 +49,17 @@
 - `JazorViteServerOptions`
 - `JazorSPAUrls`
 
-frontend API 在 Development 通过 NodeApi 管理 Vite 生命周期并代理 HTTP/HMR，其他环境托管 Release 产物。静态宿主的独立刷新已退役，开发期的 HMR 由 Vite 提供。1.0.0 冻结快照仍保留为兼容性比较基线；Vite/SSR `TaskName` 删除按维护者指定的 1.1.0 工具链重构例外发布，迁移步骤见[发版规则](./release-and-versioning.md)。`public-api-reviewed-removals.snapshot.md` 只放行已确认签名，报告仍列出删除，旧冻结快照保持不变。
+SPA 扩展在 Development 启动 Vite 并代理 HTTP 与 HMR，在其他环境托管 Release 产物。
 
 ## ECMAScript 绑定命名
 
-ECMAScript 浏览器绑定保留浏览器标准运行时名称；当标准名称与 C# 常用类型冲突时使用 `Ref` 后缀。涉及旧名称的迁移对照如下：
-
-| 旧名称 | 新名称 |
-| --- | --- |
-| `JazorFile` | `FileRef` |
-| `JazorDocument` | `DocumentRef` |
-| `JazorWindow` | `WindowRef` |
-| `JazorHistory` | `HistoryRef` |
-| `JazorEvent` | `EventRef` |
-| `JazorLocation` | `LocationRef` |
-| `JazorPropertyKey` | `PropertyKeyRef` |
-| `JazorPropertyDescriptor` | `PropertyDescriptorRef` |
-
-这些名称只影响 C# 作者侧 API；生成的 JavaScript/WebIDL ABI 名称保持浏览器标准名称不变。
+C# 绑定使用 `FileRef`、`DocumentRef` 等名称避开与常用类型的冲突。生成的 JavaScript 保留浏览器标准名称。
 
 ## 浏览器集合与组件绑定契约
 
 浏览器标准接口仍由 WebIDL 生成；`extension` 只给已有 C# 类型追加宿主映射。`IWindow.LiveLocation` 是此类扩展，返回原生 `LocationRef`；`WindowRef.Location` 继续是 WebIDL 属性，`IWindow` / `WindowProxy` 的既有 `Location` 契约继续保留。
 
-以下 14 个属性从错误的 `List<string>` 修正为 WebIDL `DOMTokenList`：
+以下属性返回 WebIDL `DOMTokenList`：
 
 | 类型 | 属性 |
 | --- | --- |
@@ -83,13 +70,13 @@ ECMAScript 浏览器绑定保留浏览器标准运行时名称；当标准名称
 | `HTMLOutputElement` | `HtmlFor` |
 | `HTMLScriptElement`, `HTMLStyleElement` | `Blocking` |
 
-迁移时把显式 `List<string>` 变量改为 `DOMTokenList` 或 `var`，把 `.Count` 改为 `.Length`，按索引读取改为 `.GetItem(index)`；添加、删除和切换 token 使用 `.Add(...)`、`.Remove(...)`、`.Toggle(...)`。这些操作直接映射浏览器的 live token list，不再模拟 CLR 列表。
+使用 `.Length` 读取长度，用 `.GetItem(index)` 读取元素。通过 `.Add(...)`、`.Remove(...)`、`.Toggle(...)` 更新浏览器中的 token 列表。
 
-`Number` 新增到 `long` / `ulong` 的显式转换；它们进入 BigInt 值域，不能恢复源 Number 已丢失的整数精度。精确 ID 的 JSON 策略见 [Browser Interop](./browser-interop.md)。
+`Number` 支持到 `long` / `ulong` 的显式转换；它们进入 BigInt 值域，不能恢复源 Number 已丢失的整数精度。精确 ID 的 JSON 策略见 [Browser Interop](./browser-interop.md)。
 
 ## 数值与 union 作者面
 
-嵌套 union 保留原分支路径，并增加由声明生成的直接标量投影。包含 `Number` 分支的 union 同时提供对应数值类型的强类型隐式转换，可在 C# 中直接传入整数变量。参数和回调提示来自实际声明，不增加 `object` 或开放泛型兜底。
+嵌套 union 保留原分支路径，并提供由声明生成的直接标量投影。包含 `Number` 分支的 union 同时提供对应数值类型的强类型隐式转换，可在 C# 中直接传入整数变量。参数和回调提示来自实际声明，不增加 `object` 或开放泛型兜底。
 
 Union 投影在不匹配时返回 null，并只求值一次。无法恢复精确标签的可赋值分支、无法区分的结构化对象分支明确失败；原始路由需要已解析路径时使用 `router.Resolve(raw).Path`。完整写法与限制见[类型与宿主标注](./type-semantics.md)及 [CHANGELOG](../../CHANGELOG.md)。
 

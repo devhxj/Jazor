@@ -16,4 +16,4 @@ Visual Studio uses one Jolt connection for `.jazor` in each IDE instance. If pro
 
 Build the VSIX from the repository root with `dotnet build editors/jolt-visual-studio/Jolt.VisualStudio.csproj -c Release`. The output is `editors/jolt-visual-studio/bin/Release/net472/Jolt.VisualStudio.vsix`.
 
-If the language server fails to start, check the project-selected apphost or tool restore output. For standalone workspaces using a global tool, verify that the installation created `%USERPROFILE%\.dotnet\tools\jolt.cmd` (or the corresponding directory under `DOTNET_CLI_HOME`). [Jolt CLI setup](../../docs/03-guides/jolt-authoring.md#安装并运行)
+If the language server fails to start, check the project-selected apphost or tool restore output. For standalone workspaces using a global tool, verify that the installation created `%USERPROFILE%\.dotnet\tools\jolt.cmd` (or the corresponding directory under `DOTNET_CLI_HOME`). [Jolt CLI setup](../../docs/03-guides/jolt-authoring.md#独立安装-jolt-cli)

@@ -11,7 +11,7 @@
 
 ## 运行
 
-本工具使用共享 NodeApi 宿主。固定组合为 `Microsoft.JavaScript.NodeApi 0.9.39`、`Microsoft.JavaScript.LibNode 26.0.18`、`@pnpm/napi 12.5.1` 和 `TypeScript 5.9.3`。Windows 与 glibc Linux 的 x64、ARM64 采集及生成基线由 [CI](https://github.com/devhxj/Jazor/actions/workflows/nodeapi-verify.yml) 检查。平台条件见[工具链指南](../../docs/03-guides/toolchain-migration.md)。
+本工具使用共享 NodeApi 宿主。固定组合为 `Microsoft.JavaScript.NodeApi 0.9.39`、`Microsoft.JavaScript.LibNode 26.0.18`、`@pnpm/napi 12.5.1` 和 `TypeScript 5.9.3`。Windows 与 glibc Linux 的 x64、ARM64 采集及生成基线由 [CI](https://github.com/devhxj/Jazor/actions/workflows/nodeapi-verify.yml) 检查。平台条件见[工具链指南](../../docs/03-guides/toolchain.md)。
 
 首次采集时，C# 从 npm registry 引导下载固定版本的 pnpm loader 与当前平台原生包，并校验 registry 提供的 SHA-512。引擎缓存位于 `node/obj/pnpm-engine/`；随后在内嵌 Node 中直接调用 pnpm `install` API，从 `node/package.json` 恢复应用依赖。`node/pnpm-lock.yaml` 是权威锁文件，有 lock 时必须 frozen，失败不自动重新解析。共享 store 位于仓库 `.tmp/webidl-pnpm-store/`。
 
@@ -43,7 +43,7 @@ dotnet run --project src/ECMAScript.WebIDL.Generator/ECMAScript.WebIDL.Generator
 dotnet run --file scripts/csharp/verify-webidl-nodeapi.cs
 ```
 
-脚本默认比较迁移前对照采集的固定 inventory 指纹与 22 个生成文件的 SHA-256，忽略 `generatedAt`；指纹位于 GeneratorTest 的 `Fixtures/nodeapi-collector-baseline.json`。有意调整生成语义时，从同一固定 inventory 再生并更新 `generatedFiles`，以 `emissionRevision` 记录原因，inventory 指纹保持不变。当前模板为普通 dictionary、enum 和 callback 移除许可标注，callback literal 使用 record；具有 extern Optional 构造协议的 dictionary 仍保留宿主标注。如需对照另一份已保存的 inventory，将其路径作为唯一参数，脚本会分别生成 C# 并逐文件比较字节。报告写入 `artifacts/webidl-nodeapi/`；正式采集不使用基线，也不保留旧运行时 fallback。
+脚本默认比较迁移前对照采集的固定 inventory 指纹与生成文件的 SHA-256，忽略 `generatedAt`；指纹位于 GeneratorTest 的 `Fixtures/nodeapi-collector-baseline.json`。有意调整生成语义时，从同一固定 inventory 再生并更新 `generatedFiles`，以 `emissionRevision` 记录原因，inventory 指纹保持不变。当前模板为普通 dictionary、enum 和 callback 移除许可标注，callback literal 使用 record；具有 extern Optional 构造协议的 dictionary 仍保留宿主标注。如需对照另一份已保存的 inventory，将其路径作为唯一参数，脚本会分别生成 C# 并逐文件比较字节。报告写入 `artifacts/webidl-nodeapi/`；正式采集不使用基线，也不保留旧运行时 fallback。
 
 `--worker <collect.ts>` 可选择 collector；`--node-project <package.json>` 可指定其项目配置，同目录需有 `host.cjs`。旧 `--deno-config` 已移除并给出迁移诊断。
 

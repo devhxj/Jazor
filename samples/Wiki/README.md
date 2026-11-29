@@ -31,11 +31,10 @@
 在仓库根目录执行：
 
 ```bash
-dotnet run --file scripts/csharp/wiki-import-docs.cs -- --check
 dotnet run --file scripts/csharp/wiki-serve.cs -- --build
 ```
 
-开发宿主地址由脚本输出。生成的浏览器模块位于 `samples/Wiki/jazor/`，为本地构建产物，不提交到仓库。
+开发宿主地址由脚本输出。生成的浏览器模块位于 `samples/Wiki/.jazor/`。构建后可运行 `dotnet run --file scripts/csharp/wiki-import-docs.cs -- --check`，核对生成目录是否与当前文档一致。
 
 ## 静态导出
 
@@ -57,7 +56,7 @@ dotnet run --file scripts/csharp/wiki-export-static.cs
 dotnet run --file scripts/csharp/wiki-verify-smoke.cs -- --publish --path-base /docs
 ```
 
-smoke 验证由生成目录驱动，自动覆盖当前 `docs/` 的所有页面。浏览器验证覆盖 SPA 路由、搜索、hash、持久化 shell 状态、移动端抽屉、source map 和 `ECMAScript.Style` 运行时；需要 Node.js 和 Google Chrome。
+smoke 验证读取生成目录，覆盖当前 `docs/` 的所有页面。浏览器验证需要 Google Chrome，覆盖 SPA 路由、搜索、hash、持久化 shell 状态、移动端抽屉、source map 和 `ECMAScript.Style` 运行时。脚本在进程内通过 NodeApi 加载浏览器驱动和还原其锁定依赖。
 
 部署配置、Pages 工作流和自定义域名约定见 [DEPLOY.md](./DEPLOY.md)。
 

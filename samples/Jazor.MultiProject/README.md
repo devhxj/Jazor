@@ -18,7 +18,7 @@
 dotnet build samples/Jazor.MultiProject/Sample.Host/Sample.Host.csproj
 ```
 
-生成模块位于 `Sample.Host/jazor/`；Web 宿主可将其挂载到浏览器 `/jazor/*`，发布时复制到 `<publish>/jazor/`。
+生成模块位于 `Sample.Host/.jazor/`。发布时 SDK 将相应产物复制到 `<publish>/jazor/`。
 
 使用当前仓库的本地包进行验证：
 
@@ -34,7 +34,7 @@ dotnet run --file samples/Jazor.MultiProject/build-local.cs
 dotnet run --file samples/Jazor.MultiProject/build-local.cs -- --bundle
 ```
 
-本示例的 bundle 位于 `Sample.Host/jazor/dist/bundle.js`，标准入口是 `Sample.Host/jazor/entry.js`。
+本示例的生产输出位于 `Sample.Host/.jazor/dist/`，模块入口是 `Sample.Host/.jazor/entry.js`。
 
 ## 相关文档
 

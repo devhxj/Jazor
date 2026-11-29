@@ -1,6 +1,6 @@
 # Jazor.NodeHost
 
-共享的进程内 JavaScript 宿主实现。WebIDL、编译器、CLR、Jolt、Style、Devtools、Emit、Vite 和 Vue SSR 使用同一宿主。运行条件与旧配置迁移见[工具链指南](../../docs/03-guides/toolchain-migration.md)，平台和消费者验收入口见[当前状态](../../docs/04-roadmap/current-status.md)。
+共享的进程内 JavaScript 宿主实现。WebIDL、编译器、CLR、Jolt、Style、Devtools、Emit、Vite 和 Vue SSR 使用同一宿主。运行条件与旧配置迁移见[工具链指南](../../docs/03-guides/toolchain.md)，平台和消费者验收入口见[当前状态](../../docs/04-roadmap/current-status.md)。
 
 `NodeEnvironment` 管理单个 JS 线程与环境，全进程共享一次 Node platform 初始化。`PnpmBootstrap` 引导固定原生安装引擎；`NodeToolchain` 在内嵌环境调用安装和 Vite API。内部接口通过既有 Jazor 包交付，暂不建立新的公开宿主 API。
 
@@ -8,7 +8,7 @@
 
 并行 environment 关闭各自的 inspector 和 debug signal handler，避免重复初始化进程级 inspector 状态。Node.js 26 提供 CLR Half 切片所需的 `Math.f16round`，相关 CLR 运行时场景验证舍入、NaN、无穷大与有符号零。
 
-第三方版本集中在仓库 `Directory.Build.props`。当前使用微软 LibNode 26.0.18（Node.js 26.13.1）和 NodeApi 0.9.39，原生资产覆盖 Windows 和 glibc Linux 的 x64、ARM64。Windows 宿主和 NuGet 消费者使用 `CETCompat=false` 的 apphost。平台前置条件见[工具链指南](../../docs/03-guides/toolchain-migration.md)。
+第三方版本集中在仓库 `Directory.Build.props`。当前使用微软 LibNode 26.0.18（Node.js 26.13.1）和 NodeApi 0.9.39，原生资产覆盖 Windows 和 glibc Linux 的 x64、ARM64。Windows 宿主和 NuGet 消费者使用 `CETCompat=false` 的 apphost。平台前置条件见[工具链指南](../../docs/03-guides/toolchain.md)。
 
 宿主直接拥有 NodeApi runtime 与 JS 线程。SSR、测试模块与 Vite 生命周期取消通过 JS 线程调用 `TerminateEventLoop`，等待线程退出后才返回；已验证取消后定时器不再写文件、SSR 容量恢复和应用释放。它不能中断占满 JS 线程的同步无限循环。pnpm 原生安装 API 没有取消接口，恢复阶段等待安装实际结束后再传播取消，不能强行中止仍可能写 store 的 Rust 原生任务。
 

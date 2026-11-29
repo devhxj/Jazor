@@ -1,6 +1,6 @@
 # Jazor.AspNetCore
 
-为 ASP.NET Core 提供生成产物托管、SPA 导航 fallback 和 Vue SSR。此程序集及其 XML 文档随 **Jazor** NuGet 包交付。项目配置见 [Jazor 包说明](../Jazor/README.md)。SSR 使用进程内 NodeApi。运行条件与升级步骤见[工具链指南](../../docs/03-guides/toolchain-migration.md)，平台与消费者证明范围见[当前状态](../../docs/04-roadmap/current-status.md)。
+为 ASP.NET Core 提供生成产物托管、SPA 导航 fallback 和 Vue SSR。此程序集及其 XML 文档随 **Jazor** NuGet 包交付。项目配置见 [Jazor 包说明](../Jazor/README.md)。SSR 使用进程内 NodeApi。运行条件与升级步骤见[工具链指南](../../docs/03-guides/toolchain.md)，平台与消费者证明范围见[当前状态](../../docs/04-roadmap/current-status.md)。
 
 ## SPA 接入
 

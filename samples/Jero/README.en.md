@@ -12,13 +12,11 @@ Run the following command from `samples/Jero/src` to start the same web applicat
 dotnet watch --project Jero.Web/Jero.Web.csproj --launch-profile Jero.Web
 ```
 
-Debug builds check `.jazor` files and report component errors with line and column numbers. On startup Jolt reuses components whose inputs and outputs match the build. .NET Hot Reload applies server-side method body edits. Jolt and Vite handle `.jazor` edits. Access both the SPA and the same-origin API through the web host. [Startup](src/Jero.Web/Startup.cs)
+Open `http://localhost:5095`. The app redirects to the sign-in page when there is no session. After signing in, edit text in [AboutPage.jazor](src/Jero.Web/Pages/About/AboutPage.jazor) and watch the open About page update. Debug builds report `.jazor` errors at the source line and column. .NET Hot Reload applies server-side method body edits. The SPA and API share the web host. [Startup](src/Jero.Web/Startup.cs)
 
 Jazor Emit and Jolt share the project's `.jazor/` directory. For example, `AppBootstrap` declares the module `components/app-bootstrap.js`. The generated file is `.jazor/components/app-bootstrap.js`, and the HTML entry uses `src="/components/app-bootstrap.js"`. Setting the MSBuild property `JazorDir` moves the generated files. The same import paths work in components, C# and HTML. [Module declaration](src/Jero.Web/Composition/AppBootstrap.cs) · [HTML entry](src/Jero.Web/index.html)
 
 SQLite connection and seed settings live in `Jero.Application/Configuration/Database.json`. The first development start generates any missing JWT signing key and SM2 key pair and saves them in the developer's user profile for subsequent starts.
-
-When reusing an existing SQLite database, Jero matches built-in jobs by their existing job IDs and refreshes their type metadata. Jero recompiles C# job scripts saved in the database at startup. Update any scripts that reference moved Jero types before starting the upgraded app. For example, change `using Jero.Core;` to `using Jero.Core.Entity;` when importing `SysUser`, or change `Jero.Core.SysUser` to `Jero.Core.Entity.SysUser` in fully qualified references.
 
 ## Layout
 

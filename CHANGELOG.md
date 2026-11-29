@@ -2,6 +2,28 @@
 
 本文件按日期记录发布与面向用户的变更。它保留版本演进历史，不替代当前产品契约、测试结果或架构文档。
 
+## 2026-11-29
+
+### 未发布 | Unreleased
+
+中文 | English
+
+#### 体验优化
+
+- C# 快速入门分别演示用 F5 或 `dotnet watch` 调试 Vue 页面，以及在 JavaScript 中调用 C# 方法。每个示例都给出了可检查的运行结果。by @codex
+
+#### 问题修复
+
+- Wiki 的中文章节链接现在可以直接打开或从其他页面跳转到对应标题。by @codex
+
+Improvements
+
+- The C# quickstarts show how to debug a Vue page with F5 or `dotnet watch` and how to call a C# method from JavaScript. Each example includes the expected result. by @codex
+
+Bug Fixes
+
+- Wiki links to Chinese headings now reach the intended section, both from a direct URL and from another page. by @codex
+
 ## 2026-11-28
 
 ### Jazor 2.7.5
@@ -536,7 +558,7 @@ Bug Fixes
 
 #### 新增功能
 
-- 普通 NuGet 与 ProjectReference 按实际使用点自动导入，无需额外构建项或生产者标注。复用 ILSpy 恢复、独立 Roslyn 绑定和既有编译链路，编译可达的受支持静态方法与普通 class，保留构造、属性、索引器、私有状态和跨库调用。未使用的不支持成员不会阻断编译；完整边界见[类库导入](docs/04-roadmap/ordinary-nuget-compilation-research.md)。by @devhxj
+- 普通 NuGet 与 ProjectReference 按实际使用点自动导入，无需额外构建项或生产者标注。复用 ILSpy 恢复、独立 Roslyn 绑定和既有编译链路，编译可达的受支持静态方法与普通 class，保留构造、属性、索引器、私有状态和跨库调用。未使用的不支持成员不会阻断编译；完整边界见[类库导入](https://github.com/devhxj/Jazor/blob/v1.4.0/docs/04-roadmap/ordinary-nuget-compilation-research.md)。by @devhxj
 - 所有入口共享导入类和静态状态，RazorVue 使用可穿过 Vue reactive proxy 的存储表示；Debug/Release 与真实 Vue SSR 消费同一产物协议。内容哈希跟踪实现变化，source map 携带明确标识的恢复源码，缺失实现与未实现运行时协议继续提供诊断。by @devhxj
 
 #### 体验优化
@@ -546,7 +568,7 @@ Bug Fixes
 
 New Features
 
-- Automatically import ordinary NuGet and ProjectReference implementations at their usage sites without extra build items or producer annotations. Reuse ILSpy recovery, separate Roslyn binding and existing lowering for reachable supported static methods and ordinary classes, including construction, properties, indexers, private state and cross-library calls. Unused unsupported members do not block compilation. See the [supported slice](docs/04-roadmap/ordinary-nuget-compilation-research.md). by @devhxj
+- Automatically import ordinary NuGet and ProjectReference implementations at their usage sites without extra build items or producer annotations. Reuse ILSpy recovery, separate Roslyn binding and existing lowering for reachable supported static methods and ordinary classes, including construction, properties, indexers, private state and cross-library calls. Unused unsupported members do not block compilation. See the [supported slice](https://github.com/devhxj/Jazor/blob/v1.4.0/docs/04-roadmap/ordinary-nuget-compilation-research.md). by @devhxj
 - Share imported types and static state across entries, with private storage compatible with Vue reactive proxies. Debug/Release and real Vue SSR use the existing artifact contract. Content hashes invalidate changed implementations; source maps include explicitly identified recovered source. Missing implementations and unsupported runtime protocols still produce diagnostics. by @devhxj
 
 Improvements
@@ -567,7 +589,7 @@ Improvements
 - 修复整数除法、checked 溢出、unchecked 回绕、整数转换和更新的错误结果；保留求值顺序、零除异常和类型位宽。by @devhxj
 - 正确初始化数组和模块字段；多维数组的维度只求值一次，结构化默认值独立分配，模块初始化表达式可读取后续字段的默认值。by @devhxj
 - 修复表达式体中的空抑制等包装语法无法生成代码的问题；宿主 Number/BigInt 模式继续按 JavaScript 值域判定，保留宿主 union 的投影行为。by @devhxj
-- 完成 35 项语法 bug 修复：缺少运行时协议的动态运算、内存/引用操作、接口分派、多播委托、泛型静态存储、record 复制/构造、自定义枚举器与 awaiter 提供带源码位置的诊断；数值装箱判定只采用可证明的 CLR 类型信息。此前会静默生成错误代码的写法现在明确拒绝，迁移替代方案见[逐项修复记录](docs/04-roadmap/compiler-syntax-bug-fixes.md)。by @devhxj
+- 完成 35 项语法 bug 修复：缺少运行时协议的动态运算、内存/引用操作、接口分派、多播委托、泛型静态存储、record 复制/构造、自定义枚举器与 awaiter 提供带源码位置的诊断；数值装箱判定只采用可证明的 CLR 类型信息。此前会静默生成错误代码的写法现在明确拒绝，迁移替代方案见[逐项修复记录](https://github.com/devhxj/Jazor/blob/v1.3.0/docs/04-roadmap/compiler-syntax-bug-fixes.md)。by @devhxj
 
 New Features
 
@@ -578,7 +600,7 @@ Bug Fixes
 - Correct integer division, checked overflow, unchecked wrapping, integer conversions and updates while preserving evaluation order, divide-by-zero failures and declared widths. by @devhxj
 - Initialize allocated arrays and module fields with typed defaults. Evaluate rectangular dimensions once, allocate independent structured defaults, and make forward field defaults visible to module initializers. by @devhxj
 - Compile expression-bodied null suppression and related wrapper syntax reliably. Preserve JavaScript value-domain checks for host Number/BigInt patterns and erased host union projections. by @devhxj
-- Resolve 35 syntax bugs with correct output or source diagnostics for missing dynamic, memory/reference, interface dispatch, multicast delegate, generic static storage, record copy/construction, enumerator and awaiter protocols. Numeric boxing checks require provable CLR identity. Previously accepted forms that emitted incorrect code now fail deliberately; migration alternatives are listed in the [issue resolutions](docs/04-roadmap/compiler-syntax-bug-fixes.md). by @devhxj
+- Resolve 35 syntax bugs with correct output or source diagnostics for missing dynamic, memory/reference, interface dispatch, multicast delegate, generic static storage, record copy/construction, enumerator and awaiter protocols. Numeric boxing checks require provable CLR identity. Previously accepted forms that emitted incorrect code now fail deliberately; migration alternatives are listed in the [issue resolutions](https://github.com/devhxj/Jazor/blob/v1.3.0/docs/04-roadmap/compiler-syntax-bug-fixes.md). by @devhxj
 
 ## 2026-11-13
 
@@ -623,7 +645,7 @@ Bug Fixes
 #### 体验优化
 
 - 工具链和 SSR 全局切换为进程内 Microsoft.JavaScript.NodeApi + LibNode + pnpm API：WebIDL、Emit、Vite/HMR、Vue SSR、运行时测试、浏览器驱动、脚本和 CI 使用同一执行路线，无需全局 Node/pnpm，不启动 JS 工具或 shell 子进程。固定 LibNode `20.1800.215`，仍属于 Node 20 系列；Windows 使用已接受的 `CETCompat=false` apphost。by @devhxj
-- **破坏性变更与迁移**：移除 `--deno` / `JazorDenoPath` 和 Vite/SSR `TaskName`，WebIDL `--deno-config` 改为 `--node-project`；审阅并清理旧安装结果，改用 `pnpm-lock.yaml`，将 shell 构建定制迁入 Vite 配置。共享 store 使用 `--pnpm-store` / `JazorPnpmStoreDirectory`。依赖不执行 lifecycle shell scripts；pnpm 取消须等待原生安装实际结束。完整步骤见[迁移方案](docs/03-guides/toolchain-migration.md)。不覆盖已发布的 1.0.0。by @devhxj
+- **破坏性变更与迁移**：移除 `--deno` / `JazorDenoPath` 和 Vite/SSR `TaskName`，WebIDL `--deno-config` 改为 `--node-project`；审阅并清理旧安装结果，改用 `pnpm-lock.yaml`，将 shell 构建定制迁入 Vite 配置。共享 store 使用 `--pnpm-store` / `JazorPnpmStoreDirectory`。依赖不执行 lifecycle shell scripts；pnpm 取消须等待原生安装实际结束。完整步骤见[迁移方案](https://github.com/devhxj/Jazor/blob/v1.1.0/docs/04-roadmap/nodejs-pnpm-migration-plan.md)。不覆盖已发布的 1.0.0。by @devhxj
 - NuGet 携带共享宿主、七个构建机 RID 的 libnode 和 Windows Emit apphost；工具按构建机选取，运行资产按目标 RID 解析。修复 Linux/macOS 包路径、Linux addon 符号加载和 Windows Rolldown 绑定选择；Vite CSS 固定为官方同版本 Lightning CSS WASM 并保持压缩。发布 SSR 从 bundle 与程序集资源加载，不在请求期间生成工具文件。by @devhxj
 - 保持 Vite/SSR 的取消与退出顺序，模块图检查不再打开 WebSocket；多个绑定共同声明相同外部包身份时正确合并，Pinia 恢复元数据对齐 Pinia 4.0.3 / Testing 2.0.1。四平台组合 CI、完整 48 项 Emit 消费者、Windows 23 包 SPA/SSR 浏览器发布、主线及默认覆盖率门禁通过。by @devhxj
 
@@ -632,7 +654,7 @@ Improvements
 > The maintainer selected a MINOR release for this infrastructure refactor. C# compiler and component authoring semantics are preserved; the documented host configuration migration is a specific versioning exception. Future breaking changes still require MAJOR.
 
 - Move WebIDL, Emit, Vite/HMR, Vue SSR, runtime tests, browser drivers, scripts, and CI to in-process Microsoft.JavaScript.NodeApi + LibNode + the pnpm API. No global Node/pnpm or JS-tool/shell child process is required. Pin LibNode `20.1800.215`, still in the Node 20 family, and use the accepted `CETCompat=false` apphost on Windows. by @devhxj
-- **Breaking changes and migration**: remove `--deno` / `JazorDenoPath` and Vite/SSR `TaskName`; replace WebIDL `--deno-config` with `--node-project`. Review old installation artifacts, adopt `pnpm-lock.yaml`, and move shell build customization into Vite config. Select the shared store with `--pnpm-store` / `JazorPnpmStoreDirectory`. Lifecycle shell scripts are disabled; cancellation waits for native pnpm installation to finish. Follow the [migration plan](docs/03-guides/toolchain-migration.md); the published 1.0.0 remains unchanged. by @devhxj
+- **Breaking changes and migration**: remove `--deno` / `JazorDenoPath` and Vite/SSR `TaskName`; replace WebIDL `--deno-config` with `--node-project`. Review old installation artifacts, adopt `pnpm-lock.yaml`, and move shell build customization into Vite config. Select the shared store with `--pnpm-store` / `JazorPnpmStoreDirectory`. Lifecycle shell scripts are disabled; cancellation waits for native pnpm installation to finish. Follow the [migration plan](https://github.com/devhxj/Jazor/blob/v1.1.0/docs/04-roadmap/nodejs-pnpm-migration-plan.md); the published 1.0.0 remains unchanged. by @devhxj
 - Package the shared host, libnode for seven build-host RIDs, and Windows Emit apphosts. Select tooling for the build host and runtime assets for the target RID. Correct Linux/macOS package paths, Linux addon symbol visibility, and Windows Rolldown binding selection; pin the official same-version Lightning CSS WASM implementation with minification. Published SSR loads its bundle and assembly resources without writing per-request tool files. by @devhxj
 - Preserve Vite/SSR cancellation and shutdown ordering and keep module checks free of WebSocket listeners. Merge identical external package identities and align Pinia restore metadata with Pinia 4.0.3 / Testing 2.0.1. Four-platform CI, all 48 Emit consumers, Windows SPA/SSR browser gates from 23 packages, mainline tests, and default coverage gates pass. by @devhxj
 
@@ -760,7 +782,7 @@ Chores
 #### 其他变更
 
 - 开发者反馈回归纳入完整主线与覆盖率门禁；Release 包消费者验证运行闭包、PathBase、真实 Chrome 交互、Deno SSR 与 hydration，发布和 Wiki 验收同步新的目录与默认 source map 契约。by @devhxj
-- 更新公共 API 基线并通过 Release 程序集比较、绑定生成与 inventory、XML 文档检查及 23 个 lockstep 包验证；当前指标与复现入口见[反馈验收](docs/05-history/evolution.md#2026-10-09-preview8-开发者反馈验收)。by @devhxj
+- 更新公共 API 基线并通过 Release 程序集比较、绑定生成与 inventory、XML 文档检查及 23 个 lockstep 包验证；当前指标与复现入口见[反馈验收](https://github.com/devhxj/Jazor/blob/v1.0.0-preview.8/docs/04-roadmap/preview8-developer-feedback.md)。by @devhxj
 
 #### New Features
 
@@ -790,7 +812,7 @@ Chores
 #### Chores
 
 - Include developer-feedback regressions in the complete mainline and coverage gates. Release consumers verify runnable closures, PathBase, real Chrome interaction, Deno SSR, and hydration; release and Wiki checks follow the current layout and default source-map contract. by @devhxj
-- Update the public API baseline and pass Release assembly comparison, binding generation/inventory, XML documentation, and 23 lockstep package checks. Current metrics and reproduction commands are in the [feedback validation](docs/05-history/evolution.md#2026-10-09-preview8-开发者反馈验收). by @devhxj
+- Update the public API baseline and pass Release assembly comparison, binding generation/inventory, XML documentation, and 23 lockstep package checks. Current metrics and reproduction commands are in the [feedback validation](https://github.com/devhxj/Jazor/blob/v1.0.0-preview.8/docs/04-roadmap/preview8-developer-feedback.md). by @devhxj
 
 ## 2026-09-29
 

@@ -1,14 +1,14 @@
 # npm/JSR 包绑定指南
 
-> 面向：为上游 JavaScript/JSR 库创建 `ECMAScript.<Name>` 强类型绑定的仓库维护者。当前源码候选通过进程内 NodeApi 调用 pnpm、Vite 和 Vue SSR API，直接消费标准 `.jazor/` 项目。
+如果你在维护 `ECMAScript.<Name>` 绑定包，用下面的步骤核对 C# 声明、npm 导出和打包资源。如果只是要在应用里调用已有的 npm 库，可以先[直接从 C# 调用 npm 函数](./jolt-authoring.md#直接调用-npm-函数)。
 
 ## 绑定交付模型
 
 一个绑定包包含三部分相互对应的内容：
 
-- C# 强类型 authoring contract；
-- npm 或 JSR 的精确 package identity；
-- `[ECMAScript]` 保存的标准 ESM specifier、export 形式和组件/普通导入形式。
+- C# 调用方能看到的类型和方法签名。
+- npm 或 JSR 的包名和版本。
+- `[ECMAScript]` 声明的模块路径，以及 JavaScript 采用默认导出还是具名导出。
 
 运行时包由 npm 或 JSR 提供。绑定包中的 manifest、inventory、许可证和上游快照记录来源、版本、完整性与导出证据；这些资料帮助生成器和测试校验契约，项目运行时解析使用恢复后的标准 `package.json`。
 
@@ -164,14 +164,7 @@ MSBuild 执行 Emit 时，绑定包参与以下步骤：
 7. 组件内部依赖、共享模块、初始化顺序和必要 side effects 在真实 consumer 中保持；
 8. 开发 SSR 入口复用同一 `node_modules`、`pnpm-lock.yaml` 和 package identity，发布 SSR 从自足 bundle 加载。
 
-测试入口遵循仓库脚本策略：
-
-```text
-dotnet run --file scripts/csharp/test-dotnet.cs -- --project <binding-lane>
-dotnet test src/Jazor.EmitTest/Jazor.EmitTest.csproj
-```
-
-独立包消费者 和适用的浏览器/SSR smoke 为绑定进入 Support 矩阵的最终证据。
+在仓库根目录运行绑定对应的测试，再验证独立 NuGet 消费者和适用的浏览器或 SSR 场景。按[开发与测试](./development-and-testing.md#运行聚焦回归)选择测试命令。
 
 ## 包接线
 

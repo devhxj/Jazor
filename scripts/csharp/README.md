@@ -19,7 +19,7 @@ dotnet run --file scripts/csharp/<script-name>.cs -- [arguments]
 | 脚本 | 用途 |
 | --- | --- |
 | `test-dotnet.cs` | 构建一次并运行当前主测试 lane，支持 `--project <name>` 聚焦项目（例如 `jolt`、`emit`） |
-| `verify-documentation.cs` | 解析仓库 Markdown，检查本地文件、图片、标题锚点及安装/首页发布版本一致性；保留上游与历史版本，报告默认写入 `artifacts/documentation/report.json`，支持 `--report <path>`；Wiki Verify 同步检查 |
+| `verify-documentation.cs` | 检查仓库 Markdown 的链接和标题，核对样例、安装命令和编辑器下载的版本。默认报告为 `artifacts/documentation/report.json`，可用 `--report <path>` 指定位置。 |
 | `restore-node-project.cs` | 使用固定 pnpm API 在进程内恢复一个或多个工具项目，无需全局 Node/npm/pnpm；参数为项目目录 |
 | `verify-webidl-nodeapi.cs`、`verify-vite-nodeapi.cs`、`verify-nodeapi-pipeline.cs` | 验证 WebIDL、Vite 生命周期、浏览器/SSR 构建和 runtime 部署的 NodeApi 技术栈 |
 | `clean-workspace.cs` | 默认预览忽略目录中的临时输出和 `src/`、`samples/` 下的构建产物占用；传 `--apply` 执行清理，保留 Git 管理的文件、未忽略的新文件、NuGet 缓存、worktree 与 IDE 设置 |
@@ -29,8 +29,9 @@ dotnet run --file scripts/csharp/<script-name>.cs -- [arguments]
 | `verify-vue-binding-coverage.cs` | 审核 Vue 生态 binding 的公开契约覆盖 |
 | `run-quality-gate.cs` | 执行单项覆盖率门禁；可用 `--output-directory` 将报告归档到发布候选目录 |
 | `verify-binding-documentation.cs` | 校验绑定库公开声明、枚举值、XML 输出、上游快照和 nuspec 文档文件；支持 `--configuration`、`--no-build`、`--baseline`、`--library` 与仓库内 `--output-directory` |
-| `write-toolchain-matrix.cs` | 记录当前 commit、global.json SDK、.NET CLI、Node.js、Chrome 和操作系统版本到 Markdown，供兼容矩阵与门禁日志引用 |
+| `write-toolchain-matrix.cs` | 记录当前提交、global.json SDK、.NET CLI、嵌入式 Node.js、Chrome 和操作系统版本到 Markdown |
 | `verify-development-hmr.cs` | 验证 Jolt 宿主的强制停止、开发代理与浏览器热更新 |
+| `verify-jolt-linked-publish.cs` | 用指定的 Jolt CLI apphost 检查重复发布、链接源码、Vite 插件监听文件及前端资源变更 |
 | `wiki-import-docs.cs`、`wiki-build-local.cs`、`wiki-serve.cs`、`wiki-verify-*.cs`、`wiki-export-static.cs` | 导入 `docs/`、构建、预览、验证与静态导出 Jazor 官方网站；机器生成的 `*.snapshot.md` 默认只作为仓库证据，不进入浏览器目录 |
 | `verify-typed-bootstrap.cs` | 启动应用自有 typed bootstrap endpoint，验证 GET、过期版本 409、校验失败 422、客户端草稿保留和成功提交；支持 `--report` 生成可归档证据；不注册 Jazor runtime 服务 |
 | `publish-nuget.cs` | 本地打包 NuGet 验证；正式发布只走 tag 触发的 NuGet 工作流，本地必须 `--skip-push`；脚本不探测环境变量中的 `NUGET_API_KEY` |

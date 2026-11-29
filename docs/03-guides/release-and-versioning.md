@@ -1,12 +1,10 @@
 # 发版与版本规则
 
-> 本次发布：[2.7.5（2026-11-28）](../../CHANGELOG.md#jazor-275)，使用 .NET 11 GA。版本变化与预览版迁移说明见 [CHANGELOG](../../CHANGELOG.md)。
-
 > 面向：Jazor 仓库维护者与贡献者。规则适用于所有 NuGet 包的版本决策、发布门禁与 CHANGELOG 记录。
 
 ## 版本号语义
 
-所有 NuGet 包 lockstep 使用同一版本号。版本号的唯一来源是 `vMAJOR.MINOR.PATCH` 或带预发布/构建元数据的语义版本 git tag，由发布工作流注入打包脚本；不在 `.csproj` 中手写版本，各项目中的 `0.1.0` 默认值仅是占位。版本通道的决策发生在打 tag 时，commit message 不承载版本决策。
+所有 NuGet 包 lockstep 使用同一版本号。版本号的唯一来源是 `vMAJOR.MINOR.PATCH` 或带预发布/构建元数据的语义版本 git tag，由发布工作流注入打包脚本；不在 `.csproj` 中手写版本。版本通道的决策发生在打 tag 时，commit message 不承载版本决策。
 
 | 通道 | 允许的内容 | 示例 |
 | --- | --- | --- |
@@ -14,51 +12,17 @@
 | `MINOR` | 新能力、新的支持面、公共 API 新增；`0.x` 阶段可包含破坏性变更，但必须在 CHANGELOG 标注迁移说明 | 新的 lowering 支持、新绑定组件、新包 |
 | `PATCH` | 仅限修复：错误行为纠正、诊断改进、文档、依赖缺陷修复 | 发射输出错误、精度回归、HMR 回归 |
 
-`PATCH` 不承载新的 lowering 能力、绑定组件或公共 API；这些新增进入 `MINOR`。删除、重命名或改变既有契约属于破坏性变更，`0.x` 阶段可进入带迁移说明的 `MINOR`，`1.0.0` 之后进入 `MAJOR`。版本号应让消费者能判断新增能力与升级风险。
+## 发布候选
 
-## 1.0 正式版契约
+按[当前状态](../04-roadmap/current-status.md)运行质量门禁与绑定审计。发布候选可运行 `Release Candidate Verification` 工作流，或在候选源码上执行 `scripts/csharp/verify-release-candidate.cs`。验证入口归档 API 兼容性、绑定 XML 文档、包形状与 SPA/SSR 消费者证据。API 比较范围见[公共 API 兼容性](./public-api-freeze.md)。
 
-`1.0.0` 已于 2026-11-11 发布。当前质量门禁、发布消费者门禁与绑定审计继续作为正式版之后每次发布的验收要求；`1.0.0` 之前的预览版仍按历史章节保留。
-
-正式版后的每次发布仍需完成[当前状态](../04-roadmap/current-status.md)列出的质量门禁、发布消费者门禁与绑定审计，并更新 CHANGELOG；公共 API 冻结与兼容性要求见[1.0 公共 API 冻结审查](./public-api-freeze.md)。
-
-发布候选应先手动运行 `Release Candidate Verification` workflow，或执行 `scripts/csharp/verify-release-candidate.cs`；该入口统一归档 API 兼容性、质量门禁、共享绑定的 XML 文档、包形状和 SPA/SSR consumer 证据。验证通过后进入正式发布工作流。
-
-`1.0.0` 发布之后，通道语义固定为：`MINOR` 承载新增，`PATCH` 承载修复，破坏性变更进入 `MAJOR`。正式 API 基线与兼容性检查继续约束后续发布。
-
-### 1.1.0 工具链迁移例外
-
-维护者明确指定 NodeApi/pnpm 底层工具链重构以 `1.1.0` 发布，C# 编译语义和组件作者面保持不变。移除 Vite/SSR `TaskName`、旧 Deno 配置和锁文件切换仍须按 CHANGELOG 完成迁移；这是一项明确记录的版本规则例外，不把宿主配置变化描述为完全兼容，也不改变后续 MAJOR 规则。
-
-`public-api-baseline.snapshot.md` 保留 1.0.0 冻结结果；`public-api-reviewed-removals.snapshot.md` 只记录这次已审阅的 TaskName 及访问器签名。候选与 CI 通过显式 `--approved-removals` 参数检查，报告继续列出全部删除，任何未审阅删除仍阻断发布。
-
-### 1.2.0 类型语义调整例外
-
-维护者明确指定本轮 ECMAScript 标注与 class/record 调整以 `1.2.0` 发布。普通源码免许可属于新增能力；去除 class 的隐式对象字面量创建、将 `ErrorOptions`、`PropertyDescriptorRef` 与 WebIDL callback literal 改为 record 仍有破坏性影响，必须按 CHANGELOG 迁移。这是单次 MINOR 通道例外，不改变后续 MAJOR 规则，不覆盖冻结 API 基线，也不跳过发布门禁。
-
-### 2.6.0 Jazor 与 Jolt 工具链边界调整例外
-
-维护者指定本次工具链迁移以 2.6.0 发布。移除 `jolt bindings` 及随附的公开生成入口，普通 C# 改由 Jazor SDK 在构建中按使用点投影。依赖旧生成文件或命令的项目应按 [CHANGELOG](../../CHANGELOG.md#jazor-260) 更新构建与公开门面。这是单次 MINOR 例外，后续 MAJOR 规则、冻结基线和发布门禁照常适用。
-
-### 2.7.0 npm 投影参数调整例外
-
-维护者批准以 2.7.0 单次 MINOR 发布移除 `ECMAScriptUndefinedArgumentAttribute` 和 `ECMAScriptUndefinedDefaultAttribute`。重新生成 npm 投影并重编译引用旧标注的类库。手写门面用类型化重载表达不同调用形式，以 JavaScript inline 模板保留固定空位。可省略且没有 C# 默认值的宿主 extern 参数用 `System.Runtime.InteropServices.OptionalAttribute` 表达。迁移步骤见 [CHANGELOG](../../CHANGELOG.md#jazor-270)。冻结基线、后续 MAJOR 规则和发布门禁继续适用。
-
-Jazor 统一管理用户级投影缓存。直接使用 Jolt 编译器的调用方升级时应删除对 `JoltCompileOptions.NpmProjectionCacheDirectory` 的赋值。
-
-### 2.7.1 宿主名称迁移例外
-
-维护者指定这次绑定契约变更以 2.7.1 发布。使用旧空名称截断规则的绑定须迁移到 `[Boundary]` 并重新编译。这是本次 PATCH 的版本例外。详见 [CHANGELOG](../../CHANGELOG.md#jazor-271)。
-
-### 2.7.4 ASP.NET Core SPA 迁移例外
-
-维护者指定从 2.7.2 直接发布 2.7.4，跳过 2.7.3。2.7.2 的公开宿主 API 使用 `AddJazorFrontend` 和 `UseJazorFrontend`。本次将其迁移至 `AddJazorSPA` 和 `UseJazorSPA`，同时移除独立浏览器刷新 API 和旧端点。现有使用者须按 [CHANGELOG](../../CHANGELOG.md#jazor-274) 迁移。这是一次性的 PATCH 例外，后续版本继续执行 MAJOR 规则、冻结基线和发布门禁。
+历次获准的版本通道例外、跳号原因和对应迁移步骤见 [CHANGELOG](../../CHANGELOG.md)。
 
 ## 发版节奏
 
 - 按语义触发，不按日历：一个完整能力切片完成并通过聚焦回归后发布 `MINOR`；已发布版本发现缺陷时发布 `PATCH`。
 - 不为凑节奏拆分版本，同一主题的多个小能力可以合并进同一个 `MINOR`；也不强制"每个工作日一版"。
-- 不跳号。若发生手工重置或跳号（例如历史上的 `v0.1.48` → `v0.3.0`），必须在 CHANGELOG 中留一句解释。
+- 如果跳过版本号，在 CHANGELOG 中说明原因。
 
 ## 发版门禁
 
@@ -86,7 +50,20 @@ SPA 与 SSR 发布消费者门禁由发布工作流在上传 NuGet 之前自动�
 - 未发布内容放在最新日期下的 `### 未发布 | Unreleased` 小节；发布前整理为中英双语的 `New Features`、`Improvements`、`Bug Fixes`、`Chores` 分类，条目末尾标注 GitHub 贡献者（`by @user`）。
 - 中英两部分描述同一组变更，保持条目顺序和分类一致；`scripts/csharp/release-notes.cs` 会直接提取对应版本章节作为 GitHub Release 正文。
 
-具体模板、分类定义、署名要求和发布前检查清单见[发布说明规范](./release-notes-format.md)。
+按下列顺序保留有内容的分类：
+
+| 中文 | English | 变更 |
+| --- | --- | --- |
+| 新增功能 | New Features | 新能力、新支持范围或新 API |
+| 体验优化 | Improvements | 性能、诊断和工作流改善 |
+| 问题修复 | Bug Fixes | 已发布行为的缺陷与回归修复 |
+| 其他变更 | Chores | 构建、测试与发布维护 |
+
+在仓库根目录提取发布说明，确认输出对应版本：
+
+```bash
+dotnet run --file scripts/csharp/release-notes.cs -- --tag vX.Y.Z --repository devhxj/Jazor
+```
 
 ## 发布机制备忘
 

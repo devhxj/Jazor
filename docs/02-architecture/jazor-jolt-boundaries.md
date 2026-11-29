@@ -1,6 +1,6 @@
-# Jazor 模块工具链与 Jolt Vue 工具的职责设定
+# Jazor 与 Jolt 的职责
 
-本文记录已确定的产品分工和拟实施的技术契约。现有 SDK 的用法见[配置指南](../03-guides/installation-and-configuration.md)。代码迁移、验收与待审计项见[调整方案](../04-roadmap/jazor-jolt-migration.md)。
+SDK 的安装和使用见[配置指南](../03-guides/installation-and-configuration.md)。
 
 ## 产品与入口
 
@@ -16,7 +16,7 @@ Jazor 用户可以只交付一个 ES module 类库。项目引用 Jazor、编写
 
 Jolt 的 apphost 供项目和编辑器调用。C# Web 项目可以使用 .NET 工具包，仓库内的 Jero 则直接引用当前源码。独立 npm/Vite 工程仍可通过工具入口集成组件、SSR 或组件库。普通 C# ES 模块继续沿用 Jazor SDK 的构建流程。[小型 Web 项目](../../samples/Jolt.AspNetCore/Jolt.AspNetCore.csproj) · [Jero 启动项目](../../samples/Jero/src/Jero.Web/Jero.Web.csproj)
 
-当前源码中，普通类库在 `.cs` 中使用 `using`，组件在 `.jazor` 中使用 `@using`。两端共享 Jazor 的 npm 值投影。旧版的 `jolt bindings` 已移除。普通 `.cs` 通过 SDK 接入构建，编辑中的导入和成员请求由 Jazor 的 Roslyn 编辑器组件接收。[SDK 构建入口](../../src/Jazor/build/Jazor.Npm.targets) · [Jolt CLI](../../src/Jolt.Cli/Program.cs)
+当前源码中，普通类库在 `.cs` 中使用 `using`，组件在 `.jazor` 中使用 `@using`。两端共享 Jazor 的 npm 值投影。普通 `.cs` 通过 SDK 接入构建，编辑中的导入和成员请求由 Jazor 的 Roslyn 编辑器组件接收。[SDK 构建入口](../../src/Jazor/build/Jazor.Npm.targets) · [Jolt CLI](../../src/Jolt.Cli/Program.cs)
 
 ## 投影由谁生成，Jolt 读取什么
 
@@ -45,7 +45,7 @@ flowchart LR
 | 声明确实引用 Vue 的 `Ref<T>`、computed 或插件契约 | 依据解析后的声明身份和项目引用的 Vue 契约，映射到已有手写类型。普通记录与字典先检查通用表示 | 使用方在普通 C# 中也能获得 Vue 的读写约束；未引用所需契约时在使用处提示依赖 |
 | Vue 组件标签、props、emits、slots、本地 SFC 与模板范围 | Jolt 解释 Vue 语义和模板位置；其中的通用参数、回调和返回类型消费同一份投影结果 | Vue 组件契约、模板诊断、跳转、渲染与 HMR 所需信息 |
 
-Vue、Vue Router、Pinia、Pinia Testing、Vue Devtools 继续提供手写绑定。date-fns、VueUse、Floating UI、VeeValidate、Vue I18n、Vue Query、Monaco 提供参考调用与真实运行数据。新增规则按声明结构、宿主身份及 Jazor 转移语义表达；再用一个不同包名或本地等价声明验证同一条规则。Vue 包向编译器提供已认可的私有字段存储策略，普通 Jazor 类库沿用既有字段语义。[Vue 包的内部传递](../../src/ECMAScript.Vue/buildTransitive/ECMAScript.Vue.targets) · [七库语料](../04-roadmap/p3-vue-application-bindings-plan.md)
+Vue、Vue Router、Pinia、Pinia Testing、Vue Devtools 继续提供手写绑定。date-fns、VueUse、Floating UI、VeeValidate、Vue I18n、Vue Query、Monaco 提供参考调用与真实运行数据。新增规则按声明结构、宿主身份及 Jazor 转移语义表达；再用一个不同包名或本地等价声明验证同一条规则。Vue 包向编译器提供已认可的私有字段存储策略，普通 Jazor 类库沿用既有字段语义。[Vue 包的内部传递](../../src/ECMAScript.Vue/buildTransitive/ECMAScript.Vue.targets) · [七库语料](./npm-projection-coverage.md)
 
 ## 作者体验与工程输入
 
@@ -84,11 +84,11 @@ C# 的 `using` 指令没有特性（attribute）位置，`.jazor` 的 `@using` �
 
 **命名类型的选择。** 当前从被选中值的签名展开命名记录。例如契约类库用 `nameof` 选出操作该记录的导出，生产者与消费者即可在 C# 参数和返回值中使用同一类型。仅公开为 TypeScript `export type` 或 `interface`、未出现在任何所选值签名中的独立声明，目前没有普通 C# 导入入口。[跨 DLL 的代码示例](../03-guides/jolt-authoring.md#在多个-dll-之间传递同一条-npm-记录)
 
-**运行位置。** Roslyn 负责语法、符号和设计时快照。npm 包解析和 TypeScript checker 在 Jazor 的 NodeApi 工具宿主内执行。编辑器按项目 SDK 已求值的 `NetCoreRoot` 启动该宿主，Windows 使用选定构建的 `CETCompat=false` apphost。这样，运行在 Visual Studio 私有 .NET 10 上的 Roslyn 也能启动项目的 .NET 11 投影工具。本机 TypeScript 链接只写入编辑器投影，重导出的位置指向实际声明。[未保存源码验收](../../scripts/csharp/verify-jazor-npm-editor.cs) · [工具链约定](../03-guides/toolchain-migration.md)
+**运行位置。** Roslyn 负责语法、符号和设计时快照。npm 包解析和 TypeScript checker 在 Jazor 的 NodeApi 工具宿主内执行。编辑器按项目 SDK 已求值的 `NetCoreRoot` 启动该宿主，Windows 使用选定构建的 `CETCompat=false` apphost。这样，运行在 Visual Studio 私有 .NET 10 上的 Roslyn 也能启动项目的 .NET 11 投影工具。本机 TypeScript 链接只写入编辑器投影，重导出的位置指向实际声明。[未保存源码验收](../../scripts/csharp/verify-jazor-npm-editor.cs) · [工具链约定](../03-guides/toolchain.md)
 
 **F12 定义导航。** Windows 上的 Roslyn 5.13 C# LSP 对普通 `.cs` 调用返回 `roslyn-source-generated:` URI 和生成 C# 的标识符范围，调用处的悬停链接指向实际的 `.d.ts` 声明。隔离的源生成器加入带列范围的 `#line` 后，F12 仍定位到生成文件。`.jazor` 由 Jolt LSP 处理定义请求，直接用已绑定的 npm 符号和投影位置索引返回原始声明。[普通 C# 验收](../../scripts/csharp/verify-jazor-npm-editor.cs) · [Jolt 定义处理](../../src/Jolt.LanguageServer/LanguageFeatures.cs)
 
-**桌面 C# 悬停。** Visual Studio 2026 Insiders 的 Quick Info 会把 XML 文档中的 `file:` URI 显示成链接。该版本的 `VisualStudioNavigateToLinkService.TryNavigateToLinkAsync` 只将 HTTP(S) URL 交给系统浏览器。桌面打开本机文件与定位光标由 Jazor 的 C# 编辑器组件处理，随原有 `Jolt.VisualStudio.vsix` 一次安装。它从已绑定的 C# 符号读取 Jazor 生成的声明位置。`.jazor` 继续使用同一安装包中的 Jolt 语言客户端。[VSIX 清单](../../editors/jolt-visual-studio/source.extension.vsixmanifest) · [候选版验收](../04-roadmap/jazor-jolt-migration.md)
+**桌面 C# 悬停。** 桌面打开本机文件与定位光标由 Jazor 的 C# 编辑器组件处理，随原有 `Jolt.VisualStudio.vsix` 一次安装。它从已绑定的 C# 符号读取 Jazor 生成的声明位置。`.jazor` 继续使用同一安装包中的 Jolt 语言客户端。[VSIX 清单](../../editors/jolt-visual-studio/source.extension.vsixmanifest)
 
 - **普通 C# 随包交付。** 本机 Roslyn 5.13 的 `ISpanMappingService`、`ISourceGeneratedDocumentSpanMappingService`、`IDefinitionLocationService` 和定义请求处理器均为内部类型。源生成文档映射是工作区宿主服务。现有 NuGet analyzer 可通过公开的 `ExportCompletionProviderAttribute` 提供补全，已检查的定义和映射接口没有对应的公开 analyzer 注册入口。若目标宿主后续公开支持定义结果映射，再用已有索引验证重导出、不同重载、UTF-16 位置、未保存缓冲区、声明刷新及普通 C# F12。[Roslyn 生成文档映射接口](https://github.com/dotnet/roslyn/blob/main/src/Workspaces/Core/Portable/Workspace/Host/DocumentService/ISourceGeneratedDocumentSpanMappingService.cs)
 - **VS Code 客户端接入。** 公开的 `registerDefinitionProvider` 可以增加原始声明位置。VS Code 并行调用匹配的提供者并合并结果，原始声明和 C# 提供者返回的生成声明会一起参与多目标处理。普通 F12 独占重定向需要 C# 提供者或其语言客户端有受支持的结果重写入口，目前未验证到该入口。单独命令可以将原始声明作为唯一目标，需要客户端接入。[VS Code 定义提供者契约](https://github.com/microsoft/vscode/blob/main/src/vscode-dts/vscode.d.ts)
@@ -122,11 +122,9 @@ Jolt 的组件补全读取包入口的完整导出目录。模板检查按 npm �
 
 Jolt 在 `$(JazorDir)/cache/jolt/npm-aliases.json` 保存 Roslyn 已绑定的组件 npm 值别名、成员名和作者位置。开发宿主启动时会核对组件和 C# 源码、编译选项、引用模块的版本标识、组件契约及每个文件实际生效的导入，匹配时复用构建结果。会话内修改其他页面的普通文字也能保留原有绑定。两条路径都会按当前安装的声明解析导出和签名。普通 C# 的 npm 投影继续由 Jazor 管理。[别名重载回归](../../src/Jolt.Compiler.Test/ProjectImportsTests.cs)
 
-在 Windows、.NET 11.0.100 和同一份已安装依赖的 Jero 工作区上，交替运行本地候选包 `.6` 和 `.7` 各三次。缓存已预热，独立 SDK npm 投影的中位数从 7.64 秒降到 6.74 秒，`jolt build` 编译 55 个组件从 36.65 秒降到 31.13 秒。两次 Release 构建生成的 817 个文件逐一比对 SHA-256，内容一致。该计时不含首次安装依赖或 Vite 生产打包。
-
 一个 Jolt 应用对同名包入口和导出共享组件契约，生成模块从应用输出目录解析 ESM。在同一源码树中使用契约不同的两个版本时，各应用需要独立的 Jolt 构建根。
 
-双工作区验收使用锁定的 `date-fns@4.4.0`。第一次请求 `AddDays`、另一个工作区请求同一导出、仅在第二个工作区修改声明、回到第一个工作区，进入 checker 查询的次数依次为 **1、0、1、0**。两份声明可同时命中自己的缓存。另在 Windows 上用真实 Roslyn LSP 验证了两个项目的悬停链接都打开各自的 `node_modules/date-fns/addDays.d.ts`。一次预装好依赖的测量中，两个新项目首次出现 `AddDays` 补全分别用时 3.61 秒和 2.67 秒，包含等待 Roslyn 就绪的时间。[跨项目缓存验收](../../scripts/csharp/verify-jolt-projection-cache.cs) · [编辑器双工作区验收](../../scripts/csharp/verify-jazor-npm-editor.cs)
+跨工作区的缓存回归验证声明变动不会使其他项目失去命中。编辑器验收同时核对声明链接是否定位到各自项目。[跨项目缓存验收](../../scripts/csharp/verify-jolt-projection-cache.cs) · [编辑器双工作区验收](../../scripts/csharp/verify-jazor-npm-editor.cs)
 
 ## Dev、运行与发布
 
@@ -146,18 +144,6 @@ Web 开发宿主复用已验证的构建时，Vite 开始监听后，Jolt 在后
 
 修改 `@page`、`@layout`、共享 C#、导入、组件契约或文件集合会触发全量编译。对声明或使用本地作用域插槽的组件也执行全量绑定，同项目里的独立页面仍可增量更新。项目需要组件泛型推导，或其他模块的源码映射引用了正在修改的文件时，仍走全量编译。编辑出错会返回诊断，修复后从最近一次成功的结果继续。[会话复用与路由回归测试](../../src/Jolt.Compiler.Test/DevCompilationTests.cs)
 
-在 Jero 的 55 组件应用副本中，用 Chrome 打开登录页，交替修改父页面 `LoginPage.jazor` 的标题和子组件 `LoginCard.jazor` 中预置的可见文本。每个版本独立启动一个开发会话，计时从保存文件到浏览器显示新文字，同时检查另一组件上次的文字仍在。每轮渲染完成后等待 1.5 秒再保存，等待时间不计入样本。
-
-| 保存到 Chrome 显示 | `2.7.0-local.jero.9` | `2.7.0-local.jero.10` |
-| --- | ---: | ---: |
-| 首次编辑父页面 | 0.90 秒 | 0.98 秒 |
-| 随后六次父子交替编辑，中位数 | 3.01 秒 | 0.65 秒 |
-| 六次中最慢 | 6.40 秒 | 0.65 秒 |
-
-旧版在这六次编辑中有三次用时超过 5 秒，新版六次均在 0.54 至 0.66 秒内完成。此前在同一组件上连续保存五次，`.8` 和 `.9` 的中位数分别为 4.25 秒和 0.77 秒。两组测量都针对已挂载页面的热更新。
-
-在独立的编译验证中，交替修改这两个文件 12 次，每次复用 55 棵组件语法树和 55 个模块中的 54 个。逐次从头编译相同输入，JavaScript、TypeScript 声明、两类源码映射、样式、导入和路由输出全部一致。原始 Jero 工程在 `.9` 和 `.10` 下生成的 817 个文件，路径和 SHA-256 也逐一相同。
-
 | 操作 | 由谁实际执行 | 交接点 |
 | --- | --- | --- |
 | 单独开发一个通用 ES module | Jazor 开发与运行支持 | 读取模块、依赖和 map，报告构建或运行错误。这个场景可完全脱离 Vue 和 Jolt |
@@ -170,10 +156,10 @@ Emit 继续拥有 DLL catalog 与资源清单到模块、map 和资源的物化�
 
 ## 宿主公共契约
 
-普通 C# 模块和 `.jazor` 组件从同一个 `$(JazorDir)/clr/` 导入 CLR 运行时。Emit 在交接清单 `jazor.modules.json` 的 `clrModules` 中列出已写入的 CLR 模块及其传递依赖。Jolt 只补齐组件额外需要的模块。独立 Jolt 项目也使用这个目录，按组件依赖生成运行时。
+普通 C# 模块和 `.jazor` 组件从同一个 `$(JazorDir)/clr/` 导入 CLR 运行时。Emit 在交接清单 `jazor.modules.json` 中登记已写入的 CLR 模块、内容哈希和直接依赖。Jolt 只补齐组件额外需要的模块。独立 Jolt 项目也使用这个目录，按组件依赖生成运行时。
 
 同一份模块 DLL 可以同时供独立 Jazor 宿主和 Jolt 应用使用。独立宿主从程序集依赖闭包还原 npm 身份，Jolt 在自己管理的 Vite 模块图中从应用根解析这些已登记的导入。应用与 DLL 因而可以共享同一个包实例，类库中的 CLR 相对导入仍由 Emit 交付。[类库产物契约](./library-artifact-contract.md) · [包引用验收](../../scripts/csharp/verify-jazor-module-handoff.cs)
 
 沿用 `JazorMode` 的原定义。普通 MSBuild 构建留空时按 `none` 处理，类库在 DLL 内交付 catalog。独立可执行宿主可显式选择 `debug` 或 `release`。Vue Web 应用使用普通的 .NET Debug 构建检查组件，Release 和发布构建调用 Vite。`JazorDir` 是 Emit 和 Jolt 的开发与测试生成根，默认在项目下的 `.jazor/`。模块声明决定导入路径。例如 `[ECMAScriptModule("cart/checkout.mjs")]` 对应 `/cart/checkout.mjs`。Vite 的生产输出在 `$(JazorDir)/dist/`，Web SDK 集成将其中的文件发布到 `wwwroot/`。[SDK targets](../../src/Jazor/build/Jazor.targets) · [SDK props](../../src/Jazor/build/Jazor.props) · [Web 构建目标](../../src/Jazor/build/Jazor.Jolt.targets)
 
-已确认移除 `jolt bindings`，普通 C# 采用 F12 到生成声明与悬停到原始声明两个入口。宿主启动 Vue 开发会话时可使用 `jolt dev --stop-on-stdin-close` 传递会话生命周期。其余新增公开属性、命令、包、宿主注册方法、跨程序集契约变化以及 Vue 项目接管 F5 默认入口，按具体调用示例、对现有用户的影响和验收证据单独审计。[调整方案](../04-roadmap/jazor-jolt-migration.md)
+宿主启动 Vue 开发会话时使用 `jolt dev --stop-on-stdin-close`。关闭标准输入后，CLI 停止该开发会话。

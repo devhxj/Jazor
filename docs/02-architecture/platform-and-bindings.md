@@ -21,7 +21,7 @@ Jazor 持续维护并随 SDK 发布 Vue、Pinia、Vue Router、Pinia Testing 和
 | `ECMAScript.Vue.Devtools` | Vue Devtools Plugin API 绑定：custom inspector、timeline、component hook、tab 与 command |
 | `ECMAScript.Style` | 强类型、确定性的 CSS-in-JS |
 
-Emit 依据手写绑定的包元数据把依赖写入根 `package.json`，pnpm API 恢复 `node_modules`。Pinia Testing 复用 Pinia 的实例契约，Vue Devtools 的插件描述和回调复用 Vue 应用契约。七个已发布应用级绑定的源码和测试为自动投影提供业务用例。 [npm 投影验收计划](../04-roadmap/p3-vue-application-bindings-plan.md)
+Emit 依据手写绑定的包元数据把依赖写入根 `package.json`，pnpm API 恢复 `node_modules`。Pinia Testing 复用 Pinia 的实例契约，Vue Devtools 的插件描述和回调复用 Vue 应用契约。七个已发布应用级绑定的源码和测试为自动投影提供业务用例。 [npm 投影验收计划](./npm-projection-coverage.md)
 
 ## 名称与作者契约
 

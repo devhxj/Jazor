@@ -871,12 +871,32 @@ async function main() {
   if (report.hashNavigation.locationHash !== "#" + primarySectionId) {
     failures.push(`Direct hash navigation did not preserve the expected hash: ${report.hashNavigation.locationHash}`);
   }
-  if (report.hashNavigation.activeSectionId !== primarySectionId) {
+  if (report.hashNavigation.activeSectionId !== decodeURIComponent(primarySectionId)) {
     failures.push(`Direct hash navigation did not activate the expected section: ${report.hashNavigation.activeSectionId}`);
   }
   if (report.hashNavigation.tocActiveCount < 1 || report.hashNavigation.docActiveCount < 1) {
     failures.push("Direct hash navigation did not activate both TOC and document section state.");
   }
+
+  await navigate(baseUrl + externalPath("/guides/jolt-authoring") + "#" + encodeURIComponent("先决条件"));
+  const heading = await evaluate(`document.getElementById('先决条件')?.tagName`);
+  if (heading !== "H3") {
+    failures.push(`The Chinese H3 deep link did not land on its heading: ${heading}`);
+  }
+  const hasPackageLink = await evaluate(`(function() {
+    const link = Array.from(document.querySelectorAll('.md-link')).find(
+      candidate => decodeURIComponent(candidate.hash) === '#选择包');
+    if (!link) return false;
+    link.click();
+    return true;
+  })()`);
+  if (!hasPackageLink) {
+    failures.push("The authoring page is missing its Markdown link to the Chinese H2.");
+  } else {
+    await waitUntil(`location.pathname === ${JSON.stringify(externalPath("/guides/installation-and-configuration"))} &&
+      decodeURIComponent(location.hash) === '#选择包' && !!document.getElementById('选择包')`);
+  }
+  await navigate(baseUrl + externalPath(primaryPath) + "#" + primarySectionId);
 
   await send("Emulation.setDeviceMetricsOverride", {
     width: 390,

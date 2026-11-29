@@ -1,7 +1,5 @@
 # 系统架构
 
-> 本页说明 Jazor 从作者代码到浏览器产物的当前生产链路，以及每个模块应当止步的位置。
-
 ## 主链路
 
 C# 模块与 Jolt 的 `.jazor` 组件共享 Roslyn 语义和核心编译器。
@@ -13,8 +11,9 @@ flowchart LR
         Roslyn --> Compiler[Jazor.Compiler]
         Bindings[Jazor.CLR 与 ECMAScript 绑定] --> Compiler
         Compiler --> Ast[Acornima ESTree]
-        Ast --> Emit[Jazor.Emit]
-        Emit --> Debug[debug 模块、map 与 plan projection]
+        Ast --> Catalog[程序集 ModuleCatalog]
+        Catalog --> Emit[Jazor.Emit]
+        Emit --> Debug[模块、map 与资源]
         Emit --> Bundle[release 浏览器包]
     end
 
@@ -25,14 +24,15 @@ flowchart LR
         Project --> Editor[Jolt.LanguageServer]
         JoltCompiler -. C# lowering .-> Compiler
         JoltCompiler --> Module[Vue 渲染模块]
+        Module --> Vite[Jolt 管理的 Vite]
     end
 
-    Debug --> Ssr[ASP.NET Core SSR]
+    Debug --> Vite
+    Bundle --> Host[ASP.NET Core 静态资源与 SSR]
+    Vite --> Host
 ```
 
 ## 职责边界
-
-链路能够保持可验证，依赖于每一层只完成自己的职责。
 
 | 层 | 责任 | 责任边界 |
 | --- | --- | --- |
@@ -44,12 +44,8 @@ flowchart LR
 
 ## 核心约束
 
-以下约束保证新增能力沿用既有的语义与交付边界。
-
-1. C# 语义经由 Roslyn 与 `Jazor.Compiler` 的正式翻译入口转换为 ECMAScript，是 Jazor 核心的职责。
-2. Jolt 构建和语言服务共享项目配置、组件声明和 npm 依赖输入。
-3. Jolt 负责模板与 Vue 渲染结构，C# lowering 由核心编译器完成。
-4. 宿主 API 由白名单和映射定义；映射缺失的运行时语义在使用点报告明确诊断。
-5. 模块名称、导入别名、临时变量和源映射锚点必须保持确定性；产物物化与打包属于 `Jazor.Emit`。
+1. Jolt 构建和语言服务共享项目配置、组件声明和 npm 依赖输入。
+2. 宿主 API 由白名单和映射定义。映射缺失的运行时语义在使用点报告诊断。
+3. 模块名称、导入别名、临时变量和源映射锚点保持确定性。
 
 组件编写见 [Jolt 作者指南](../03-guides/jolt-authoring.md)。核心与交付层见 [编译器](../02-architecture/compiler.md) 和 [产物管线](../02-architecture/artifact-pipeline.md)。

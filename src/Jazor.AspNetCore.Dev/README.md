@@ -7,7 +7,7 @@
 | 普通 C# 模块应用，如 Wiki | Development 中，宿主默认通过 NodeApi 启动和关闭 Vite。已有服务就绪时直接连接 | 开发时代理 HTTP 和 HMR WebSocket，部署后提供已发布的文件。[Wiki 入口](../../samples/Wiki/Program.cs) |
 | 含 `.jazor` 的 Web 应用，如 Jero | F5 或 `dotnet run` 启动 Web 宿主，由宿主管理 Jolt 开发会话。Jolt 编译组件并驱动 Vite | Startup 直接注册 SPA 宿主。开发期转发 Vite 流量，发布后提供静态资源与 SPA 深链接回退。[Jero Startup](../../samples/Jero/src/Jero.Web/Startup.cs) |
 
-编辑器直接连接 Jolt 语言服务，补全和跳转无需启动 Web 宿主。[工具链指南](../../docs/03-guides/toolchain-migration.md) · [ASP.NET Core 的 SPA 与 SSR](../Jazor.AspNetCore/README.md)
+编辑器直接连接 Jolt 语言服务，补全和跳转无需启动 Web 宿主。[工具链指南](../../docs/03-guides/toolchain.md) · [ASP.NET Core 的 SPA 与 SSR](../Jazor.AspNetCore/README.md)
 
 ## 标准前端宿主
 

@@ -77,7 +77,7 @@ public static partial class WikiHomeModule
         if (location != null)
         {
             requestedPath = NormalizeBrowserPath(location.Pathname);
-            requestedHash = NormalizeHash(location.Hash);
+            requestedHash = DecodeHashFragment(location.Hash);
             requestedSearchQuery = GetSearchQueryFromLocation(location, requestedPath);
 
             var requestedUrl = BuildBrowserUrl(requestedPath, requestedHash, requestedSearchQuery);
@@ -472,6 +472,8 @@ public static partial class WikiHomeModule
     private static IVNode DocumentHero(string currentPath)
     {
         var isHomePage = currentPath == OverviewPath;
+        var pageIndex = GetPageIndex(currentPath);
+        var titleAnchorId = pageIndex >= 0 ? WikiDocsContent.PageTitleAnchorIds[pageIndex] : "";
         var pageButtonLabel = "复制页面链接";
         var pageButtonClassName = "page-permalink";
         var pageButtonTitle = "复制此页面的直接链接";
@@ -491,13 +493,13 @@ public static partial class WikiHomeModule
         var heroChildren = new List<IVNode>
         {
             Breadcrumbs(currentPath),
-            H("h1", new VueObject { Class = isHomePage ? "doc-title doc-title-hero" : "doc-title" }, GetPageTitle(currentPath)),
+            H("h1", new VueObject { Id = titleAnchorId, Class = isHomePage ? "doc-title doc-title-hero" : "doc-title" }, GetPageTitle(currentPath)),
             H("p", new VueObject { Class = isHomePage ? "doc-summary doc-summary-hero" : "doc-summary" }, GetPageSummary(currentPath))
         };
 
         if (isHomePage)
         {
-            heroChildren.Add(RenderHomeHeroBrief(GetPageIndex(currentPath)));
+            heroChildren.Add(RenderHomeHeroBrief(pageIndex));
             heroChildren.Add(H("div", new VueObject { Class = "hero-cta-row" },
             [
                 H("s-button", new VueObject
@@ -906,12 +908,19 @@ public static partial class WikiHomeModule
     private static string NormalizeSearchQuery(string query)
         => query.Trim();
 
+    private static string DecodeHashFragment(string hash)
+    {
+        var value = NormalizeHash(hash);
+        try { return ECMAScript.Global.DecodeURIComponent(value); }
+        catch { return value; }
+    }
+
     private static string GetHashFragment(string hash)
     {
         if (hash.Length == 0)
             return "";
 
-        return "#" + hash;
+        return "#" + ECMAScript.Global.EncodeURIComponent(hash);
     }
 
     private static string GetSearchFragment(string path, string searchQuery)
@@ -966,7 +975,7 @@ public static partial class WikiHomeModule
             return false;
 
         var normalizedBrowserPath = NormalizeBrowserPath(location.Pathname);
-        var normalizedBrowserHash = NormalizeHash(location.Hash);
+        var normalizedBrowserHash = DecodeHashFragment(location.Hash);
         var normalizedBrowserSearchQuery = normalizedBrowserPath == SearchPath
             ? GetSearchQueryFromLocation(location, normalizedBrowserPath)
             : "";
@@ -1691,7 +1700,7 @@ public static partial class WikiHomeModule
         RememberScrollPosition(currentPath.Value, currentSearchQuery.Value, ECMAScript.Global.Window.PageYOffset);
 
         var normalizedPath = NormalizeBrowserPath(location.Pathname);
-        var normalizedHash = NormalizeHash(location.Hash);
+        var normalizedHash = DecodeHashFragment(location.Hash);
         var normalizedSearchQuery = GetSearchQueryFromLocation(location, normalizedPath);
         var primaryRouteChanged = currentPath.Value != normalizedPath ||
             currentSearchQuery.Value != normalizedSearchQuery;
@@ -1743,7 +1752,7 @@ public static partial class WikiHomeModule
         mouseEvent.PreventDefault();
         CloseWikiDrawers();
         var normalizedPath = NormalizeBrowserPath(anchor.Pathname);
-        NavigateTo(anchor.Pathname, anchor.Hash, GetSearchQueryFromSearchString(anchor.Search, normalizedPath), updateHistory: true, resetScroll: true);
+        NavigateTo(anchor.Pathname, DecodeHashFragment(anchor.Hash), GetSearchQueryFromSearchString(anchor.Search, normalizedPath), updateHistory: true, resetScroll: true);
     }
 
     private static void OnSectionPermalinkClick(MouseEvent mouseEvent)

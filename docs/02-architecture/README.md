@@ -1,16 +1,15 @@
 # 架构说明
 
-本目录记录当前产品的稳定结构与模块边界；实施过程、历史测试数量和过期方案归档于历史资料，代码文件级说明以对应项目的源码旁文档为准。
+想知道一个 C# 方法怎样出现在浏览器里，从[系统架构](../01-overview/system-architecture.md)看起。实现某个功能时，再查对应的说明。
 
-| 文档 | 说明 |
+| 问题 | 参考 |
 | --- | --- |
-| [Jolt 作者模型、目标特性与语法审计](./jolt-authoring-comparison.md) | Razor 指令与模板、Vue/TSX 组件契约、npm 与本地 SFC 混编的目标写法，以及当前实现对照 |
-| [编译器](./compiler.md) | C# 语义降低、白名单和确定性输出的边界 |
-| [框架集成层](./framework-integrations.md) | 核心平台与框架特定产品方向的分层约束 |
-| [Jazor 与 Jolt 的职责设定](./jazor-jolt-boundaries.md) | 已确定的目标分工。覆盖通用 npm 投影、独立 ES module、Vue 开发会话和宿主交接；实施进度见配套调整方案 |
-| [产物管线](./artifact-pipeline.md) | 两类 carrier、模块、源映射、物化输出、打包和 SSR 的归属 |
-| [类库产物与引用契约](./library-artifact-contract.md) | 直接引用、工具资产隔离、manifest/ModuleCatalog 传播和统一 Emit 物化 |
-| [平台与绑定](./platform-and-bindings.md) | ECMAScript/Vue 生态绑定和宿主契约 |
-| [npm 类型投影与值传递规范](./npm-projection-rules.md) | TypeScript 泛型关系、参数与回调方向、C# 表示、重载选择和结构稳定的投影缓存 |
-
-建议先阅读[系统架构](../01-overview/system-architecture.md)，再按当前问题进入相应的专题文档。
+| 哪些 C# 语义能转换为 JavaScript？ | [编译器](./compiler.md) |
+| C# 类库的模块怎样随 DLL 传给另一个项目？ | [类库引用与模块交付](./library-artifact-contract.md) |
+| 生成的模块、源映射和生产资源写在哪里？ | [构建与发布产物](./artifact-pipeline.md) |
+| 谁编译普通 C#，谁编译组件和启动 Vite？ | [Jazor 与 Jolt 的分工](./jazor-jolt-boundaries.md) |
+| Razor 风格的参数、事件和插槽在 Vue 中怎样工作？ | [Jolt 组件语法对照](./jolt-authoring-comparison.md) |
+| 怎样从 C# 调用浏览器、Vue 和 npm 包？ | [平台与绑定](./platform-and-bindings.md) |
+| TypeScript 的重载、泛型和可选参数怎样映射到 C#？ | [npm 类型投影规则](./npm-projection-rules.md) |
+| 哪些第三方库的调用已有可运行的例子？ | [npm 库用例](./npm-projection-coverage.md) |
+| ASP.NET Core 和 Vue 各负责哪部分？ | [框架集成](./framework-integrations.md) |

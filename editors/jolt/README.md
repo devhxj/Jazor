@@ -2,7 +2,7 @@
 
 ## Install
 
-Download the Jolt VSIX and select **Extensions: Install from VSIX**. Open a trusted workspace and a `.jazor` file. For .NET projects that select Jolt, the extension uses the same package version or source apphost as MSBuild. Build a referenced source apphost before opening the editor.
+Download `jolt-2.7.5.vsix` and select **Extensions: Install from VSIX**. Open a trusted workspace. For .NET projects that select Jolt, the extension uses the same package version or source apphost as MSBuild. Build a referenced source apphost before opening the editor.
 
 For a project with a Jolt tool manifest, run `dotnet tool restore` from the manifest's scope. A standalone workspace without a project tool or manifest can use a globally installed Jolt. [Jolt release](https://github.com/devhxj/Jazor/releases/tag/v2.7.5)
 
@@ -10,7 +10,7 @@ Open the project folder and then a `.jazor` file. In Jolt Counter, try completio
 
 The Jolt language server handles `.jazor` files. Ordinary `.cs` files use the VS Code C# extension. When `jolt.csharpSources` selects a shared C# file, Jolt uses its unsaved contents to update completion and F12 navigation from `.jazor`.
 
-If the server fails to start with `spawn jolt ENOENT`, run `jolt --help` in a terminal to verify the CLI installation, then restart VS Code. The Windows client checks for `jolt.cmd` in the .NET global tool directory and can resolve it through PATH. Linux uses `jolt` from PATH. Set `jolt.serverPath` to the absolute path of a packaged CLI executable when you use a separate installation. [Jolt CLI setup](../../docs/03-guides/jolt-authoring.md#安装并运行)
+If the server fails to start with `spawn jolt ENOENT`, run `jolt --help` in a terminal to verify the CLI installation, then restart VS Code. The Windows client checks for `jolt.cmd` in the .NET global tool directory and can resolve it through PATH. Linux uses `jolt` from PATH. Set `jolt.serverPath` to the absolute path of a packaged CLI executable when you use a separate installation. [Jolt CLI setup](../../docs/03-guides/jolt-authoring.md#独立安装-jolt-cli)
 
 ## Develop the extension
 
@@ -38,7 +38,7 @@ Use Vue - Official for `.vue` and the TypeScript language service for `.tsx`. Th
         "module": "ESNext",
         "moduleResolution": "Bundler",
         "allowArbitraryExtensions": true,
-        "rootDirs": [".", "./.jolt"]
+        "rootDirs": [".", "./.jazor"]
     }
 }
 ```

@@ -1,21 +1,22 @@
 # 编译第一个 C# 模块
 
-> 目标：用最小的两项目结构验证 Jazor 核心的 C# -> ECMAScript 模块路径。
+在这个示例中，你将用 C# 写一个问候函数，在另一个项目中把它生成为 JavaScript。完成后，`Sample.Host/.jazor/features/greetings.js` 会导出 `Create` 函数。
 
-本指南用两个 .NET 项目演示如何将类库中的 C# 模块生成 `.mjs` 并写入宿主输出目录。编写 Vue 应用请看 [Jolt 作者指南](./jolt-authoring.md)。
+## 准备两个项目
 
-示例使用 `2.7.5`。Jolt 项目通过 npm 依赖使用应用库，普通 .NET 类库可通过 `using Npm…` 在构建时获得 npm 声明。 [投影用法](./jolt-authoring.md#普通-c-类库的公开投影)
+安装 .NET 11 SDK，在一个空目录中运行以下命令。两个项目都需要引用 Jazor。类库保存模块，Web 项目负责把模块写到磁盘。
 
-## 1. 创建模块库
-
-创建一个类库项目并安装 `Jazor`：
-
-```bash
+```sh
 dotnet new classlib -n Sample.Modules
 dotnet add Sample.Modules package Jazor --version 2.7.5
+dotnet new web -n Sample.Host
+dotnet add Sample.Host reference Sample.Modules
+dotnet add Sample.Host package Jazor --version 2.7.5
 ```
 
-在类库中声明一个 ECMAScript 模块：
+## 用 C# 写函数
+
+新建 `Sample.Modules/Greetings.cs`。特性中的路径就是生成的模块名。
 
 ```csharp
 using ECMAScript;
@@ -29,46 +30,22 @@ public static class Greetings
 }
 ```
 
-`[ECMAScriptModule]` 表示该类型进入 Jazor 的模块转换域。调用、导入和宿主 API 由 Roslyn 绑定与编译器白名单决定。
+## 构建并检查结果
 
-## 2. 创建宿主项目
-
-创建可执行或 Web 宿主，引用模块库和 `Jazor`：
-
-```bash
-dotnet new web -n Sample.Host
-dotnet add Sample.Host reference Sample.Modules
-dotnet add Sample.Host package Jazor --version 2.7.5
-```
-
-在 `Sample.Host.csproj` 配置 debug 输出：
+在 `Sample.Host/Sample.Host.csproj` 的 `<Project>` 内添加以下设置，让宿主输出可阅读的 JavaScript 模块。
 
 ```xml
 <PropertyGroup>
   <JazorMode>debug</JazorMode>
-  <JazorDir>$(MSBuildProjectDirectory)\jazor\</JazorDir>
 </PropertyGroup>
 ```
 
-## 3. 构建并检查产物
+在两个项目的上级目录运行：
 
-从宿主项目所在目录执行：
-
-```bash
-dotnet build Sample.Host
+```sh
+dotnet build Sample.Host/Sample.Host.csproj
 ```
 
-构建后，MSBuild 在最终 `Exe`/`WinExe` 宿主调用 `Jazor.Emit`，在 `JazorDir` 生成标准项目。Emit 通过进程内 pnpm API 恢复 `node_modules` 与 `pnpm-lock.yaml`；Release 通过 Vite API 构建 `dist/`，无需全局 Node/pnpm 或单独运行 JS 工具进程。类库在 DLL 内携带 `Jazor.Generated.ModuleCatalog`，最终宿主拥有项目目录；跨模块调用仍使用稳定的标准 ECMAScript import。
+打开 `Sample.Host/.jazor/features/greetings.js`。确认模块导出了 `Create`（大写 C）。JavaScript 应用导入该函数后，调用 `Create("Ada")` 会得到 `"Hello, Ada"`。若找不到文件，检查 `JazorMode` 是否写在宿主项目里，以及模块名是否与特性中的路径一致。
 
-诊断 manifest 仅保存在 `obj`，不参与运行时解析。发布只复制 `dist/**` 和启用后的 `ssr/**`，源码、根 lock 与 `node_modules` 留在构建项目中。source map 默认不发布，需要时设置 `JazorPublishSourceMaps=true`。从 1.0.0 升级的运行时迁移步骤见[安装与配置](./installation-and-configuration.md)。
-
-## 4. 编写组件
-
-编写 `.jazor` 组件、引入 npm 组件或配置编辑器，见 [Jolt 作者指南](./jolt-authoring.md)。
-
-## 常见检查
-
-- 产物位置：确认最终宿主配置了 `JazorMode`；模块类库通过 `ModuleCatalog` 传递生成内容。
-- 外部成员诊断：确认该成员已声明 Jazor 宿主映射，并通过强类型 binding 表达运行时语义。
-
-更多包配置见 [安装与配置](./installation-and-configuration.md)，真实项目组合见 [示例](./examples.md)。
+下一步可以[导入已有的 .NET 类库](./dotnet-library-import.md)，或[在 ASP.NET Core 中编写可交互的页面](./jolt-authoring.md)。

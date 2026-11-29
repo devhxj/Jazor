@@ -1,6 +1,6 @@
 # 产物管线
 
-> 适用范围：当前编译模块、ECMAScript 源码、npm/JSR 绑定、Emit、进程内 NodeApi、Vite、SSR 与 HMR。运行条件与升级步骤见[工具链指南](../03-guides/toolchain-migration.md)，类库边界见[类库与标准前端项目契约](./library-artifact-contract.md)。
+> 适用范围：当前编译模块、ECMAScript 源码、npm/JSR 绑定、Emit、进程内 NodeApi、Vite、SSR 与 HMR。运行条件与升级步骤见[工具链指南](../03-guides/toolchain.md)，类库边界见[类库与标准前端项目契约](./library-artifact-contract.md)。
 
 ## Jolt 应用的构建入口
 
@@ -52,7 +52,7 @@ Emit 在 MSBuild 阶段将 carrier 物化为标准项目，再经共享 `Jazor.N
 
 ## 恢复与检查
 
-NodeApi、LibNode、pnpm 引擎版本集中在 `Directory.Build.props`。当前源码固定使用微软 NodeApi 0.9.39、LibNode 26.0.18（Node.js 26.13.1）和 `@pnpm/napi` 12.5.1。Emit 按构建机 RID 加载包内原生资产，运行时资产由 NuGet 按部署目标 RID 解析。两条路径都覆盖 Windows 与 glibc Linux 的 x64、ARM64。Windows apphost 使用 `CETCompat=false`。
+NodeApi、LibNode 和 `@pnpm/napi` 的固定版本见 [`Directory.Build.props`](../../Directory.Build.props)。Emit 按构建机 RID 加载包内原生资产，运行时资产由 NuGet 按部署目标 RID 解析。两条路径都覆盖 Windows 与 glibc Linux 的 x64、ARM64。Windows apphost 使用 `CETCompat=false`。
 
 原生 pnpm 引擎由宿主引导，并校验包 integrity。恢复通过其发布 API 读取 registry、认证、代理和 TLS 配置；安装固定使用 hoisted linker、自动 peer 安装和 `ignoreScripts=true`。不执行生命周期 shell scripts，不自动回退到 CLI。当前契约不承诺 pnpm CLI 的全部配置、workspace 或 lifecycle 行为。
 
@@ -76,7 +76,7 @@ Development 使用根 `ssr-entry.js`、package 声明和 lock；Release 使用 `
 
 入口、依赖声明、开发 lock 和源码模块内容变化时轮换 generation，以清除旧模块缓存。内容不变只改时间戳时复用环境。取消或失败的租用环境退出后恢复池容量；与 generation 切换重叠的错误显式传播，不自动重放有副作用的渲染。
 
-SSR 不再通过 loopback HTTP 或 package task 启动，`TaskName` 设置已移除。state 仍通过强类型请求、props 和显式 provider 传递。
+SSR state 通过强类型请求、props 和显式 provider 传递。
 
 ## 确定性与交付
 
@@ -84,8 +84,6 @@ SSR 不再通过 loopback HTTP 或 package task 启动，`TaskName` 设置已移
 
 相同源码、SDK、固定运行时、依赖身份和构建选项应产生稳定路径、入口、声明、lock 与 bundle 元数据。模块按稳定路径与内容去重；外部包版本或资源冲突在恢复前失败。相同外部包可由多个不同绑定声明，但其身份与资源边必须一致。
 
-写入就地生效，失败或中断后由下一次构建收敛。Emit 将诊断清单写入 `obj/`。模块交接目标将清单复制到生成根，Vite 从清单登记的模块路径解析以 `/` 开头的作者导入。
+写入就地生效，失败或中断后由下一次构建收敛。独立宿主的诊断清单位于 `obj/`。Jolt 应用的交接清单由 Emit 原子发布到 `$(JazorDir)/jazor.modules.json`，Vite 据此解析以 `/` 开头的生成模块导入。
 
 ASP.NET Core 的 `dotnet publish` 将 `$(JazorDir)/dist/` 的浏览器文件合并进发布目录的 `wwwroot/`。独立 Emit 的私有 SSR 文件发布到 `jazor/ssr/`。非 Web 宿主的浏览器文件交付在 `jazor/dist/`。运行时所需 NodeApi/libnode 资产随宿主发布。Windows 应启动该构建的 apphost，以使用该构建的 `CETCompat=false`。
-
-当前 Windows x64 的真实证据包含 pnpm/JSR 解析、Vite/HMR、Pinia/VueRoute DOM、Wiki PathBase，以及从 NuGet 发布到干净目录的 SPA/SSR 和 hydration。跨平台、覆盖率与全仓库门禁仍须按迁移方案完成，不能据此扩大支持声明。

@@ -3,7 +3,7 @@
 Jolt builds Vue components authored in C# with `.jazor`. Install the published tool and run it from a Jolt project folder. [Authoring guide](../../docs/03-guides/jolt-authoring.md)
 
 ```sh
-dotnet tool install --global Jazor.Jolt
+dotnet tool install --global Jazor.Jolt --version 2.7.5
 jolt dev . --port 15658
 ```
 
