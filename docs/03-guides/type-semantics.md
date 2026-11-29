@@ -41,6 +41,12 @@ var options = new JsOptions("release");
 
 类型已知时，可以直接赋值，或用已知成员构造新的 record。需要在运行时区分不同类型的值时，使用普通源码 class。
 
+## 元组与位置模式
+
+如果参数声明为 `(int Left, int Right)`，`value is (1, 2)` 会按位置比较两个元素。可空元组 `(int Left, int Right)?` 也支持这种写法，空值匹配失败。对于声明了 `Deconstruct(out int x, out int y)` 的普通源码类，同一个模式会调用一次该方法，再匹配两个输出。如果输入声明为 `object`，可以显式写出具体类名，例如 `value is Point(1, 2)`。
+
+在 `object` 或仅受 `ITuple` 约束的输入上，`value is (1, 2)` 需要在运行时查询元组长度并按索引读取元素。Jazor 的元组使用编译期已知的字段，编译器会在该位置模式上报告缺少 `ITuple` 协议。需要匹配元组时，请在匹配处保留元组参数类型。
+
 ## 宿主标注
 
 | 标注 | 职责 |

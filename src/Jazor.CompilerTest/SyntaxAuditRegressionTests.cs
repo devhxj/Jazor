@@ -11,6 +11,63 @@ namespace Jazor.CompilerTest;
 public sealed class SyntaxAuditRegressionTests
 {
     [TestMethod]
+    [DataRow("Match(object value)", "(1, 2)")]
+    [DataRow("Match(object value)", "()")]
+    [DataRow("Match(System.Runtime.CompilerServices.ITuple value)", "(1, 2)")]
+    [DataRow("Match<T>(T value) where T : System.Runtime.CompilerServices.ITuple", "(1, 2)")]
+    public async Task RuntimeTuplePattern_ReportsAuthoredPattern(string signature, string pattern)
+    {
+        var error = await Assert.ThrowsExactlyAsync<OperationTransformationException>(() =>
+            Compile($"public static class M {{ public static bool {signature} => value is {pattern}; }}"));
+        Assert.AreEqual(OperationKind.RecursivePattern, error.Kind);
+        Assert.AreEqual("syntax-audit.cs", error.SourceLocation.SourceTree!.FilePath);
+        Assert.AreEqual(pattern, error.SourceLocation.SourceTree.GetText().ToString(error.SourceLocation.SourceSpan));
+        Assert.Contains("System.Runtime.CompilerServices.ITuple", error.Message);
+        Assert.Contains("Deconstruct", error.Message);
+    }
+
+    [TestMethod]
+    public async Task BoxedPositionalPattern_ReportsExplicitTupleTypeAtPattern()
+    {
+        const string pattern = "System.ValueTuple<int, int>(1, 2)";
+        var error = await Assert.ThrowsExactlyAsync<OperationTransformationException>(() =>
+            Compile($"public static class M {{ public static bool Match(object value) => value is {pattern}; }}"));
+        Assert.AreEqual(pattern, error.SourceLocation.SourceTree!.GetText().ToString(error.SourceLocation.SourceSpan));
+        Assert.Contains("tuple-typed value", error.Message);
+    }
+
+    [TestMethod]
+    public Task BoundPositionalPatterns_EvaluateTupleAndDeconstructInputsInOrder()
+        => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(90, """
+            public static class M
+            {
+                private static int trace;
+                private static void Mark(int step) { trace = trace * 10 + step; }
+                private static (int Left, int Right) ReadTuple() { Mark(1); return (2, 3); }
+                private static Point ReadPoint() { Mark(2); return new Point(); }
+                public class Point
+                {
+                    public void Deconstruct(out int x, out int y) { Mark(3); x = 2; y = 3; }
+                    public int Value { get { Mark(4); return 5; } }
+                }
+                private static bool MatchNullable((int Left, int Right)? value) => value is (2, 3);
+                private static bool MatchPoint<T>(T value) where T : Point => value is (2, 3);
+                private static bool MatchObject(object value) => value is Point(2, 3);
+                public static bool Run()
+                {
+                    var tuple = ReadTuple();
+                    if (tuple is not System.ValueTuple<int, int>(2, 3) || !MatchNullable(tuple) || MatchNullable(null)) return false;
+                    if (ReadPoint() is not (2, 3) { Value: 5 } || trace != 1234) return false;
+                    trace = 0;
+                    if (ReadPoint() is (0, 3) { Value: 5 } || trace != 23) return false;
+                    trace = 0;
+                    return MatchPoint(ReadPoint()) && trace == 23 &&
+                        !MatchObject(tuple) && MatchObject(ReadPoint()) && trace == 2323;
+                }
+            }
+            """, null, Expected: "true"));
+
+    [TestMethod]
     public void IntegralBoundaries_MatchClrResultsAndExceptions()
         => NumericAuditOracle.AssertBoundaries();
 

@@ -323,6 +323,24 @@ public partial class SemanticWalker
 	/// <returns>JavaScript组合条件表达式（使用&amp;&amp;连接所有条件）</returns>
 	public override Node? VisitRecursivePattern(IRecursivePatternOperation operation, SenseArgument argument)
 	{
+		// Roslyn binds the runtime positional protocol to the ITuple type itself,
+		// including for an empty () pattern and a type parameter constrained to ITuple.
+		if (operation.DeconstructSymbol is INamedTypeSymbol)
+			return HandleTransformationFailure<Node>(operation,
+				$"Positional pattern on '{operation.InputType.ToDisplayString(Format.NameFormat)}' relies on the runtime 'System.Runtime.CompilerServices.ITuple' protocol, which erased tuples do not provide. Match against a tuple-typed value or a type exposing a Deconstruct method instead.");
+
+		var positionalType = operation.MatchedType as INamedTypeSymbol;
+		if (operation.MatchedType.IsTupleType)
+		{
+			// Tuple element names belong to the input's emitted slots, while Roslyn's
+			// identity conversion also recognizes the unnamed ValueTuple spelling.
+			positionalType = UnwrapNullableValueType(operation.InputType) as INamedTypeSymbol;
+			if (positionalType?.IsTupleType != true ||
+				!((CSharpCompilation)operation.SemanticModel!.Compilation).ClassifyConversion(positionalType, operation.MatchedType).IsIdentity)
+				return HandleTransformationFailure<Node>(operation,
+					"A runtime tuple type check cannot recover the CLR identity of an erased tuple. Match against a statically tuple-typed value instead.");
+		}
+
 		var conditions = new List<Expression>();
 		var targetExpr = GetPatternRefrence(operation, argument);
 		var patternArgument = argument;
@@ -344,10 +362,23 @@ public partial class SemanticWalker
 			conditions.Add(typeCheck);
 		}
 
-		// 属性子模式（命名属性，如 { Name: "John" }）
-		if (operation.PropertySubpatterns.Length > 0)
+		// Test for null before accessing tuple/record slots or invoking Deconstruct.
+		if (operation.PropertySubpatterns.Length > 0 ||
+			operation.DeconstructionSubpatterns.Length > 0 &&
+			(knownStructuralType && operation.InputType.IsReferenceType || IsNullableType(operation.InputType)))
 		{
 			conditions.Add(new NonLogicalBinaryExpression(Operator.Inequality, targetExpr, Null));
+		}
+
+		// C# deconstructs and matches the positional arguments before reading
+		// properties in a combined pattern. A failed position short-circuits the getters.
+		if (operation.DeconstructionSubpatterns.Length > 0)
+		{
+			ProcessPositionalSubpatterns(operation, positionalType, targetExpr, conditions, patternArgument);
+		}
+
+		if (operation.PropertySubpatterns.Length > 0)
+		{
 			var canCheckPropertyExistence = CanUseInOperatorForPropertyExistenceCheck(
 				operation.MatchedType ?? operation.InputType);
 
@@ -370,19 +401,6 @@ public partial class SemanticWalker
 
 				conditions.Add(right);
 			}
-		}
-
-		// 位置式解构子模式（如 (int x, string y) 或 Person("John", 18)）
-		if (operation.DeconstructionSubpatterns.Length > 0)
-		{
-			if (knownStructuralType && operation.PropertySubpatterns.Length == 0 &&
-				(operation.InputType.IsReferenceType || IsNullableType(operation.InputType)))
-				conditions.Add(new NonLogicalBinaryExpression(Operator.Inequality, targetExpr, Null));
-
-			// Positional record members come from the matched record, including when
-			// the input is a nullable record struct.
-			var positionalType = knownStructuralType ? operation.MatchedType : operation.InputType;
-			ProcessPositionalSubpatterns(operation, (INamedTypeSymbol)positionalType!, targetExpr, conditions, patternArgument);
 		}
 
 		if (conditions.Count == 0)
@@ -1879,26 +1897,13 @@ public partial class SemanticWalker
 	/// </summary>
 	private void ProcessPositionalSubpatterns(
 		IRecursivePatternOperation operation,
-		INamedTypeSymbol namedType,
+		INamedTypeSymbol? positionalType,
 		Expression targetExpr,
 		List<Expression> conditions,
 		SenseArgument argument)
 	{
 		Identifier? deconstructResultId = null;
-		if (!namedType.IsTupleType && !IsStructuralType(namedType) && operation.DeconstructSymbol is not IMethodSymbol)
-		{
-			// Roslyn 对 ITuple 位置模式（例如 object 上的 `is (int, int)`）不绑定 Deconstruct 方法，
-			// DeconstructSymbol 报告的是 ITuple 类型本身。擦除后的元组只是普通对象字面量，
-			// 没有 ITuple 的 Length/索引器运行时协议，无法在此判别元数，因此显式失败。
-			HandleTransformationFailure<Node>(
-				operation,
-				$"Positional pattern on '{namedType.OriginalDefinition.ToDisplayString(Format.NameFormat)}' relies on the runtime 'System.Runtime.CompilerServices.ITuple' protocol, which erased tuples do not provide. Match against a tuple-typed value or a type exposing a Deconstruct method instead.");
-			return;
-		}
-
-		if (!namedType.IsTupleType &&
-			!IsStructuralType(namedType) &&
-			operation.DeconstructSymbol is IMethodSymbol deconstructMethod)
+		if (operation.DeconstructSymbol is IMethodSymbol deconstructMethod && !IsStructuralType(positionalType))
 		{
 			deconstructResultId = new Identifier(AllocateUniqueName(operation, argument, LoweringSite.DeconstructResult()));
 			argument.AddVarDeclarator(new VariableDeclarator(deconstructResultId, null), _recursionDepth);
@@ -1936,7 +1941,7 @@ public partial class SemanticWalker
 					new NumericLiteral(i, i.ToString(System.Globalization.CultureInfo.InvariantCulture)),
 					computed: true,
 					optional: false)
-				: GetPositionalPropertyExpression(operation, namedType, targetExpr, i);
+				: GetPositionalPropertyExpression(operation, positionalType!, targetExpr, i);
 
 			// 处理子模式，传递 propertyExpr 作为 PatternInput
 			var subpatternArg = argument.WithPatternInput(propertyExpr);
@@ -1970,7 +1975,7 @@ public partial class SemanticWalker
 		if (namedType.IsTupleType)
 		{
 			// 元组类型同样遵循统一的 runtime naming 规则，而不是直接透传 CLR 成员名。
-			propertyName = Util.GetConfigOrSymbolName(namedType.TupleElements[index]);
+			propertyName = GetTupleRuntimeFieldName(namedType.TupleElements[index]);
 		}
 		else
 		{
