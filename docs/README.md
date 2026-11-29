@@ -32,5 +32,6 @@ dotnet watch --project samples/Jolt.AspNetCore/Jolt.AspNetCore.csproj --launch-p
 | 确认某种 C# 写法能否在浏览器运行 | [C# 类型语义](./03-guides/type-semantics.md) · [支持范围](./04-roadmap/current-status.md) |
 | 理解实现或参与维护 | [系统概览](./01-overview/README.md) · [架构](./02-architecture/README.md) · [开发与测试](./03-guides/development-and-testing.md) |
 | 查阅某个版本改了什么 | [更新日志](../CHANGELOG.md) |
+| 了解旧版工具和项目名称的来历 | [项目沿革](./05-history/evolution.md) |
 
 [全部指南](./03-guides/README.md)
