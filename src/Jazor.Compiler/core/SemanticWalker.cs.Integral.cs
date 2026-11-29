@@ -26,8 +26,11 @@ public partial class SemanticWalker
         => new CallExpression(new MemberExpression(new Identifier(owner), new Identifier(name), false, false), NodeList.From(arguments), false);
 
     private static Expression NormalizeIntegral(Expression value, ITypeSymbol type, bool isChecked)
+        => NormalizeIntegral(value, IntegralWidth(type), isChecked);
+
+    private static Expression NormalizeIntegral(Expression value, (int Bits, bool Signed) width, bool isChecked)
     {
-        var (bits, signed) = IntegralWidth(type);
+        var (bits, signed) = width;
         if (isChecked)
         {
             // Evaluate once before checking. Overflow throws before the caller writes back.
@@ -117,6 +120,13 @@ public partial class SemanticWalker
             return BuildValueLiteral(target, operation.ConstantValue.Value);
         if (sourceWidth.Bits == 0 && source.SpecialType is not (SpecialType.System_Single or SpecialType.System_Double))
             return null;
+        return ConvertIntegralValue(value, source, width, operation.IsChecked);
+    }
+
+    private static Expression ConvertIntegralValue(
+        Expression value, ITypeSymbol source, (int Bits, bool Signed) width, bool isChecked)
+    {
+        var sourceWidth = IntegralWidth(source);
         if (source.SpecialType is SpecialType.System_Single or SpecialType.System_Double)
         {
             value = NumericCall("Math", "trunc", value);
@@ -131,20 +141,20 @@ public partial class SemanticWalker
         else if (width.Bits != 64 && sourceWidth.Bits == 64)
         {
             // Check before converting to Number so a BigInt never loses precision first.
-            if (operation.IsChecked)
+            if (isChecked)
             {
-                var checkedBigInt = NormalizeBigIntNarrowing(value, target);
+                var checkedBigInt = NormalizeBigIntNarrowing(value, width);
                 return new CallExpression(new Identifier("Number"), NodeList.From(checkedBigInt), false);
             }
             value = NumericCall("BigInt", width.Signed ? "asIntN" : "asUintN", new NumericLiteral(width.Bits, width.Bits.ToString()), value);
             return new CallExpression(new Identifier("Number"), NodeList.From(value), false);
         }
-        return NormalizeIntegral(value, target, operation.IsChecked);
+        return NormalizeIntegral(value, width, isChecked);
     }
 
-    private static Expression NormalizeBigIntNarrowing(Expression value, ITypeSymbol target)
+    private static Expression NormalizeBigIntNarrowing(Expression value, (int Bits, bool Signed) width)
     {
-        var (bits, signed) = IntegralWidth(target);
+        var (bits, signed) = width;
         var parameter = new Identifier("$narrow");
         var minimum = signed ? -(BigInteger.One << (bits - 1)) : BigInteger.Zero;
         var maximum = (BigInteger.One << (signed ? bits - 1 : bits)) - 1;

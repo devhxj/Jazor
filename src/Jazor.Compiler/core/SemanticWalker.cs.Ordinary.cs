@@ -604,6 +604,29 @@ public partial class SemanticWalker
 			var targetIsChar = operation.Type.SpecialType == SpecialType.System_Char;
 			var operandIsChar = operation.Operand.Type.SpecialType == SpecialType.System_Char;
 
+			// Roslyn represents lifted numeric casts as nullable conversions and leaves
+			// IsChecked unset. Reject the missing nullable protocol before erasing the cast.
+			if (operation.Conversion.IsNullable &&
+				UnwrapNullableValueType(operation.Type).SpecialType == SpecialType.System_Char &&
+				UnwrapNullableValueType(operation.Operand.Type).SpecialType != SpecialType.System_Char)
+			{
+				return HandleTransformationFailure<Node>(operation,
+					$"Nullable numeric conversion from '{operation.Operand.Type.ToDisplayString()}' to '{operation.Type.ToDisplayString()}' is not supported. Handle null explicitly and convert the numeric value to char.");
+			}
+
+			if (targetIsChar && operation.IsChecked &&
+				(operation.Conversion.IsNumeric || operation.Operand.Type.TypeKind == TypeKind.Enum ||
+				 operandType.Mapper is TypeMapper.Number or TypeMapper.BigInt))
+			{
+				var source = operation.Operand.Type;
+				var hasNumericCarrier = operandType.Mapper is TypeMapper.Number or TypeMapper.BigInt;
+				var isSupported = IntegralWidth(source).Bits != 0 ||
+					source.SpecialType is SpecialType.System_Single or SpecialType.System_Double;
+				if (!hasNumericCarrier || !isSupported)
+					return HandleTransformationFailure<Node>(operation,
+						$"Checked conversion from '{source.ToDisplayString()}' to char is not supported. Use a fixed-width integral, float, or double operand.");
+			}
+
 			if (operandIsChar && targetType.Mapper is TypeMapper.Number or TypeMapper.BigInt)
 			{
 				var codeUnit = new CallExpression(
@@ -617,20 +640,14 @@ public partial class SemanticWalker
 
 			if (targetIsChar && operandType.Mapper is TypeMapper.Number or TypeMapper.BigInt)
 			{
-				if (operation.IsChecked)
-				{
-					return HandleTransformationFailure<Node>(
-						operation,
-						"Checked numeric-to-char conversion is not supported because JavaScript String.fromCharCode applies unchecked UInt16 coercion.");
-				}
-
-				var codeUnit = operandType.Mapper == TypeMapper.BigInt
-					? new CallExpression(new Identifier("Number"), NodeList.From(expr), optional: false)
-					: expr;
-				return new CallExpression(
-					new MemberExpression(new Identifier("String"), new Identifier("fromCharCode"), computed: false, optional: false),
-					NodeList.From(codeUnit),
-					optional: false);
+				// fromCharCode already wraps Number inputs. Checked casts must validate the
+				// UTF-16 range, and BigInt must narrow before Number can lose its low bits.
+				var codeUnit = expr;
+				if (operation.IsChecked || IntegralWidth(operation.Operand.Type).Bits == 64)
+					codeUnit = ConvertIntegralValue(expr, operation.Operand.Type, (16, false), operation.IsChecked);
+				else if (operandType.Mapper == TypeMapper.BigInt)
+					codeUnit = new CallExpression(new Identifier("Number"), NodeList.From(expr), optional: false);
+				return NumericCall("String", "fromCharCode", codeUnit);
 			}
 
 			// Number → BigInt: (long)1 → BigInt(1)

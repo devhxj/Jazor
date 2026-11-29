@@ -61,6 +61,21 @@ internal static class NumericAuditOracle
         "ulong a=uint.MaxValue; var result=checked((uint)a);",
         "int a=-1; var result=checked((ulong)a);",
         "int a=uint.MaxValue.GetHashCode(); var result=(ulong)a;",
+        "int a=-1; var result=checked((char)a);",
+        "int a=0; var result=checked((char)a);",
+        "uint a=65535; var result=checked((char)a);",
+        "int a=65536; var result=checked((char)a);",
+        "double a=-0.75; var result=checked((char)a);",
+        "double a=65535.75; var result=checked((char)a);",
+        "float a=65536f; var result=checked((char)a);",
+        "double a=double.NaN; var result=checked((char)a);",
+        "double a=double.NegativeInfinity; var result=checked((char)a);",
+        "long a=-1; var result=checked((char)a);",
+        "ulong a=65535; var result=checked((char)a);",
+        "ulong a=ulong.MaxValue; var result=checked((char)a);",
+        "ulong a=ulong.MaxValue; var result=unchecked((char)a);",
+        "int calls=0; int Read(){calls++;return 65;} var value=checked((char)Read()); var result=$\"{value}:{calls}\";",
+        "int calls=0; int Read(int id,int value){calls=calls*10+id;return value;} void Save(char first,char second,char third){} try { Save(checked((char)Read(1,65)),checked((char)Read(2,65536)),checked((char)Read(3,67))); } catch { } var result=calls;",
     ];
 
     public static void AssertBoundaries()

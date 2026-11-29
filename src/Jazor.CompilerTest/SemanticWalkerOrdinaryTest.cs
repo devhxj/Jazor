@@ -3842,13 +3842,13 @@ public sealed class SemanticWalkerOrdinaryTest
 
     AssertScriptEqual("""
 {
-  let value = String.fromCharCode(Number(codeUnit));
+  let value = String.fromCharCode(Number(BigInt.asUintN(16, codeUnit)));
 }
 """, script);
   }
 
   [TestMethod]
-  public void Visit_Conversion_CheckedNumericToChar_ReportsUnsupportedCoercion()
+  public void Visit_Conversion_CheckedNumericToChar_ChecksCodeUnitBeforeConstructingString()
   {
     var block = GetBlockOperation("""
             class TestClass
@@ -3861,10 +3861,46 @@ public sealed class SemanticWalkerOrdinaryTest
             """);
 
     var walker = new SemanticWalker(true);
+    var script = walker.Visit(block, new())?.ToKnRECMAScript();
+    AssertScriptEqual("""
+{
+  let value = String.fromCharCode(($integer => {
+    if ($integer < 0 || $integer > 65535)
+      throw new Error("OverflowException");
+    return $integer;
+  })(codeUnit));
+}
+""", script);
+  }
+
+  [TestMethod]
+  [DataRow("int?", "char", "checked")]
+  [DataRow("int", "char?", "checked")]
+  [DataRow("int?", "char?", "checked")]
+  [DataRow("int?", "char?", "unchecked")]
+  [DataRow("nint", "char", "checked")]
+  [DataRow("nuint", "char", "checked")]
+  [DataRow("decimal", "char", "checked")]
+  public void Visit_Conversion_NumericToChar_UnsupportedSourceOrTarget_ReportsCastLocation(
+    string sourceType, string targetType, string overflowContext)
+  {
+    var cast = $"({targetType})codeUnit";
+    var block = GetBlockOperation($$"""
+            class TestClass
+            {
+                void TestMethod({{sourceType}} codeUnit)
+                {
+                    var value = {{overflowContext}}({{cast}});
+                }
+            }
+            """);
+
+    var walker = new SemanticWalker(true);
     var exception = Assert.Throws<OperationTransformationException>(() => walker.Visit(block, new()));
 
     Assert.AreEqual(OperationKind.Conversion, exception.Kind);
-    StringAssert.Contains(exception.Message ?? string.Empty, "Checked numeric-to-char conversion is not supported");
+    Assert.IsTrue(exception.SourceLocation.IsInSource);
+    Assert.AreEqual(cast, exception.SourceLocation.SourceTree!.GetText().ToString(exception.SourceLocation.SourceSpan));
   }
 
   #endregion

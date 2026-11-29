@@ -148,7 +148,7 @@ internal static class NumericConversionScenarioCatalog
         if (target == ConversionCarrier.Char)
         {
             return source == ConversionCarrier.BigInt
-                ? "String.fromCharCode(Number(source))"
+                ? "String.fromCharCode(Number(BigInt.asUintN(16, source)))"
                 : "String.fromCharCode(source)";
         }
 

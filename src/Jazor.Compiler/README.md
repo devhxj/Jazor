@@ -22,6 +22,7 @@
 - interface 只作为编译期契约，不发射 runtime declaration；enum、tuple、record、`ref/out` 等按照各自已实现的擦除或协议语义处理。
 - temp 名、import alias、helper 名、声明排序和 source-origin 锚点都是长期输出契约。
 - 内建整数算术遵守声明位宽：除法向零截断，零除和有符号除法溢出抛错，`checked` 检查范围，`unchecked` 回绕；显式整数转换、复合赋值和更新复用同一数值规则。浮点到整数先截断，非有限值转换显式抛错；这不扩展 decimal、Int128 或完整 CLR 异常类型体系。
+- `checked((char)value)` 支持定宽整数、`float` 和 `double`。浮点数先向零截断，结果必须在 `0` 到 `65535` 之间。非有限值或越界值触发溢出。`long` 和 `ulong` 在 BigInt 上检查范围，`unchecked` 转换则取低 16 位。涉及可空数值或 `char?` 的数值转换请显式处理空值，对非空数值转换到 `char`。
 - 长度分配数组和未初始化模块字段生成类型对应默认值；多维数组的维度只求值一次，结构化元素默认值独立创建。普通模块先为存储赋默认值，再执行会读取模块状态的非恒定初始化表达式。
 - 含 `return`、`await`、`yield` 或跨循环转移的模式 switch 保留原函数控制流；case 测试用到的绑定先在 switch 外层作用域声明。
 - `dynamic` 运算/转换、表达式树、指针/fixed、持久 ref 别名/ref 返回、不能证明位置不同的多 ref/out 调用、多播委托、泛型类静态存储、静态抽象/默认接口协议、自定义枚举器和 awaiter 不会静默降为不同的 JS 行为。数值装箱类型判定仅在 CLR 类型可证明时折叠，否则明确拒绝。
