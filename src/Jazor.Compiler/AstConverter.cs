@@ -1488,6 +1488,12 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
     {
         cancellationToken.ThrowIfCancellationRequested();
 
+        // 终结器属于实例生命周期，即使宿主筛掉该成员，这个类型的 CLR 语义仍无法保留。
+        var finalizer = symbol.GetMembers().OfType<IMethodSymbol>()
+            .FirstOrDefault(static method => method.MethodKind == MethodKind.Destructor);
+        if (finalizer is not null)
+            ValidateSourceCallable(finalizer);
+
         ValidateRuntimeClassJavaScriptNameScope(symbol);
 
         var nodes = new List<Node>();
@@ -2729,6 +2735,14 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
 
     private static void ValidateSourceCallable(IMethodSymbol symbol, bool hasHostImplementation = false)
     {
+        if (symbol.MethodKind == MethodKind.Destructor)
+        {
+            var declaration = symbol.DeclaringSyntaxReferences.FirstOrDefault();
+            throw new SymbolTransformationException(symbol.Kind,
+                "CLR finalizers cannot be lowered to JavaScript. Use IDisposable with using or call an explicit lifecycle cleanup method.",
+                declaration is null ? Location.None : Location.Create(declaration.SyntaxTree, declaration.Span));
+        }
+
         if (symbol.ReturnsByRef || symbol.ReturnsByRefReadonly)
             throw new SyntaxNodeTransformationException(Microsoft.CodeAnalysis.CSharp.SyntaxKind.RefExpression,
                 "Source ref returns require a storage-location protocol; a JavaScript value return cannot preserve the writable reference.", symbol.Locations[0]);

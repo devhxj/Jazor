@@ -25,6 +25,7 @@
 - 编译器会在 `[InlineArray]` 的索引、复制、初始化和转换处报告缺少的 CLR 存储语义。`sizeof` 直接采用 C# 编译期确定的字节数，无法确定时会指出具体类型。by @codex
 - 修复 `object` 上的 record 模式可能误匹配另一个同形类型的问题。对静态类型已知的可空 record 使用位置模式时，空值现在会匹配失败。by @codex
 - 可空元组可以直接用位置模式匹配。依赖运行时 `ITuple` 的模式会标出源码位置，包括泛型约束和空位置模式 `()`。位置与属性组合使用时，先匹配解构输出，位置匹配失败时跳过属性读取。by @codex
+- 类声明了 CLR 终结器（`~C()`）时，编译器现在标出终结器的源码位置，并提示如何用 `using` 或显式方法清理资源。by @codex
 
 Improvements
 
@@ -43,6 +44,7 @@ Bug Fixes
 - Diagnostics for `[InlineArray]` identify the unsupported storage operation at the index, copy, initialization, or conversion. `sizeof` emits the C# compile-time byte count and identifies the type when that count is unavailable. by @codex
 - Fixed record patterns on `object` that could match a different type with the same properties. Positional patterns on a statically typed nullable record now reject null before reading its members. by @codex
 - Positional patterns support nullable tuples and report the source location when a match requires runtime `ITuple`, including constrained generic inputs and the empty `()` pattern. Combined patterns match deconstruction outputs first and skip property getters when a position fails. by @codex
+- When a class declares a CLR finalizer (`~C()`), the compiler points to the declaration and explains how to clean up with `using` or an explicit method call. by @codex
 
 ## 2026-11-28
 
