@@ -10,6 +10,28 @@ namespace Jazor.EmitTest;
 public sealed class StructuralInitializerAnalyzerTests
 {
     [TestMethod]
+    public async Task Analyze_RecordEquality_AcceptsExactScalarsAndReportsOpenOperands()
+    {
+        var diagnostic = await GetSingleDiagnostic("""
+            using ECMAScript;
+            [ECMAScriptModule("values.mjs")]
+            public static class Values
+            {
+                public record Open(int Value);
+                public sealed record Scalar(string? Text, double Number);
+                public static bool Run(Scalar left, Scalar right) =>
+                    left == right && left != null && left.Equals(right) && new Open(1) == new Open(1);
+                public static bool Unproved(Open left, Open right) => left == right;
+            }
+            """);
+        Assert.AreEqual("JAZOR001", diagnostic.Id);
+        Assert.Contains("Open.operator ==", diagnostic.GetMessage());
+        Assert.AreEqual("left == right", diagnostic.Location.SourceTree!.GetText().ToString(diagnostic.Location.SourceSpan));
+        Assert.Contains("Unproved", diagnostic.Location.SourceTree.GetText().Lines[
+            diagnostic.Location.GetLineSpan().StartLinePosition.Line].ToString());
+    }
+
+    [TestMethod]
     public async Task Analyze_RecordStaticFields_ReportsOnlyRuntimeStorage()
     {
         var diagnostic = await GetSingleDiagnostic("""

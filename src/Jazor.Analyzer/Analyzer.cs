@@ -775,6 +775,8 @@ public partial class Analyzer : DiagnosticAnalyzer
 			case OperationKind.Invocation:
 				{
 					var invocation = (IInvocationOperation)ctx.Operation;
+					if (StructuralRecordEquality.Bind(invocation) is not null)
+						return;
 					if (ReportStructuralRecordRuntimeSemanticUse(ctx, invocation.TargetMethod))
 						return;
 					foreach (var argument in invocation.Arguments)
@@ -836,6 +838,8 @@ public partial class Analyzer : DiagnosticAnalyzer
 				break;
 			case OperationKind.BinaryOperator:
 				var binary = (IBinaryOperation)ctx.Operation;
+				if (StructuralRecordEquality.Bind(binary) is not null)
+					break;
 				if (EventLowering.IsDelegateComposition(binary.OperatorKind, binary.Type))
 					break;
 				if (EventLowering.IsEventOrDelegateBinaryOperation(binary))

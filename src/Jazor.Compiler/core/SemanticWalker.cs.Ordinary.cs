@@ -933,6 +933,9 @@ public partial class SemanticWalker
 	/// <returns>Acornima的ESTree的Node</returns>
 	public override Node? VisitBinaryOperator(IBinaryOperation operation, SenseArgument argument)
 	{
+		if (StructuralRecordEquality.Bind(operation) is { } equality)
+			return BuildStructuralRecordEquality(operation, equality, argument);
+
 		if (EventLowering.IsDelegateComposition(operation.OperatorKind, operation.Type))
 			return WithOriginIfMissing(EventDelegateProtocol.Combine(operation.OperatorKind == BinaryOperatorKind.Add,
 				BuildEventDelegateValue(operation.LeftOperand, argument), BuildEventDelegateValue(operation.RightOperand, argument)), operation);

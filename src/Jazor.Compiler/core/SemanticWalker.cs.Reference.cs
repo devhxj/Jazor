@@ -2904,6 +2904,9 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 
 	private Node LowerInvocation(IInvocationOperation operation, SenseArgument argument, HandlerDependencies? dependencies)
 	{
+		if (StructuralRecordEquality.Bind(operation) is { } equality)
+			return BuildStructuralRecordEquality(operation, equality, argument);
+
 		// 处理方法调用的实例对象
 		var instance = Translate<Expression>(operation.Instance, argument, null);
 		if (instance is not null && dependencies?.Receiver is { } receiver)

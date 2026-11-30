@@ -11,6 +11,81 @@ namespace Jazor.CompilerTest;
 public sealed class StructuralRecordBoundaryTests
 {
     [TestMethod]
+    public async Task Convert_RecordEquality_ScalarPositionalValuesPreserveCSharpSemantics()
+    {
+        var converter = CreateConverter("""
+            public record Open(int Value);
+            public sealed record Scalar(string? Text, double Value);
+            private static int trace;
+            private static Scalar? Read(int digit, Scalar? value)
+            {
+                trace = trace * 10 + digit;
+                return value;
+            }
+
+            public static bool Run()
+            {
+                trace = 0;
+                var left = new Scalar(null, double.NaN);
+                string? nothing = null;
+                var right = new Scalar(nothing, double.NaN);
+                if (Read(1, left) != Read(2, right) || !left.Equals(right) || left.Equals(null)
+                    || new Open(1) != new Open(1) || new Open(1) == new Open(2)
+                    || new Scalar("same", -0.0) != new Scalar("same", 0.0)
+                    || (Scalar?)null != null || left == null || trace != 12)
+                    return false;
+
+                try
+                {
+                    Read(3, null)!.Equals(Read(4, right));
+                    return false;
+                }
+                catch
+                {
+                    return trace == 1234;
+                }
+            }
+            """);
+        var module = await converter.Convert();
+        Assert.IsNotNull(module);
+        var root = RepositoryTemp.CreateDirectory("jazor-record-equality-");
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(root, "artifact.mjs"), module.ToKnRECMAScript());
+            var path = Path.Combine(root, "run.mjs");
+            await File.WriteAllTextAsync(path, """
+                import { Run } from './artifact.mjs';
+                globalThis.__jazorTest('scalar record equality', () => {
+                    if (Run() !== true) throw Error('record comparison diverged');
+                });
+                """);
+            await Jazor.NodeHost.NodeModuleRunner.RunAsync(root, path);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    [DataRow("public record Unsupported(int Value);", "left == right")]
+    [DataRow("public sealed record Unsupported(int Value = 0);", "left == right")]
+    [DataRow("public sealed record Unsupported(int Value) { private int extra; }", "left == right")]
+    [DataRow("public sealed record Unsupported(int Value) { public bool Equals(Unsupported? other) => false; }", "left == right")]
+    [DataRow("public sealed record Unsupported(string toString);", "left == right")]
+    [DataRow("public sealed record Unsupported(int Value) { public bool Equals(Unsupported? other) => false; }", "left.Equals(right)")]
+    public async Task Convert_RecordEquality_RejectsUnprovedValueSemantics(string declaration, string expression)
+    {
+        var converter = CreateConverter($$"""
+            {{declaration}}
+            public static bool Run(Unsupported left, Unsupported right) => {{expression}};
+            """);
+        var failure = await Assert.ThrowsExactlyAsync<OperationTransformationException>(() => converter.Convert());
+        var location = failure.SourceLocation;
+        Assert.AreEqual(expression, location.SourceTree!.GetText().ToString(location.SourceSpan));
+    }
+
+    [TestMethod]
     public async Task Convert_RecordConstants_UseBoundValuesWithoutRunningStaticInitialization()
     {
         var converter = CreateConverter("""
@@ -131,9 +206,6 @@ public sealed class StructuralRecordBoundaryTests
     [DataRow("System.Func<object, bool>", "((object)row).Equals", "Equals", DisplayName = "Bound boxed receiver")]
     [DataRow("System.Func<Row, Row, bool>", "object.Equals", "Equals", DisplayName = "Object equality bound to record parameters")]
     [DataRow("bool", "((System.IEquatable<Row>)row).Equals(row)", "Equals", DisplayName = "Generated record equality through interface")]
-    [DataRow("bool", "row.Equals(row)", "Equals", DisplayName = "Generated record equality")]
-    [DataRow("bool", "new Row(1) == new Row(1)", "operator ==", DisplayName = "Independent objects with equal data")]
-    [DataRow("bool", "row != null", "operator !=", DisplayName = "Comparison against null")]
     [DataRow("bool", "new Nested(row) == new Nested(row)", "operator ==", DisplayName = "Nested record fields")]
     [DataRow("bool", "parent != derived", "operator !=", DisplayName = "Base and derived record equality")]
     public async Task Convert_RecordEquality_ReportsAuthoredUse(string resultType, string expression, string member)

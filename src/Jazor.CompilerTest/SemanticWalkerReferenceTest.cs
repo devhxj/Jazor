@@ -4961,7 +4961,7 @@ public sealed class SemanticWalkerReferenceTest
 	}
 
 	[TestMethod]
-	public void Visit_RecordNestedInECMAScriptModule_EqualityOperator_Throws()
+	public void Visit_OpenRecordNestedInECMAScriptModule_EqualityOperator_Throws()
 	{
 		var block = GetBlockOperation(@"
             [ECMAScriptModule]
@@ -4972,7 +4972,7 @@ public sealed class SemanticWalkerReferenceTest
                     var same = left == right;
                 }
 
-                public sealed record PersonProps(string Name);
+                public record PersonProps(string Name);
             }
         ");
 
