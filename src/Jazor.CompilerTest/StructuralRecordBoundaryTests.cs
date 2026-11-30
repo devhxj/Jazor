@@ -11,6 +11,83 @@ namespace Jazor.CompilerTest;
 public sealed class StructuralRecordBoundaryTests
 {
     [TestMethod]
+    public async Task Convert_RecordConstants_UseBoundValuesWithoutRunningStaticInitialization()
+    {
+        var converter = CreateConverter("""
+            private static int initializations;
+            public sealed record Limits<T>(int Value)
+            {
+                public const int Step = 2 + 3;
+                public const string? Missing = null;
+                static Limits() => ++initializations;
+            }
+            public readonly record struct Wide { public const long Limit = 9007199254740993L; }
+            public static Row First() => new Row(Limits<int>.Step);
+            public static int Second() => Limits<string>.Step + initializations;
+            public static string? Missing() => Limits<int>.Missing;
+            public static long Maximum() => Wide.Limit;
+            """);
+        var script = (await converter.Convert())!.ToKnRECMAScript();
+        await RunScriptAsync(script, """
+            import { First, Second, Missing, Maximum } from './app.mjs';
+            import assert from 'node:assert/strict';
+            globalThis.__jazorTest('record constant consumers', () => {
+                assert.deepEqual(First(), { Value: 5 });
+                assert.equal(Second(), 5);
+                assert.equal(Missing(), null);
+                assert.equal(Maximum(), 9007199254740993n);
+            });
+            """);
+    }
+
+    [TestMethod]
+    public async Task Convert_MetadataRecordConstant_EmbedsValueFromReferenceAssembly()
+    {
+        var library = CSharpCompilation.Create("RecordConstants",
+            [CSharpSyntaxTree.ParseText("""
+                public sealed record Settings { public const string Mode = "from metadata"; }
+                """, TestMetadataReferences.PreviewParseOptions)], TestMetadataReferences.Net11,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = library.Emit(image, options: new EmitOptions(metadataOnly: true, includePrivateMembers: false));
+        Assert.IsTrue(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        var converter = CreateConverter("public static string Run() => Settings.Mode;",
+            MetadataReference.CreateFromImage(image.ToArray()));
+        var script = (await converter.Convert())!.ToKnRECMAScript();
+        await RunScriptAsync(script, """
+            import { Run } from './app.mjs';
+            import assert from 'node:assert/strict';
+            globalThis.__jazorTest('reference assembly constant', () => assert.equal(Run(), 'from metadata'));
+            """);
+    }
+
+    [TestMethod]
+    [DataRow("int", "Rules.Count", "Rules.Count", DisplayName = "Mutable static storage")]
+    [DataRow("int", "Rules.Count++", "Rules.Count", DisplayName = "Static update")]
+    [DataRow("int", "Rules.Limit", "Rules.Limit", DisplayName = "Readonly initialized field")]
+    [DataRow("int", "Rules.Version", "Rules.Version", DisplayName = "Static property")]
+    [DataRow("int", "Rules.Read(3)", "Rules.Read(3)", DisplayName = "Recursive helper")]
+    [DataRow("System.Func<int, int>", "Rules.Read", "Rules.Read", DisplayName = "Static method group")]
+    public async Task Convert_RecordStaticRuntimeMember_ReportsAuthoredUse(string returnType, string expression, string expectedSource)
+    {
+        var converter = CreateConverter($$"""
+            public sealed record Rules
+            {
+                public static int Count;
+                public static readonly int Limit = 10;
+                public static int Version => Count + 1;
+                public static int Read(int n) => n == 0 ? Count : 1 + Read(n - 1);
+            }
+            public static {{returnType}} Run() => {{expression}};
+            """);
+        var failure = await Assert.ThrowsExactlyAsync<OperationTransformationException>(() => converter.Convert());
+        Assert.Contains("record", failure.Message);
+        Assert.Contains("module", failure.Message);
+        var location = failure.SourceLocation;
+        Assert.AreEqual(expectedSource, location.SourceTree!.GetText().ToString(location.SourceSpan));
+    }
+
+    [TestMethod]
     [DataRow("System.Func<Row, Row, bool>", "EqualityComparer<Row>.Default.Equals", "Equals", DisplayName = "Bound default equality")]
     [DataRow("System.Func<Row, int>", "comparer.GetHashCode", "GetHashCode", DisplayName = "Bound interface hash")]
     [DataRow("bool", "EqualityComparer<Cell?>.Default.Equals(left, right)", "Equals", DisplayName = "Nullable record struct operands")]

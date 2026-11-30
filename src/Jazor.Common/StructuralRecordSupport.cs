@@ -19,6 +19,10 @@ public static class StructuralRecordSupport
 	public static bool IsStructuralRecordType(ITypeSymbol? typeSymbol)
 		=> typeSymbol is INamedTypeSymbol { IsRecord: true };
 
+	// A const read consumes Roslyn's bound value (which can be null), without a record field at runtime.
+	internal static bool IsRecordConstant(IFieldSymbol field)
+		=> field is { IsConst: true, HasConstantValue: true, ContainingType.IsRecord: true };
+
 	public static bool IsStructuralRecordMember(ISymbol? symbol)
 		=> symbol switch
 		{

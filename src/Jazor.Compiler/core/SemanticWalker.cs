@@ -315,6 +315,12 @@ public sealed partial class SemanticWalker : OperationVisitor<SenseArgument, Nod
             return;
 
         var property = symbol as IPropertySymbol ?? (symbol as IMethodSymbol)?.AssociatedSymbol as IPropertySymbol;
+        var member = property ?? symbol;
+        if (member is { IsStatic: true, ContainingType.IsRecord: true } &&
+            member is IFieldSymbol or IPropertySymbol or IMethodSymbol { MethodKind: MethodKind.Ordinary })
+            HandleTransformationFailure<Node>(operation,
+                $"Static member '{member.ToDisplayString()}' has no runtime implementation on the structural record. Move the member to the module.");
+
         if (property is { IsStatic: false, IsIndexer: false, ContainingType.IsRecord: true })
             HandleTransformationFailure<Node>(operation,
                 $"Structural record property '{property.ToDisplayString()}' cannot be lowered as a data field for {usage}. Use an auto-property, move the computation to a helper, or use a class for accessor behavior.");

@@ -10,6 +10,26 @@ namespace Jazor.EmitTest;
 public sealed class StructuralInitializerAnalyzerTests
 {
     [TestMethod]
+    public async Task Analyze_RecordStaticFields_ReportsOnlyRuntimeStorage()
+    {
+        var diagnostic = await GetSingleDiagnostic("""
+            using ECMAScript;
+            public sealed record Limits
+            {
+                public const int Step = 5;
+                public static readonly int Cached = Step;
+            }
+            [ECMAScriptModule("limits.mjs")]
+            public static class Reader
+            {
+                public static int Read() => Limits.Step + Limits.Cached;
+            }
+            """);
+        Assert.AreEqual("JAZOR001", diagnostic.Id);
+        Assert.AreEqual("Limits.Cached", diagnostic.Location.SourceTree!.GetText().ToString(diagnostic.Location.SourceSpan));
+    }
+
+    [TestMethod]
     [DataRow("System.Func<Row, Row, bool>", "EqualityComparer<Row>.Default.Equals", "EqualityComparer<T>.Equals(T, T)")]
     [DataRow("System.Func<Row, int>", "comparer.GetHashCode", "IEqualityComparer<T>.GetHashCode(T)")]
     [DataRow("bool", "EqualityComparer<Cell?>.Default.Equals(left, right)", "EqualityComparer<T>.Equals(T, T)")]

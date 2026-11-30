@@ -2221,6 +2221,9 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 		if (mapperExpr is not null)
 			return WithOriginIfMissing(mapperExpr, operation);
 
+		if (StructuralRecordSupport.IsRecordConstant(operation.Field))
+			return WithOriginIfMissing(GetFieldName(operation.Field), operation);
+
 		if (string.IsNullOrEmpty(alias) && IsStructuralMember(operation.Field))
 		{
 			alias = GetCurrentModuleDeclaredOrConfigName(operation.Field);

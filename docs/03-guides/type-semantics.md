@@ -43,6 +43,8 @@ var options = new JsOptions("release");
 
 结构化 record 生成 JavaScript 对象字面量。对于声明在 record 上的普通实例方法 `Read`，调用 `row.Read()`、取得方法组 `row.Read` 或用它订阅事件都会在使用处报告诊断。写成 `((IReader)row).Read()` 同样需要执行 record 的方法体。可以将计算放在模块中的静态方法或扩展方法，例如 `public static int Read(this Row row) => row.Value + 1;`。需要通过接口分派实例行为时，使用普通源码 class。
 
+源码 record class 和 record struct 可以声明 `const`。例如 `Limits.Step` 会直接使用编译期常量值，读取时不会触发类型的静态构造函数。引用程序集中的 record class 常量也可这样使用。需要共享的可变字段、`static readonly` 字段、静态属性或递归静态方法时，把它们放在生成模块中，供各调用方使用。
+
 结构化 record 的 `==`、`!=`、默认 `Equals` 和 `GetHashCode` 在使用处报错。这也适用于接收 record 的比较器方法组，以及可空 record struct 的默认比较。判断空值用 `row is null`，判断两个 record class 是否为同一实例用 `object.ReferenceEquals(a, b)`。比较内容时显式比较所需字段。对于字典和集合，选用能标识该数据的标量键，例如 `row.Id`。单独的哈希值可能碰撞，不能充当唯一键。
 
 结构化 record 没有用于类型判别的 JavaScript 构造器。`value is JsOptions`、`value is JsOptions options` 和需要运行时判别的 `value as JsOptions` 会收到诊断。给变量或参数声明 record 类型后，可用 `value is { Title: "release" }` 或 `value is JsOptions("release")` 匹配数据。对于装在 `object` 中的值，写上 `JsOptions` 类型前缀仍然需要运行时类型判别，即使对象恰好有同名属性。

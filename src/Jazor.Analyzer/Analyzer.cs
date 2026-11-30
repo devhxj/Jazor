@@ -844,6 +844,8 @@ public partial class Analyzer : DiagnosticAnalyzer
 
                     CheckType(ctx.ReportDiagnostic, operation.Field.ContainingType, operation.Syntax.GetLocation());
                     CheckType(ctx.ReportDiagnostic, operation.Field.Type, operation.Syntax.GetLocation());
+					if (StructuralRecordSupport.IsRecordConstant(operation.Field))
+						return;
 					if (!Util.IsECMAScriptRecordProxyMember(
 							operation.Field,
 							operation.Instance?.Type ?? operation.Field.ContainingType) &&

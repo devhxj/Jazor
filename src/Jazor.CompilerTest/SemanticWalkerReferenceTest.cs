@@ -4804,7 +4804,7 @@ public sealed class SemanticWalkerReferenceTest
 			_ = walker.Visit(block, new());
 		});
 
-		StringAssert.Contains(exception.Message, "External member");
+		StringAssert.Contains(exception.Message, "structural record");
 		StringAssert.Contains(exception.Message, "PersonProps.Version");
 	}
 
