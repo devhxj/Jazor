@@ -10,6 +10,7 @@
 
 #### 体验优化
 
+- 结构化 record 的索引器和双参数 `Add` 初始化器现在支持运行时字符串和数值键。键和值各求值一次，与普通成员和 spread 保持源码顺序。by @codex
 - 解构声明、赋值和 `foreach` 现在支持 Roslyn 选中的扩展 `Deconstruct`。支持嵌套输出，保留左侧接收者、右侧表达式和属性 setter 的执行顺序。by @codex
 - `foreach (var (x, y) in values)` 现在可以调用普通类的实例 `Deconstruct`。嵌套解构保留调用顺序，每轮创建的闭包能读到当轮的变量。by @codex
 - 源码类的 `this[Range]` 支持读写。列表模式 `[head, .. var rest, tail]` 会把 `1..^1` 交给选中的切片 getter，保留从末尾计数的边界和访问器的副作用。by @codex
@@ -37,6 +38,7 @@
 
 Improvements
 
+- Structural record initializers now accept runtime string and numeric keys through typed indexers and two-argument `Add` methods. Keys and values each run once, in source order with named members and spreads. by @codex
 - Deconstruction declarations, assignments, and `foreach` now call the extension `Deconstruct` selected by Roslyn. Nested outputs preserve the evaluation order of assignment targets, the source expression, and property setters. by @codex
 - `foreach (var (x, y) in values)` now supports instance `Deconstruct` methods on ordinary classes. Nested calls run in order, and closures retain their iteration's values. by @codex
 - Source-defined `this[Range]` indexers support reads and writes. A list pattern such as `[head, .. var rest, tail]` passes `1..^1` to the selected getter, preserving from-end bounds and accessor side effects. by @codex

@@ -22,7 +22,6 @@ namespace Jazor.Compiler;
 public partial class SemanticWalker
 {
 	private const string SpreadAttributeFullName = "ECMAScript.SpreadAttribute";
-	private const string SymbolFullName = "ECMAScript.Symbol";
 
 	/// <summary>
 	/// 构建对象创建表达式
@@ -1201,8 +1200,9 @@ public partial class SemanticWalker
 	{
 		if (operation.ConstantValue is { HasValue: true, Value: string literalKey })
 		{
-			key = CreateObjectPropertyKey(literalKey);
-			computed = false;
+			// In a JS literal only the computed spelling defines "__proto__" as a data property.
+			computed = literalKey == "__proto__";
+			key = computed ? CreateStringLiteral(literalKey) : CreateObjectPropertyKey(literalKey);
 			return true;
 		}
 
@@ -1211,7 +1211,7 @@ public partial class SemanticWalker
 			return true;
 		}
 
-		if (IsObjectLiteralComputedKeyType(keyType))
+		if (Util.IsObjectLiteralKeyType(keyType))
 		{
 			key = TranslateTupleForTarget(operation, keyType, argument);
 			computed = true;
@@ -1237,32 +1237,18 @@ public partial class SemanticWalker
 			return false;
 		}
 
-		if (!TryExtractNumericObjectKeyLiteral(operation, out var literal))
+		// Only Number's host projection erases here. Visiting any other conversion
+		// preserves its behavior or reports an unsupported operator at the authored cast.
+		if (operation is IConversionOperation { OperatorMethod: { Name: "op_Implicit" } method } conversion &&
+			SymbolEqualityComparer.Default.Equals(method.ContainingType, keyType))
+			operation = conversion.Operand;
+
+		if (operation.ConstantValue is not { HasValue: true, Value: not null } constant ||
+			!TryCreateNumericLiteral(constant.Value, out key))
 			return false;
 
-		key = literal;
-		computed = literal is not NumericLiteral;
+		computed = key is not NumericLiteral;
 		return true;
-	}
-
-	private static bool TryExtractNumericObjectKeyLiteral(
-		IOperation operation,
-		out Expression literal)
-	{
-		if (operation.ConstantValue is { HasValue: true, Value: not null } constantValue &&
-			TryCreateNumericLiteral(constantValue.Value, out literal))
-		{
-			return true;
-		}
-
-		if (operation is IConversionOperation conversion &&
-			TryExtractNumericObjectKeyLiteral(conversion.Operand, out literal))
-		{
-			return true;
-		}
-
-		literal = null!;
-		return false;
 	}
 
 	private static bool TryCreateNumericLiteral(
@@ -1293,20 +1279,12 @@ public partial class SemanticWalker
 		return true;
 	}
 
-	private static bool IsObjectLiteralComputedKeyType(ITypeSymbol? keyType)
-		=> keyType is INamedTypeSymbol namedType &&
-		   namedType.OriginalDefinition.ToDisplayString() == SymbolFullName;
-
-	private static bool IsObjectLiteralNumericKeyType(ITypeSymbol? keyType)
-		=> keyType is INamedTypeSymbol namedType &&
-		   namedType.OriginalDefinition.ToDisplayString(Format.NameFormat) == "ECMAScript.Number";
-
 	private void RejectUnsupportedDynamicObjectLiteralKey(IOperation operation, ITypeSymbol? hostType, string usage)
 	{
 		var hostDisplay = hostType?.OriginalDefinition.ToDisplayString(Format.NameFormat) ?? "<unknown>";
 		HandleTransformationFailure<Node>(
 			operation,
-			$"unsupported dynamic object key in {usage} for '{hostDisplay}'. Object-literal host types only support compile-time string literal keys, plus computed Symbol keys when the indexer/Add contract explicitly declares ECMAScript.Symbol.");
+			$"unsupported dynamic object key in {usage} for '{hostDisplay}'. Declare a string, numeric, or ECMAScript.Symbol key parameter on the indexer or Add method.");
 	}
 
 	private string ResolveInitializerAssignmentMemberName(IOperation operation, ISymbol symbol, string usage, ITypeSymbol hostType)
@@ -1599,17 +1577,15 @@ public partial class SemanticWalker
 				var memberReference = (IMemberReferenceOperation)simpleAssignmentOp.Target;
 				orderSymbol = memberReference.Member;
 				var hostType = memberReference.Instance!.Type!;
-				if (expandRecordMembers &&
-					ShouldOmitStaticNullObjectLiteralMember(simpleAssignmentOp.Value, orderSymbol, hostType))
-				{
-					continue;
-				}
+				var omitNull = expandRecordMembers && ShouldOmitStaticNullObjectLiteralMember(simpleAssignmentOp.Value, orderSymbol, hostType);
 
 				if (TryBuildObjectLiteralIndexerProperty(simpleAssignmentOp, argument, out var indexerProperty))
 				{
-					nodes.Add(indexerProperty);
+					AppendKeyedMember(indexerProperty, omitNull);
 					continue;
 				}
+				if (omitNull)
+					continue;
 
 				target = CreateObjectPropertyKey(ResolveInitializerAssignmentMemberName(
 					simpleAssignmentOp,
@@ -1642,16 +1618,9 @@ public partial class SemanticWalker
 				var invocationOp = (IInvocationOperation)initializer;
 				if (TryBuildObjectLiteralAddProperty(invocationOp, argument, out var addProperty))
 				{
-					if (expandRecordMembers && !PropertyPathSelector.IsPathParameter(invocationOp.Arguments[0].Parameter!) &&
-						ShouldOmitStaticNullObjectLiteralMember(
-							invocationOp.Arguments[1].Value,
-							null,
-							invocationOp.Instance!.Type!))
-					{
-						continue;
-					}
-
-					nodes.Add(addProperty);
+					var omitNull = expandRecordMembers && !PropertyPathSelector.IsPathParameter(invocationOp.Arguments[0].Parameter!) &&
+						ShouldOmitStaticNullObjectLiteralMember(invocationOp.Arguments[1].Value, null, invocationOp.Instance!.Type!);
+					AppendKeyedMember(addProperty, omitNull);
 					continue;
 				}
 
@@ -1670,6 +1639,19 @@ public partial class SemanticWalker
 			nodes.Add(new ObjectLiteralNode(prop, GetObjectInitializerMemberName(initializer), orderSymbol));
 		}
 		return nodes;
+
+		void AppendKeyedMember(ObjectLiteralNode member, bool omitNull)
+		{
+			if (!omitNull)
+				nodes.Add(member);
+			else if (member.Node is ObjectProperty { Computed: true, Key: Expression key } && key is not Literal)
+			{
+				// Vue omits statically null entries. Spreading (key, null) keeps the
+				// key's evaluation and exceptions at this position without creating a property.
+				var evaluateKey = new SequenceExpression(NodeList.From<Expression>(key, Null));
+				nodes.Add(new ObjectLiteralNode(new SpreadElement(evaluateKey), string.Empty, null));
+			}
+		}
 	}
 
 	private bool TryBuildObjectLiteralIndexerProperty(
@@ -1709,7 +1691,10 @@ public partial class SemanticWalker
 			computed: computed,
 			shorthand: false,
 			method: false);
-		node = new ObjectLiteralNode(property, GetObjectLiteralNodeName(property), propertyReference.Property);
+		var name = GetObjectLiteralNodeName(property);
+		// An unknown key may override any inferred property, regardless of where the
+		// indexer is declared. Put inferred defaults before this entry.
+		node = new ObjectLiteralNode(property, name, computed && name.Length == 0 ? null : propertyReference.Property);
 		return true;
 	}
 
@@ -1719,7 +1704,7 @@ public partial class SemanticWalker
 		out ObjectLiteralNode node)
 	{
 		node = default;
-		if (!IsObjectLiteralAddInvocation(invocation))
+		if (!Util.IsObjectLiteralAddInitializer(invocation))
 			return false;
 
 		var keyArgument = invocation.Arguments[0];
@@ -1752,36 +1737,6 @@ public partial class SemanticWalker
 			method: false);
 		node = new ObjectLiteralNode(property, GetObjectLiteralNodeName(property), null);
 		return true;
-	}
-
-	private static bool IsObjectLiteralAddInvocation(IInvocationOperation invocation)
-	{
-		var targetMethod = invocation.TargetMethod;
-		if (targetMethod is
-			not
-			{
-				MethodKind: MethodKind.Ordinary,
-				IsStatic: false,
-				Name: "Add"
-			} ||
-			targetMethod.Parameters.Length != 2 ||
-			invocation.Arguments.Length != 2 ||
-			targetMethod.Parameters[0].RefKind != RefKind.None ||
-			targetMethod.Parameters[1].RefKind != RefKind.None)
-		{
-			return false;
-		}
-
-		var keyType = targetMethod.Parameters[0].Type;
-		if (!PropertyPathSelector.IsPathParameter(targetMethod.Parameters[0]) &&
-			keyType.SpecialType != SpecialType.System_String &&
-			!IsObjectLiteralNumericKeyType(keyType) &&
-			!IsObjectLiteralComputedKeyType(keyType))
-		{
-			return false;
-		}
-
-		return IsObjectLiteralHostType(invocation.Instance!.Type!);
 	}
 
 	private void AppendExpandedInitializerMembers(
@@ -1929,6 +1884,7 @@ public partial class SemanticWalker
 		{
 			ObjectProperty
 			{
+				Computed: false,
 				Key: Identifier { Name: var name }
 			} => name,
 			ObjectProperty

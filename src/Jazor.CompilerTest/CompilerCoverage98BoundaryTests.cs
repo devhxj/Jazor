@@ -1291,15 +1291,9 @@ public sealed class CompilerCoverage98BoundaryTests
             }
             """);
         var holder = compilation.GetTypeByMetadataName("Holder")!;
-        var computedKey = GetPrivateStatic(typeof(SemanticWalker), "IsObjectLiteralComputedKeyType", typeof(ITypeSymbol));
-        var numericKey = GetPrivateStatic(typeof(SemanticWalker), "IsObjectLiteralNumericKeyType", typeof(ITypeSymbol));
-        var symbolType = compilation.GetTypeByMetadataName("System.Object")!;
-        Assert.IsFalse((bool)computedKey.Invoke(null, [null])!);
-        Assert.IsFalse((bool)computedKey.Invoke(null, [symbolType])!);
-        Assert.IsFalse((bool)numericKey.Invoke(null, [null])!);
-        Assert.IsFalse((bool)numericKey.Invoke(null, [symbolType])!);
-        Assert.IsTrue((bool)computedKey.Invoke(null, [compilation.GetTypeByMetadataName("ECMAScript.Symbol")!])!);
-        Assert.IsTrue((bool)numericKey.Invoke(null, [compilation.GetTypeByMetadataName("ECMAScript.Number")!])!);
+        Assert.IsFalse(Util.IsObjectLiteralKeyType(compilation.GetSpecialType(SpecialType.System_Object)));
+        Assert.IsTrue(Util.IsObjectLiteralKeyType(compilation.GetTypeByMetadataName("ECMAScript.Symbol")));
+        Assert.IsTrue(Util.IsObjectLiteralKeyType(compilation.GetTypeByMetadataName("ECMAScript.Number")));
 
         var indexType = compilation.GetTypeByMetadataName("System.Index")!;
         var rangeType = compilation.GetTypeByMetadataName("System.Range")!;

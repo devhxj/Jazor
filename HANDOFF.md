@@ -69,8 +69,25 @@ dotnet test src/Jazor.CompilerTest/Jazor.CompilerTest.csproj -c Release --no-bui
 dotnet test src/Jazor.CompilerTest/Jazor.CompilerTest.csproj -c Release --no-build --logger 'trx;LogFileName=compiler-release.trx' --results-directory $reports
 ```
 
+## #100 结构化对象初始化器的计算键
+
+#100 的实现基线为 `32684943`。例如，对声明了 `this[string key]` 的 record，`new R { [key] = 1 }` 现在生成 `{ [key]: 1 }`。集合初始化器也支持 Roslyn 选中的双参数实例 `Add`。编译器和分析器共用键类型判断。变量键必须由字符串、数值或 `ECMAScript.Symbol` 参数承接。[初始化器实现](./src/Jazor.Compiler/core/SemanticWalker.cs.Creation.cs) · [键类型判断](./src/Jazor.Compiler/Util.cs)
+
+进程内 NodeApi 用例逐项核对键、值和 spread 的执行轨迹，以及重名覆盖、Symbol 标识和 `"__proto__"` 自有属性。Vue 字典省略静态 `null` 条目时仍执行键表达式。另有用例检查推导出的 props 与同名键变量共存时的覆盖顺序、键的源码位置，以及数值转换诊断。[编译器回归](./src/Jazor.CompilerTest/SemanticWalkerComputedObjectKeyTests.cs) · [分析器回归](./src/Jazor.EmitTest/StructuralInitializerAnalyzerTests.cs)
+
+Release 解决方案构建为 0 警告、0 错误。编译器全量 11,252 项通过，其中 33 项另行定向复跑通过。分析器定向 1 项、Jolt 的 `NpmValueTests` 20 项均通过，所有运行均为 0 跳过。本轮 Jolt 只复跑上述定向用例。报告位于 `.tmp/issue100-tests/`。在仓库根目录复跑：
+
+```powershell
+$reports = '.tmp/issue100-tests'
+dotnet build Jazor.slnx -c Release --no-restore --verbosity quiet
+dotnet test src/Jazor.CompilerTest/Jazor.CompilerTest.csproj -c Release --no-build --filter 'FullyQualifiedName~EmitsComputedProperty|FullyQualifiedName~SemanticWalkerComputedObjectKeyTests|FullyQualifiedName~StructuralRecordDynamicIndexerInitializer|FullyQualifiedName~StaticNullLiteral|FullyQualifiedName~SemanticWalkerNumericObjectKeyProtocolTests' --logger 'trx;LogFileName=focused-final.trx' --results-directory $reports
+dotnet test src/Jazor.CompilerTest/Jazor.CompilerTest.csproj -c Release --no-build --logger 'trx;LogFileName=compiler-release.trx' --results-directory $reports
+dotnet test src/Jazor.EmitTest/Jazor.EmitTest.csproj -c Release --no-build --filter 'FullyQualifiedName~StructuralInitializerAnalyzerTests' --logger 'trx;LogFileName=analyzer.trx' --results-directory $reports
+dotnet test src/Jolt.Compiler.Test/Jolt.Compiler.Test.csproj -c Release --no-build --filter 'FullyQualifiedName~NpmValueTests' --logger 'trx;LogFileName=jolt-values.trx' --results-directory $reports
+```
+
 ## 下一位接手人
 
-#82 和 #80 的实现基于 `172691b1`。下一项尚未指定。
+#82 和 #80 已推送至 `32684943`。#100 之后的议题尚未指定。
 
 此前 Git HTTPS 推送曾间歇报 `Recv failure: Connection was aborted`。最终用 `git.exe -c http.sslBackend=schannel push origin main` 成功。遇到同样情况，先比较 `git.exe rev-parse HEAD` 与 `gh api repos/devhxj/Jazor/git/ref/heads/main --jq .object.sha`，确认远端是否已经收到提交，再决定是否重试。

@@ -2067,7 +2067,7 @@ public sealed class SemanticWalkerCreationTest
     }
 
     [TestMethod]
-    public void VisitObjectCreation_ObjectLiteralNumericKeyFromRuntimeValue_ThrowsActionableDiagnostic()
+    public void VisitObjectCreation_ObjectLiteralNumericKeyFromRuntimeValue_EmitsComputedProperty()
     {
         var block = GetBlockOperation(@"
             using ECMAScript;
@@ -2085,11 +2085,9 @@ public sealed class SemanticWalkerCreationTest
             ");
 
         var operation = GetObjectCreationOperationAt(block);
-        var exception = Assert.Throws<OperationTransformationException>(() =>
-            new SemanticWalker(true).VisitObjectCreation(operation, new SenseArgument()));
+        var node = new SemanticWalker(true).VisitObjectCreation(operation, new SenseArgument());
 
-        StringAssert.Contains(exception.Message, "unsupported dynamic object key");
-        StringAssert.Contains(exception.Message, "compile-time string literal keys");
+        AssertScriptEqual("{ [numericKey]: 9 }", node?.ToKnRECMAScript());
     }
 
     [TestMethod]

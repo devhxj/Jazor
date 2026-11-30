@@ -12,6 +12,7 @@ using Jazor.Common;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Operations;
 
 namespace Jazor.Compiler;
 
@@ -662,6 +663,29 @@ public static class Util
     public static bool IsObjectLiteralHostType(ITypeSymbol? typeSymbol)
         // Name boundaries only control naming. They must never erase a class constructor.
         => StructuralRecordSupport.IsStructuralRecordType(typeSymbol);
+
+    internal static bool IsObjectLiteralKeyType(ITypeSymbol? type)
+        => type?.SpecialType is SpecialType.System_String or
+            SpecialType.System_SByte or SpecialType.System_Byte or
+            SpecialType.System_Int16 or SpecialType.System_UInt16 or
+            SpecialType.System_Int32 or SpecialType.System_UInt32 or
+            SpecialType.System_Int64 or SpecialType.System_UInt64 or
+            SpecialType.System_Single or SpecialType.System_Double or SpecialType.System_Decimal ||
+            type?.OriginalDefinition.ToDisplayString(Format.NameFormat) is "ECMAScript.Number" or "ECMAScript.Symbol";
+
+    internal static bool IsObjectLiteralAddInitializer(IInvocationOperation invocation)
+    {
+        // Only collection initializer entries may erase Add into a property definition.
+        var method = invocation.TargetMethod;
+        if (method is not { MethodKind: MethodKind.Ordinary, IsStatic: false, Name: "Add", Parameters.Length: 2 } ||
+            invocation.Parent is not IObjectOrCollectionInitializerOperation || invocation.Arguments.Length != 2)
+            return false;
+
+        var key = method.Parameters[0];
+        return key.RefKind == RefKind.None && method.Parameters[1].RefKind == RefKind.None &&
+            IsObjectLiteralHostType(invocation.Instance?.Type) &&
+            (IsObjectLiteralKeyType(key.Type) || PropertyPathSelector.IsPathParameter(key));
+    }
 
     public static bool IsECMAScriptRecordProxyMember(ISymbol? symbol, ITypeSymbol? hostType = null)
     {

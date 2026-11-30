@@ -148,9 +148,9 @@ public sealed class SemanticWalkerBoundaryProtocolScenarioTests
     }
 
     [TestMethod]
-    public void Visit_StructuralRecordDynamicIndexerInitializer_RejectsTheUnsoundObjectLiteralFallback()
+    public void Visit_StructuralRecordDynamicIndexerInitializer_UsesTheDeclaredStringKey()
     {
-        var block = GetBlock(
+        var script = VisitBlock(
             """
             record ReleaseAttributes
             {
@@ -173,10 +173,7 @@ public sealed class SemanticWalkerBoundaryProtocolScenarioTests
             }
             """);
 
-        var exception = Assert.ThrowsExactly<OperationTransformationException>(() =>
-            new SemanticWalker(true).Visit(block, new SenseArgument()));
-
-        StringAssert.Contains(exception.Message, "dynamic object key", StringComparison.Ordinal);
+        StringAssert.Contains(script, "return { [key]: \"stable\" };", StringComparison.Ordinal);
     }
 
     [TestMethod]

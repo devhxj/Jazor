@@ -481,10 +481,7 @@ public sealed class CompilerPureBoundarySweepTests
             typeof(ISymbol)).Invoke(null, [methodSymbol])!;
         Assert.IsFalse(metadata.HasECMAScriptNameAttribute);
 
-        var computedKey = GetPrivateStatic("IsObjectLiteralComputedKeyType", typeof(ITypeSymbol));
-        var numericKey = GetPrivateStatic("IsObjectLiteralNumericKeyType", typeof(ITypeSymbol));
-        Assert.IsFalse((bool)computedKey.Invoke(null, [null])!);
-        Assert.IsFalse((bool)numericKey.Invoke(null, [null])!);
+        Assert.IsFalse(Util.IsObjectLiteralKeyType(null));
 
         var guard = GetPrivateStatic(typeof(Optimizer), "IsNonNullGuardFor", typeof(Expression), typeof(Expression));
         var value = new Identifier("value");

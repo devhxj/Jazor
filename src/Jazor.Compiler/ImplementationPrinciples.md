@@ -297,6 +297,7 @@ tuple 在 Jazor 中应视为“可擦除的复合值”：
 - 模块层与成员层都不为 `record` 发射 runtime class 声明
 - `Description` / `ECMAScriptName` 之类命名配置只影响结构属性键或编译期名称，不会把 `record` 抬升回 nominal class 语义
 - 普通 class 保留构造与初始化行为。仅描述 options、dictionary 或 callback 对象形状的声明应使用 record。`[Boundary]` 仅控制嵌套宿主的名称拼接
+- 对象初始化器 `[key] = value` 和集合初始化器 `{ key, value }` 使用 Roslyn 选中的单参数索引器或双参数实例 `Add`。当键参数声明为 `string`、支持的数值类型或 `ECMAScript.Symbol` 时，动态键生成 JS 计算属性。普通成员、计算属性和 `[Spread]` 按源码顺序执行，每项先求键再求值，各执行一次；同名键由后写入的值覆盖。数值 `7` 和字符串 `"7"` 指向同一属性，Symbol 保留自身标识，`"__proto__"` 作为自有数据属性写入。
 
 换句话说，`record` 保的是：
 
@@ -324,6 +325,7 @@ tuple 在 Jazor 中应视为“可擦除的复合值”：
    - 对主构造参数和 object initializer 成员，只要 Roslyn 能静态证明赋值值为 `null`，该成员就不生成；
    - 这条规则的目标是消除结构对象里的无意义字面量垃圾，而不是引入通用运行时 omit-null 协议；
    - 因此非静态、非字面量的 `null` 流值仍按普通成员保留。
+   - `VueDictionary` 省略静态 `null` 的索引器或 `Add` 条目时，仍在原位置求值动态键，保留副作用和异常。
 
 3. `ECMAScript.Vue.VueObject` / `VueObject<TProps>` 只是建立在 record structural lowering 之上的 authoring surface：
    - 编译器不应为它们再开一条 Vue-only lowering 分支；

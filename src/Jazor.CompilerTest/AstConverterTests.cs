@@ -6895,7 +6895,7 @@ export function Render(raw) {
     }
 
     [TestMethod]
-    public async Task Convert_ClassUsingVueObjectWithDynamicIndexerKey_ThrowsOperationTransformationException()
+    public async Task Convert_ClassUsingVueObjectWithComputedIndexerKey_EmitsComputedProperty()
     {
         var code = """
             using ECMAScript.Contract;
@@ -6935,13 +6935,15 @@ export function Render(raw) {
             .Single();
 
         var converter = new AstConverter(moduleSymbol, semanticModel);
-        var exception = await Assert.ThrowsAsync<OperationTransformationException>(converter.Convert);
-        StringAssert.Contains(exception.Message, "unsupported dynamic object key");
-        StringAssert.Contains(exception.Message, "ECMAScript.Vue.VueObject");
+        var module = await converter.Convert();
+        var script = module?.ToKnRECMAScript();
+
+        Assert.IsNotNull(script);
+        StringAssert.Contains(script, "[key]: \"banner\"");
     }
 
     [TestMethod]
-    public async Task Convert_ClassUsingVueDictionaryWithDynamicIndexerKey_ThrowsOperationTransformationException()
+    public async Task Convert_ClassUsingVueDictionaryWithComputedIndexerKey_EmitsComputedProperty()
     {
         var code = """
             using ECMAScript.Contract;
@@ -6984,9 +6986,11 @@ export function Render(raw) {
             .Single();
 
         var converter = new AstConverter(moduleSymbol, semanticModel);
-        var exception = await Assert.ThrowsAsync<OperationTransformationException>(converter.Convert);
-        StringAssert.Contains(exception.Message, "unsupported dynamic object key");
-        StringAssert.Contains(exception.Message, "ECMAScript.Vue.VueDictionary");
+        var module = await converter.Convert();
+        var script = module?.ToKnRECMAScript();
+
+        Assert.IsNotNull(script);
+        StringAssert.Contains(script, "[key]: \"banner\"");
     }
 
     [TestMethod]
@@ -8617,7 +8621,7 @@ export function Render() {
     }
 
     [TestMethod]
-    public async Task Convert_ClassUsingVuePropRegistryCollectionInitializerWithDynamicKey_ThrowsOperationTransformationException()
+    public async Task Convert_ClassUsingVuePropRegistryCollectionInitializerWithComputedKey_EmitsComputedProperty()
     {
         var code = """
             using ECMAScript;
@@ -8666,13 +8670,15 @@ export function Render() {
             .Single();
 
         var converter = new AstConverter(moduleSymbol, semanticModel);
-        var exception = await Assert.ThrowsAsync<OperationTransformationException>(converter.Convert);
-        StringAssert.Contains(exception.Message, "unsupported dynamic object key");
-        StringAssert.Contains(exception.Message, "ECMAScript.Vue.VuePropRegistry");
+        var module = await converter.Convert();
+        var script = module?.ToKnRECMAScript();
+
+        Assert.IsNotNull(script);
+        StringAssert.Contains(script, "[key]: String");
     }
 
     [TestMethod]
-    public async Task Convert_ClassUsingVueEmitRegistryCollectionInitializerWithDynamicKey_ThrowsOperationTransformationException()
+    public async Task Convert_ClassUsingVueEmitRegistryCollectionInitializerWithComputedKey_EmitsComputedProperty()
     {
         var code = """
             using ECMAScript;
@@ -8724,9 +8730,11 @@ export function Render() {
             .Single();
 
         var converter = new AstConverter(moduleSymbol, semanticModel);
-        var exception = await Assert.ThrowsAsync<OperationTransformationException>(converter.Convert);
-        StringAssert.Contains(exception.Message, "unsupported dynamic object key");
-        StringAssert.Contains(exception.Message, "ECMAScript.Vue.VueEmitRegistry");
+        var module = await converter.Convert();
+        var script = module?.ToKnRECMAScript();
+
+        Assert.IsNotNull(script);
+        StringAssert.Contains(script, "[key]: ValidateSave");
     }
 
     [TestMethod]
@@ -9672,7 +9680,7 @@ function WritePlusOne(value) { }
     }
 
     [TestMethod]
-    public async Task Convert_ClassUsingVueComputedRegistryCollectionInitializerWithDynamicKey_ThrowsOperationTransformationException()
+    public async Task Convert_ClassUsingVueComputedRegistryCollectionInitializerWithComputedKey_EmitsComputedProperty()
     {
         var code = """
             using ECMAScript;
@@ -9724,9 +9732,11 @@ function WritePlusOne(value) { }
             .Single();
 
         var converter = new AstConverter(moduleSymbol, semanticModel);
-        var exception = await Assert.ThrowsAsync<OperationTransformationException>(converter.Convert);
-        StringAssert.Contains(exception.Message, "unsupported dynamic object key");
-        StringAssert.Contains(exception.Message, "ECMAScript.Vue.VueComputedRegistry");
+        var module = await converter.Convert();
+        var script = module?.ToKnRECMAScript();
+
+        Assert.IsNotNull(script);
+        StringAssert.Contains(script, "[key]: ReadDoubled");
     }
 
     [TestMethod]
@@ -9803,7 +9813,7 @@ function Focus() { }
     }
 
     [TestMethod]
-    public async Task Convert_ClassUsingVueMethodRegistryCollectionInitializerWithDynamicKey_ThrowsOperationTransformationException()
+    public async Task Convert_ClassUsingVueMethodRegistryCollectionInitializerWithComputedKey_EmitsComputedProperty()
     {
         var code = """
             using System;
@@ -9857,9 +9867,11 @@ function Focus() { }
             .Single();
 
         var converter = new AstConverter(moduleSymbol, semanticModel);
-        var exception = await Assert.ThrowsAsync<OperationTransformationException>(converter.Convert);
-        StringAssert.Contains(exception.Message, "unsupported dynamic object key");
-        StringAssert.Contains(exception.Message, "ECMAScript.Vue.VueMethodRegistry");
+        var module = await converter.Convert();
+        var script = module?.ToKnRECMAScript();
+
+        Assert.IsNotNull(script);
+        StringAssert.Contains(script, "[key]: Reset");
     }
 
     [TestMethod]
@@ -10099,7 +10111,7 @@ function OnCountChangedAgain(value, oldValue) { }
     }
 
     [TestMethod]
-    public async Task Convert_ClassUsingVueWatchRegistryCollectionInitializerWithDynamicKey_ThrowsOperationTransformationException()
+    public async Task Convert_ClassUsingVueWatchRegistryCollectionInitializerWithComputedKey_EmitsComputedProperty()
     {
         var code = """
             using System;
@@ -10153,9 +10165,11 @@ function OnCountChangedAgain(value, oldValue) { }
             .Single();
 
         var converter = new AstConverter(moduleSymbol, semanticModel);
-        var exception = await Assert.ThrowsAsync<OperationTransformationException>(converter.Convert);
-        StringAssert.Contains(exception.Message, "unsupported dynamic object key");
-        StringAssert.Contains(exception.Message, "ECMAScript.Vue.VueWatchRegistry");
+        var module = await converter.Convert();
+        var script = module?.ToKnRECMAScript();
+
+        Assert.IsNotNull(script);
+        StringAssert.Contains(script, "[key]: OnCountChanged");
     }
     [TestMethod]
     public async Task Convert_ClassUsingVueAppConfig_GeneratesPlainConfigurationAssignments()
@@ -12557,7 +12571,7 @@ function ApplyFocus(element, binding) {
     }
 
     [TestMethod]
-    public async Task Convert_ClassUsingVueDirectiveRegistryCollectionInitializerWithDynamicKey_ThrowsOperationTransformationException()
+    public async Task Convert_ClassUsingVueDirectiveRegistryCollectionInitializerWithComputedKey_EmitsComputedProperty()
     {
         var code = """
             using ECMAScript;
@@ -12605,9 +12619,11 @@ function ApplyFocus(element, binding) {
             .Single();
 
         var converter = new AstConverter(moduleSymbol, semanticModel);
-        var exception = await Assert.ThrowsAsync<OperationTransformationException>(converter.Convert);
-        StringAssert.Contains(exception.Message, "unsupported dynamic object key");
-        StringAssert.Contains(exception.Message, "ECMAScript.Vue.VueDirectiveRegistry");
+        var module = await converter.Convert();
+        var script = module?.ToKnRECMAScript();
+
+        Assert.IsNotNull(script);
+        StringAssert.Contains(script, "[key]: ApplyFocus");
     }
 
     [TestMethod]
@@ -12820,7 +12836,7 @@ export function Boot(component, plugin) {
     }
 
     [TestMethod]
-    public async Task Convert_ClassUsingVuePluginOptionsDynamicKey_ThrowsOperationTransformationException()
+    public async Task Convert_ClassUsingVuePluginOptionsComputedKey_EmitsComputedProperty()
     {
         var code = """
             using ECMAScript;
@@ -12860,9 +12876,11 @@ export function Boot(component, plugin) {
             .Single();
 
         var converter = new AstConverter(appModule, semanticModel);
-        var exception = await Assert.ThrowsAsync<OperationTransformationException>(converter.Convert);
-        StringAssert.Contains(exception.Message, "unsupported dynamic object key");
-        StringAssert.Contains(exception.Message, "ECMAScript.Vue.VuePluginOptions");
+        var module = await converter.Convert();
+        var script = module?.ToKnRECMAScript();
+
+        Assert.IsNotNull(script);
+        StringAssert.Contains(script, "[key]: true");
     }
 
     [TestMethod]
