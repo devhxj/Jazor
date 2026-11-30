@@ -90,12 +90,6 @@ public partial class SemanticWalker
         if (callable is { ReturnsByRef: true } or { ReturnsByRefReadonly: true })
             HandleTransformationFailure<Node>(operation, "Source ref returns require a storage-location protocol; by-reference returns cannot be lowered to JavaScript values.");
 
-        if (operation is IBinaryOperation { Type.TypeKind: TypeKind.Delegate, OperatorKind: BinaryOperatorKind.Add or BinaryOperatorKind.Subtract } ||
-            operation is ICompoundAssignmentOperation { Target.Type.TypeKind: TypeKind.Delegate })
-        {
-            HandleTransformationFailure<Node>(operation, "Delegate combination/removal requires an invocation-list protocol. Subscribe individual handlers instead of using JavaScript arithmetic.");
-        }
-
         var member = operation switch
         {
             IMemberReferenceOperation reference => reference.Member,

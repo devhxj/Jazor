@@ -111,13 +111,6 @@ public sealed partial class SemanticWalker
     private EventHandlerBinding BuildEventHandlerBinding(IOperation operation, SenseArgument argument)
     {
         var value = UnwrapEventHandlerValue(operation);
-        if (value is IBinaryOperation { Type.TypeKind: TypeKind.Delegate })
-        {
-            return HandleTransformationFailure<EventHandlerBinding>(
-                operation,
-                "Delegate combination/removal expressions are not supported as event handlers. Subscribe or unsubscribe each delegate separately.");
-        }
-
         if (value is not IMethodReferenceOperation methodReference)
         {
             return new EventHandlerBinding(
@@ -200,6 +193,18 @@ public sealed partial class SemanticWalker
         return callee is MemberExpression member
             ? new EventHandlerBinding(member.Property, member.Object, CallbackUsesReceiver: true, Computed: member.Computed)
             : new EventHandlerBinding(callee, UnboundEventReceiver, CallbackUsesReceiver: false);
+    }
+
+    private Expression BuildEventDelegateValue(IOperation operation, SenseArgument argument)
+    {
+        var handler = BuildEventHandlerBinding(operation, argument);
+        if (!handler.CallbackUsesReceiver)
+            return EventDelegateProtocol.RestoreHandler(handler.Callback, handler.Receiver);
+
+        return JavaScriptAstFactory.CreateSingleEvaluationArrowInvocation(
+            [("$eventHandlerTarget", handler.Receiver)],
+            targets => EventDelegateProtocol.RestoreHandler(
+                new MemberExpression(targets[0], handler.Callback, computed: handler.Computed, optional: false), targets[0]));
     }
 
     private static IOperation UnwrapEventHandlerValue(IOperation operation)

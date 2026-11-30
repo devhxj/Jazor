@@ -1059,14 +1059,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             var value = (Identifier)parameters[0];
             parameters.Add(receiver);
             var restoreDelegate = new AssignmentExpression(Operator.Assignment, value,
-                new CallExpression(new Parser().ParseExpression("""
-                    (handler, receiver) => {
-                        if (receiver === null) return handler;
-                        const bound = (...args) => handler.apply(receiver, args);
-                        bound.$jazorEventEntries = [[handler, receiver]];
-                        return bound;
-                    }
-                    """), NodeList.From<Expression>(value, receiver), optional: false));
+                EventDelegateProtocol.RestoreHandler(value, receiver));
             body = new FunctionBody(NodeList.From(new[] { (Statement)new NonSpecialExpressionStatement(restoreDelegate) }.Concat(body.Body)), strict: true);
         }
         var name = eventAccessorName ?? (isExtension ? SourceExtensionMember.GetHelperName(symbol) : isIndexerAccessor
@@ -1220,7 +1213,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
 
     private IEnumerable<Node> ConvertMemberEvent(IEventSymbol symbol, CancellationToken cancellationToken)
     {
-        var invokeMethod = EventLowering.GetInvokeMethod(symbol);
+        _ = EventLowering.GetInvokeMethod(symbol);
         if (symbol.IsAbstract)
             yield break;
 
@@ -1241,7 +1234,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             decorators: NodeList.Empty<Decorator>()), symbol, synthetic: true);
         yield return WithEventOrigin(CreateEventAddMethod(symbol), symbol, synthetic: true);
         yield return WithEventOrigin(CreateEventRemoveMethod(symbol), symbol, synthetic: true);
-        yield return WithEventOrigin(CreateEventSnapshotMethod(symbol, invokeMethod), symbol, synthetic: true);
+        yield return WithEventOrigin(CreateEventSnapshotMethod(symbol), symbol, synthetic: true);
     }
 
     private static T WithEventOrigin<T>(T node, ISymbol symbol, bool synthetic) where T : Node
@@ -1252,118 +1245,25 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
     }
 
     private MethodDefinition CreateEventAddMethod(IEventSymbol symbol)
-    {
-        var handler = new Identifier("$eventHandler");
-        var receiver = new Identifier("$eventReceiver");
-        var append = new CallExpression(new Parser().ParseExpression("""
-            (storage, handler, receiver) => {
-                if (handler == null) return;
-                const entries = handler.$jazorEventEntries ?? [[handler, receiver]];
-                for (const entry of entries) storage.push(entry);
-            }
-            """), NodeList.From<Expression>(CreateEventStorageAccess(symbol), handler, receiver), optional: false);
-        return CreateEventProtocolMethod(symbol, EventLowering.GetAddMethodName(symbol), [handler, receiver],
-            new FunctionBody(NodeList.From<Statement>(new NonSpecialExpressionStatement(append)), strict: true));
-    }
+        => CreateEventMutationMethod(symbol, adds: true);
 
     private MethodDefinition CreateEventRemoveMethod(IEventSymbol symbol)
+        => CreateEventMutationMethod(symbol, adds: false);
+
+    private MethodDefinition CreateEventMutationMethod(IEventSymbol symbol, bool adds)
     {
         var handler = new Identifier("$eventHandler");
         var receiver = new Identifier("$eventReceiver");
-        var remove = new CallExpression(new Parser().ParseExpression("""
-            (storage, handler, receiver) => {
-                if (handler == null) return;
-                const entries = handler.$jazorEventEntries ?? [[handler, receiver]];
-                // Multicast removal removes the last contiguous matching invocation list.
-                for (let index = storage.length - entries.length; index >= 0; index--) {
-                    if (entries.every(([callback, target], offset) =>
-                        storage[index + offset][0] === callback && storage[index + offset][1] === target)) {
-                        storage.splice(index, entries.length);
-                        return;
-                    }
-                }
-            }
-            """), NodeList.From<Expression>(CreateEventStorageAccess(symbol), handler, receiver), optional: false);
-        return CreateEventProtocolMethod(symbol, EventLowering.GetRemoveMethodName(symbol), [handler, receiver],
-            new FunctionBody(NodeList.From<Statement>(new NonSpecialExpressionStatement(remove)), strict: true));
+        var update = EventDelegateProtocol.UpdateEventStorage(adds, CreateEventStorageAccess(symbol), handler, receiver);
+        var name = adds ? EventLowering.GetAddMethodName(symbol) : EventLowering.GetRemoveMethodName(symbol);
+        return CreateEventProtocolMethod(symbol, name, [handler, receiver],
+            new FunctionBody(NodeList.From<Statement>(new NonSpecialExpressionStatement(update)), strict: true));
     }
 
-    private MethodDefinition CreateEventSnapshotMethod(IEventSymbol symbol, IMethodSymbol invokeMethod)
-    {
-        var snapshot = new Identifier("$eventSnapshot");
-        var entry = new Identifier("$eventEntry");
-        var result = new Identifier("$eventResult");
-        var arguments = invokeMethod.Parameters
-            .Select((_, index) => new Identifier("$eventArg" + index))
-            .ToArray();
-        var callback = CreateEventEntryAccess(entry, 0);
-        var receiver = CreateEventEntryAccess(entry, 1);
-        var call = new CallExpression(
-            new MemberExpression(callback, new Identifier("apply"), computed: false, optional: false),
-            NodeList.From<Expression>(
-                receiver,
-                new ArrayExpression(NodeList.From<Expression?>(arguments.Cast<Expression?>()))),
-            optional: false);
-        var delegateBody = new FunctionBody(
-            NodeList.From<Statement>(
-                new VariableDeclaration(
-                    VariableDeclarationKind.Let,
-                    NodeList.From(new VariableDeclarator(result, null))),
-                new ForOfStatement(
-                    new VariableDeclaration(
-                        VariableDeclarationKind.Const,
-                        NodeList.From(new VariableDeclarator(entry, null))),
-                    snapshot,
-                    new NestedBlockStatement(NodeList.From<Statement>(
-                        new NonSpecialExpressionStatement(
-                            new AssignmentExpression(Operator.Assignment, result, call)))),
-                    @await: false),
-                new ReturnStatement(result)),
-            strict: true);
-        var snapshotFunction = new ArrowFunctionExpression(
-            NodeList.From<Node>(arguments),
-            delegateBody,
-            expression: false,
-            async: false);
-        var storageLength = new MemberExpression(
-            CreateEventStorageAccess(symbol),
-            new Identifier("length"),
-            computed: false,
-            optional: false);
-        var copy = new CallExpression(
-            new MemberExpression(
-                CreateEventStorageAccess(symbol),
-                new Identifier("slice"),
-                computed: false,
-                optional: false),
-            NodeList.Empty<Expression>(),
-            optional: false);
-        var snapshotDelegate = new Identifier("$eventDelegate");
-        var body = new FunctionBody(
-            NodeList.From<Statement>(
-                new IfStatement(
-                    new NonLogicalBinaryExpression(
-                        Operator.StrictEquality,
-                        storageLength,
-                        new NumericLiteral(0, "0")),
-                    new ReturnStatement(new NullLiteral("null")),
-                    null),
-                new VariableDeclaration(
-                    VariableDeclarationKind.Const,
-                    NodeList.From(new VariableDeclarator(snapshot, copy))),
-                new VariableDeclaration(VariableDeclarationKind.Const,
-                    NodeList.From(new VariableDeclarator(snapshotDelegate, snapshotFunction))),
-                new NonSpecialExpressionStatement(new AssignmentExpression(Operator.Assignment,
-                    new MemberExpression(snapshotDelegate, new Identifier("$jazorEventEntries"), false, false), snapshot)),
-                new ReturnStatement(snapshotDelegate)),
-            strict: true);
-
-        return CreateEventProtocolMethod(
-            symbol,
-            EventLowering.GetSnapshotMethodName(symbol),
-            [],
-            body);
-    }
+    private MethodDefinition CreateEventSnapshotMethod(IEventSymbol symbol)
+        => CreateEventProtocolMethod(symbol, EventLowering.GetSnapshotMethodName(symbol), [],
+            new FunctionBody(NodeList.From<Statement>(
+                new ReturnStatement(EventDelegateProtocol.Snapshot(CreateEventStorageAccess(symbol)))), strict: true));
 
     private static MethodDefinition CreateEventProtocolMethod(
         IEventSymbol symbol,
@@ -1399,13 +1299,6 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
     private bool IsModuleEvent(IEventSymbol symbol)
         => _modulePolicy.EnumerateModuleTypes(_classSymbol)
             .Any(type => SymbolEqualityComparer.Default.Equals(type, symbol.ContainingType));
-
-    private static MemberExpression CreateEventEntryAccess(Identifier entry, int index)
-        => new(
-            entry,
-            new NumericLiteral(index, index.ToString(CultureInfo.InvariantCulture)),
-            computed: true,
-            optional: false);
 
     private MethodDefinition ConvertMemberConstructor(
         MemberConstructorLowering lowering,

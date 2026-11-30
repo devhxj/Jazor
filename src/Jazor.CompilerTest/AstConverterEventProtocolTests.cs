@@ -209,6 +209,85 @@ public sealed class AstConverterEventProtocolTests
             """, ("Owner", "owner.mjs"));
     }
 
+    [TestMethod]
+    public async Task Convert_ComposedDelegates_RemoveLastMatchingSubsequenceAndRetainSnapshot()
+    {
+        const string source = """
+            using System;
+            public static class Owner
+            {
+                public sealed class Runtime
+                {
+                    private event Action? Changed;
+                    private Action? _forward;
+                    public int Trace { get; private set; }
+                    public void Add(Action? first, Action? second) => Changed += first + second;
+                    public void Remove(Action? first, Action? second) => Changed -= first + second;
+                    public void AddDifference(Action? first, Action? second) => Changed += first - second;
+                    public Action? Snapshot() => Changed;
+                    public void Raise() => Changed?.Invoke();
+                    public void AddMethodGroups() => Changed += (Action)One + Two;
+                    public void RemoveMethodGroups() => Changed -= (Action)One + Two;
+                    public void ComposeField() { _forward += One; _forward += Two; Changed += _forward; }
+                    private void One() => Trace = Trace * 10 + 1;
+                    private void Two() => Trace = Trace * 10 + 2;
+                }
+            }
+            """;
+        await RunScenarioAsync(source, """
+            import assert from "node:assert/strict";
+            import { Runtime } from "./owner.mjs";
+
+            globalThis.__jazorTest("composed event handlers preserve CLR invocation lists", () => {
+                const source = new Runtime();
+                const trace = [];
+                const a = () => trace.push("a");
+                const b = () => trace.push("b");
+                const c = () => trace.push("c");
+                source.Add(a, b);
+                source.Add(a, c);
+                source.Add(a, b);
+                source.Remove(a, b);
+                source.Raise();
+                assert.deepEqual(trace, ["a", "b", "a", "c"]);
+
+                const saved = source.Snapshot();
+                const mutation = () => { trace.push("mutation"); source.Remove(a, b); };
+                source.Remove(saved, null);
+                assert.equal(source.Snapshot(), null);
+                source.Add(mutation, saved);
+                trace.length = 0;
+                source.Raise();
+                assert.deepEqual(trace, ["mutation", "a", "b", "a", "c"]);
+                trace.length = 0;
+                source.Raise();
+                assert.deepEqual(trace, ["mutation", "a", "c"]);
+
+                const remaining = source.Snapshot();
+                source.Remove(remaining, null);
+                source.AddDifference(saved, b);
+                source.AddDifference(a, null);
+                source.AddDifference(null, a);
+                source.AddDifference(a, a);
+                trace.length = 0;
+                source.Raise();
+                assert.deepEqual(trace, ["a", "a", "c", "a"]);
+
+                const bound = new Runtime();
+                bound.AddMethodGroups();
+                bound.Raise();
+                assert.equal(bound.Trace, 12);
+                bound.RemoveMethodGroups();
+                assert.equal(bound.Snapshot(), null);
+                bound.ComposeField();
+                bound.Raise();
+                assert.equal(bound.Trace, 1212);
+                bound.RemoveMethodGroups();
+                assert.equal(bound.Snapshot(), null);
+            });
+            """, ("Owner", "owner.mjs"));
+    }
+
     private static async Task RunScenarioAsync(string source, string script, params (string Type, string OutputPath)[] modules)
     {
         var tree = CSharpSyntaxTree.ParseText(source, TestMetadataReferences.PreviewParseOptions, path: "EventProtocol.cs");

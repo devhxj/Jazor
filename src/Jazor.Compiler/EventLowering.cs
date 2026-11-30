@@ -19,6 +19,9 @@ namespace Jazor.Compiler;
 /// </remarks>
 internal static class EventLowering
 {
+    public static bool IsDelegateComposition(BinaryOperatorKind kind, ITypeSymbol? type)
+        => kind is BinaryOperatorKind.Add or BinaryOperatorKind.Subtract && type?.TypeKind == TypeKind.Delegate;
+
     public static bool IsEventOrDelegateBinaryOperation(IBinaryOperation operation)
     {
         if (operation.OperatorKind is BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals)

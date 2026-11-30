@@ -4412,7 +4412,7 @@ public sealed class AstConverterRuntimeClassScenarioTests
     }
 
     [TestMethod]
-    public void ConvertRuntimeClass_FieldLikeEvent_RejectsExternalMethodGroupsAndDelegateCombination()
+    public void ConvertRuntimeClass_FieldLikeEvent_RejectsExternalMethodGroups()
     {
         var cases = new[]
         {
@@ -4430,14 +4430,7 @@ public sealed class AstConverterRuntimeClassScenarioTests
                     [ECMAScript.ECMAScript] public sealed class ExternalHandler { public void Record(int value) { } }
                     public static class TestModule { public sealed class Widget { public event Action<int>? Changed; public void Subscribe(ExternalHandler handler) => Changed += handler.Record; } }
                     """,
-                Fragment: "Instance method-group handler"),
-            (
-                Id: "ast-converter-runtime-class.event-delegate-combination-rejected",
-                Source: """
-                    using System;
-                    public static class TestModule { public sealed class Widget { public event Action<int>? Changed; public void Subscribe(Action<int> first, Action<int> second) => Changed += first + second; } }
-                    """,
-                Fragment: "Delegate combination")
+                Fragment: "Instance method-group handler")
         };
 
         foreach (var testCase in cases)
@@ -4452,11 +4445,10 @@ public sealed class AstConverterRuntimeClassScenarioTests
     }
 
     [TestMethod]
-    [DataRow("Action", "Changed + handler", "Delegate combination/removal")]
     [DataRow("string", "\"event: \" + Changed", "Only comparisons with null")]
     public void ConvertModule_FieldLikeEvent_RejectsUnsupportedBinaryOperator(string resultType, string expression, string reason)
     {
-        const string scenarioId = "ast-converter-runtime-class.event-delegate-combination-expression-rejected";
+        const string scenarioId = "ast-converter-runtime-class.event-invalid-binary-expression-rejected";
         var fixture = CompileModule(
             $$"""
             using System;

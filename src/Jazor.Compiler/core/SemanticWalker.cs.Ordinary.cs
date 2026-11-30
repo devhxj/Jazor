@@ -932,6 +932,10 @@ public partial class SemanticWalker
 	/// <returns>Acornima的ESTree的Node</returns>
 	public override Node? VisitBinaryOperator(IBinaryOperation operation, SenseArgument argument)
 	{
+		if (EventLowering.IsDelegateComposition(operation.OperatorKind, operation.Type))
+			return WithOriginIfMissing(EventDelegateProtocol.Combine(operation.OperatorKind == BinaryOperatorKind.Add,
+				BuildEventDelegateValue(operation.LeftOperand, argument), BuildEventDelegateValue(operation.RightOperand, argument)), operation);
+
 		if (EventLowering.IsEventOrDelegateBinaryOperation(operation))
 		{
 			if (EventLowering.GetBinaryOperationError(operation) is { } error)
@@ -1361,7 +1365,9 @@ public partial class SemanticWalker
 		if (operation.Target is IPropertyReferenceOperation propertyReference &&
 			TryPreparePropertyMutationAccess(propertyReference, operation, argument, out var initializations, out var readExpression, out var propertyInstance, out var propertyArguments))
 		{
-			var rhsExpression = Translate<Expression>(operation.Value, argument);
+			var rhsExpression = EventLowering.IsDelegateComposition(operation.OperatorKind, operation.Type)
+				? BuildEventDelegateValue(operation.Value, argument)
+				: Translate<Expression>(operation.Value, argument);
 			_ = GetCompoundAssignmentOperators(operation.OperatorKind);
 
 			var currentId = CreatePropertyMutationTemp(operation, argument, "current");
@@ -1388,7 +1394,9 @@ public partial class SemanticWalker
 				out var indexerArguments,
 				out var indexerProperty);
 
-			var rhsExpression = Translate<Expression>(operation.Value, argument);
+			var rhsExpression = EventLowering.IsDelegateComposition(operation.OperatorKind, operation.Type)
+				? BuildEventDelegateValue(operation.Value, argument)
+				: Translate<Expression>(operation.Value, argument);
 			_ = GetCompoundAssignmentOperators(operation.OperatorKind);
 
 			var currentId = CreatePropertyMutationTemp(operation, argument, "current");
@@ -1410,6 +1418,7 @@ public partial class SemanticWalker
 		}
 
 		List<Expression>? targetInitializations = null;
+		var delegateComposition = EventLowering.IsDelegateComposition(operation.OperatorKind, operation.Type);
 		Expression left;
 		if (operation.Target is IArrayElementReferenceOperation arrayReference)
 		{
@@ -1418,13 +1427,13 @@ public partial class SemanticWalker
 				arrayReference,
 				argument,
 				targetInitializations,
-				cacheForRepeatedReadWrite: operation.OperatorMethod is not null,
-				snapshotLocals: operation.OperatorMethod is { } method && HasEmittedSourceOperator(method));
+				cacheForRepeatedReadWrite: operation.OperatorMethod is not null || delegateComposition,
+				snapshotLocals: delegateComposition || operation.OperatorMethod is { } method && HasEmittedSourceOperator(method));
 		}
 		else
 		{
 			left = Translate<Expression>(operation.Target, argument);
-			if (operation.OperatorMethod is not null)
+			if (operation.OperatorMethod is not null || delegateComposition)
 			{
 				targetInitializations = [];
 				left = PrepareRepeatedReadWriteTarget(
@@ -1436,7 +1445,9 @@ public partial class SemanticWalker
 			}
 		}
 
-		var right = Translate<Expression>(operation.Value, argument);
+		var right = delegateComposition
+			? BuildEventDelegateValue(operation.Value, argument)
+			: Translate<Expression>(operation.Value, argument);
 		Expression WrapTarget(Expression expression)
 		{
 			if (targetInitializations is null || targetInitializations.Count == 0)
@@ -1447,6 +1458,10 @@ public partial class SemanticWalker
 			expressions.Add(expression);
 			return new SequenceExpression(NodeList.From(expressions));
 		}
+
+		if (delegateComposition)
+			return WithOrigin(WrapTarget(new AssignmentExpression(Operator.Assignment, left,
+				EventDelegateProtocol.Combine(operation.OperatorKind == BinaryOperatorKind.Add, left, right))), operation);
 
 		if (operation.OperatorMethod is not null &&
 			TryBuildCompoundOperatorCall(operation, argument, left, right) is { } compoundValue)
@@ -2036,6 +2051,9 @@ public partial class SemanticWalker
 		Expression left,
 		Expression right)
 	{
+		if (EventLowering.IsDelegateComposition(operation.OperatorKind, operation.Type))
+			return EventDelegateProtocol.Combine(operation.OperatorKind == BinaryOperatorKind.Add, left, right);
+
 		if (operation.OperatorMethod is not null &&
 			TryBuildCompoundOperatorCall(operation, argument, left, right, usesMutationBridge: true) is { } compoundValue)
 			return compoundValue;

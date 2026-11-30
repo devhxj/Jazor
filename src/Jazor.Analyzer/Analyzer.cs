@@ -836,6 +836,8 @@ public partial class Analyzer : DiagnosticAnalyzer
 				break;
 			case OperationKind.BinaryOperator:
 				var binary = (IBinaryOperation)ctx.Operation;
+				if (EventLowering.IsDelegateComposition(binary.OperatorKind, binary.Type))
+					break;
 				if (EventLowering.IsEventOrDelegateBinaryOperation(binary))
 				{
 					if (EventLowering.GetBinaryOperationError(binary) is { } error)
@@ -853,7 +855,8 @@ public partial class Analyzer : DiagnosticAnalyzer
                 break;
             case OperationKind.CompoundAssignment:
                 var compoundAssignment = (ICompoundAssignmentOperation)ctx.Operation;
-                CheckOperator(ctx.ReportDiagnostic, compoundAssignment.OperatorMethod, ctx.Operation.Syntax.GetLocation());
+                if (!EventLowering.IsDelegateComposition(compoundAssignment.OperatorKind, compoundAssignment.Type))
+                    CheckOperator(ctx.ReportDiagnostic, compoundAssignment.OperatorMethod, ctx.Operation.Syntax.GetLocation());
                 CheckOperator(ctx.ReportDiagnostic, compoundAssignment.InConversion.MethodSymbol, ctx.Operation.Syntax.GetLocation());
                 CheckOperator(ctx.ReportDiagnostic, compoundAssignment.OutConversion.MethodSymbol, ctx.Operation.Syntax.GetLocation());
                 break;
