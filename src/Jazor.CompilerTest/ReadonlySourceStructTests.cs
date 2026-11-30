@@ -356,6 +356,8 @@ public sealed class ReadonlySourceStructTests
     [DataRow("public static object Box<T>(T value) => value;", DisplayName = "Public generic method")]
     [DataRow("private static System.Func<object> Box<T>(T value) => () => value;", DisplayName = "Returned expression lambda")]
     [DataRow("private static System.Func<object> Box<T>(T value) { return () => { return value; }; }", DisplayName = "Returned block lambda")]
+    [DataRow("private static System.Func<object> Box<T>(T value) { System.Func<object> boxed = () => value; return boxed; }", DisplayName = "Returned local captures outer value")]
+    [DataRow("private static System.Func<T, object> Box<T>(T value) { System.Func<T, object> boxed = item => item; return boxed; }", DisplayName = "Returned local boxes its parameter")]
     public async Task ConvertModule_GenericStructBoxing_ReportsPublicAndReturnedClosure(string helper)
     {
         var converter = Compile($$"""
@@ -401,6 +403,31 @@ public sealed class ReadonlySourceStructTests
             """);
 
         await RunOnNode(converter, 42);
+    }
+
+    [TestMethod]
+    public async Task ConvertModule_GenericStructBoxing_PreservesReassignedReturnedDelegate()
+    {
+        var converter = Compile("""
+            public static class App
+            {
+                private readonly struct Value { public readonly int Number; }
+                private static System.Func<object> Make<T>(T value)
+                {
+                    System.Func<object> result = () => value;
+                    result = () => new object();
+                    return result;
+                }
+
+                public static int Run()
+                {
+                    var factory = Make(new Value());
+                    return object.ReferenceEquals(factory(), factory()) ? 0 : 1;
+                }
+            }
+            """);
+
+        await RunOnNode(converter, 1);
     }
 
     [TestMethod]

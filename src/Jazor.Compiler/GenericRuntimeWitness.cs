@@ -155,6 +155,37 @@ internal sealed class GenericRuntimeWitness(Compilation compilation, INamedTypeS
             SymbolEqualityComparer.Default.Equals(conversion.Operand.Type, parameter) &&
             conversion.GetConversion().IsBoxing;
 
+    private static IAnonymousFunctionOperation? GetReturnedLambda(IOperation operation)
+    {
+        if (operation is not IReturnOperation returned)
+            return null;
+
+        if (returned.ReturnedValue is IDelegateCreationOperation { Target: IAnonymousFunctionOperation direct })
+            return direct;
+
+        if (returned.ReturnedValue is not ILocalReferenceOperation local ||
+            returned.Parent is not IBlockOperation block)
+            return null;
+
+        var returnIndex = block.Operations.IndexOf(returned);
+        // An adjacent single declaration reaches this return without a possible write
+        // or alias between initialization and use. Other local flows remain erased.
+        if (returnIndex <= 0 ||
+            block.Operations[returnIndex - 1] is not IVariableDeclarationGroupOperation
+            {
+                Declarations.Length: 1
+            } group || group.Declarations[0].Declarators.Length != 1)
+            return null;
+
+        var declaration = group.Declarations[0].Declarators[0];
+        if (!SymbolEqualityComparer.Default.Equals(local.Local, declaration.Symbol))
+            return null;
+
+        return declaration.Initializer?.Value is IDelegateCreationOperation { Target: IAnonymousFunctionOperation lambda }
+            ? lambda
+            : null;
+    }
+
     private Usage GetUsage(IMethodSymbol method)
     {
         if (_usage.TryGetValue(method, out var usage))
@@ -184,10 +215,7 @@ internal sealed class GenericRuntimeWitness(Compilation compilation, INamedTypeS
                 // A directly returned delegate exposes its body at the closed call site.
                 // Other nested functions may be unused and remain outside this scan.
                 if (BoxesParameter(candidate, parameter) ||
-                    candidate is IReturnOperation
-                    {
-                        ReturnedValue: IDelegateCreationOperation { Target: IAnonymousFunctionOperation lambda }
-                    } && OperationTree.EnumerateInFunction(lambda.Body).Any(item => BoxesParameter(item, parameter)))
+                    GetReturnedLambda(candidate) is { } lambda && OperationTree.EnumerateInFunction(lambda.Body).Any(item => BoxesParameter(item, parameter)))
                     boxesTypeParameter = true;
 
                 if (candidate is IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, OperatorMethod: { } contract } binary &&
