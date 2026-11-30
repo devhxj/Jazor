@@ -10,7 +10,7 @@ namespace Jazor.EmitTest;
 public sealed class DelegateComparisonAnalyzerTests
 {
     [TestMethod]
-    public async Task Analyze_EventSnapshotEquality_ReportsOnlyInvocationListComparisons()
+    public async Task Analyze_EventSnapshotEquality_AcceptsConcreteTypesAndReportsErasedComparison()
     {
         const string source = """
             using System;
@@ -32,6 +32,7 @@ public sealed class DelegateComparisonAnalyzerTests
                 }
 
                 public static bool IsEmpty<T>(T? handler) where T : Delegate => handler == null;
+                public static bool CompareErased(Delegate left, Delegate right) => left == right;
             }
             """;
         var tree = CSharpSyntaxTree.ParseText(source, path: "events.cs");
@@ -43,7 +44,8 @@ public sealed class DelegateComparisonAnalyzerTests
         Assert.IsEmpty(errors, string.Join(Environment.NewLine, errors.Select(d => d.ToString())));
 
         var diagnostics = await compilation.WithAnalyzers([new Jazor.Analyzer.Analyzer()]).GetAnalyzerDiagnosticsAsync();
-        CollectionAssert.AreEqual(new[] { "Changed == handler", "snapshot != second" },
+        Assert.HasCount(1, diagnostics, string.Join(Environment.NewLine, diagnostics));
+        CollectionAssert.AreEqual(new[] { "left == right" },
             diagnostics.OrderBy(d => d.Location.SourceSpan.Start).Select(d =>
             {
                 Assert.AreEqual("JAZOR001", d.Id);
