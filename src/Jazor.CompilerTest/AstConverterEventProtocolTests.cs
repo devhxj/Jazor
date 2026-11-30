@@ -288,15 +288,51 @@ public sealed class AstConverterEventProtocolTests
             """, ("Owner", "owner.mjs"));
     }
 
+    [TestMethod]
+    public async Task Convert_FieldLikeEventAssignment_ReportsAuthoredWrite()
+    {
+        const string source = """
+            using System;
+            public static class Owner
+            {
+                public static event Action? Changed;
+                public static void Clear() => Changed = null;
+            }
+            """;
+        var compilation = CompileSource(source, out var tree);
+        var owner = compilation.GetTypeByMetadataName("Owner");
+        Assert.IsNotNull(owner);
+        var converter = new AstConverter(owner, compilation.GetSemanticModel(tree));
+        var error = await Assert.ThrowsExactlyAsync<OperationTransformationException>(async () => await converter.Convert());
+        StringAssert.Contains(error.Message, "Direct assignment to event storage");
+        Assert.AreEqual("Changed = null", tree.GetText().ToString(error.SourceLocation.SourceSpan));
+    }
+
+    [TestMethod]
+    public async Task Convert_GenericStaticEvent_ReportsSourceInsteadOfSharingClosedTypeStorage()
+    {
+        const string source = """
+            using System;
+            public static class Owner
+            {
+                public sealed class Runtime<T>
+                {
+                    public static event Action? Changed;
+                }
+            }
+            """;
+        var compilation = CompileSource(source, out var tree);
+        var owner = compilation.GetTypeByMetadataName("Owner");
+        Assert.IsNotNull(owner);
+        var converter = new AstConverter(owner, compilation.GetSemanticModel(tree));
+        var error = await Assert.ThrowsExactlyAsync<SymbolTransformationException>(async () => await converter.Convert());
+        StringAssert.Contains(error.Message, "separate runtime state for each closed type");
+        Assert.AreEqual("Changed", tree.GetText().ToString(error.SourceLocation.SourceSpan));
+    }
+
     private static async Task RunScenarioAsync(string source, string script, params (string Type, string OutputPath)[] modules)
     {
-        var tree = CSharpSyntaxTree.ParseText(source, TestMetadataReferences.PreviewParseOptions, path: "EventProtocol.cs");
-        var compilation = CSharpCompilation.Create("EventProtocolTests", [tree],
-            TestMetadataReferences.Net11.Add(MetadataReference.CreateFromFile(typeof(ECMAScript.ECMAScriptModuleAttribute).Assembly.Location)),
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-        var errors = compilation.GetDiagnostics().Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ToArray();
-        Assert.IsEmpty(errors, string.Join(Environment.NewLine, errors.Select(static diagnostic => diagnostic.ToString())));
-
+        var compilation = CompileSource(source, out var tree);
         var root = RepositoryTemp.CreateDirectory("jazor-event-protocol-");
         try
         {
@@ -323,5 +359,17 @@ public sealed class AstConverterEventProtocolTests
         {
             Directory.Delete(root, recursive: true);
         }
+    }
+
+    private static CSharpCompilation CompileSource(string source, out SyntaxTree tree)
+    {
+        tree = CSharpSyntaxTree.ParseText(source, TestMetadataReferences.PreviewParseOptions, path: "EventProtocol.cs");
+        var compilation = CSharpCompilation.Create("EventProtocolTests", [tree],
+            TestMetadataReferences.Net11.Add(MetadataReference.CreateFromFile(typeof(ECMAScript.ECMAScriptModuleAttribute).Assembly.Location)),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var errors = compilation.GetDiagnostics().Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ToArray();
+        Assert.IsEmpty(errors, string.Join(Environment.NewLine, errors.Select(static diagnostic => diagnostic.ToString())));
+
+        return compilation;
     }
 }

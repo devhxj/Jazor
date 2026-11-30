@@ -1248,6 +1248,10 @@ public partial class SemanticWalker
 		if (Host?.RewriteSimpleAssignmentPreorder(operation, argument) is Expression preorderHostExpression)
 			return WithOriginIfMissing(preorderHostExpression, operation);
 
+		if (operation.Target is IEventReferenceOperation)
+			return HandleTransformationFailure<Node>(operation,
+				"Direct assignment to event storage is unsupported. Use += and -= for event subscriptions.");
+
 		if (operation.Target is IDiscardOperation)
 		{
 			// tuple 赋值不依赖 Roslyn 恰好插入 conversion。
