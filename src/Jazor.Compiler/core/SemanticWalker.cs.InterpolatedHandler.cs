@@ -21,9 +21,10 @@ public partial class SemanticWalker
         IInterpolatedStringHandlerCreationOperation operation, SenseArgument argument)
     {
         if (operation.HandlerCreation is not IObjectCreationOperation creation ||
-            creation.Type is not INamedTypeSymbol { TypeKind: TypeKind.Class, IsRecord: false } type ||
+            creation.Type is not INamedTypeSymbol { IsRecord: false } type ||
+            (type.TypeKind != TypeKind.Class && !StatelessSourceHandler.CanLower(type)) ||
             !TryGetCurrentModuleDeclaredName(type, out _))
-            return RejectHandler(operation, "Use a class declared in the same Jazor module.");
+            return RejectHandler(operation, "Use a source class or a stateless source struct captured by the Jazor module.");
 
         var conversion = operation.Parent;
         while (conversion is IConversionOperation)

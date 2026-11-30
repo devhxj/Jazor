@@ -14,9 +14,10 @@ internal static class ReadonlySourceStruct
         => type.GetMembers().OfType<IFieldSymbol>().Any(static field => !field.IsReadOnly && !field.IsStatic);
 
     public static bool CanLower(INamedTypeSymbol type)
-        => type is { TypeKind: TypeKind.Struct, IsRecord: false, IsGenericType: false } &&
-            // Interpolated handlers have a separate, class-only runtime protocol.
-            !Util.HasAttribute(type, "System.Runtime.CompilerServices.InterpolatedStringHandlerAttribute") &&
+        => StatelessSourceHandler.CanLower(type) ||
+            type is { TypeKind: TypeKind.Struct, IsRecord: false, IsGenericType: false } &&
+            // Interpolated handlers require the separate stateless protocol above.
+            !Util.HasAttribute(type, StatelessSourceHandler.AttributeName) &&
             type.AllInterfaces.IsEmpty &&
             // Fields-only mutable layouts support construction and reads. Instance methods
             // could expose mutations that require independent copies at storage boundaries.

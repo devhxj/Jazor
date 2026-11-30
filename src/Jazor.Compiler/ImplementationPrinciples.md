@@ -204,7 +204,7 @@
 
 `goto case` / `goto default` 支持常量 switch 内的跳转。首次进入时只求值一次 switch 输入，后续根据 Roslyn 绑定的目标节继续执行，保留嵌套块和 `finally` 的清理顺序。模式 switch、跨节局部变量以及需要跨出 switch 的无标签 `continue` 在原 goto 处报告不支持。
 
-自定义插值字符串 handler 支持同模块、按值传递的普通类。编译器使用 Roslyn 绑定的构造器和 Append 方法，按顺序传递原参数、格式和对齐，并遵循构造器 `out bool` 与 bool Append 的短路语义。构造器对调用接收者和先前值实参的依赖支持普通方法调用。带依赖的构造器调用、索引器、base 调用或条件访问，以及 struct / ref struct handler 保留源码诊断。普通字符串插值继续走字符串 lowering。
+自定义插值字符串 handler 支持同模块、按值传递的普通类，以及纳入模块源码闭包的无状态普通结构体。结构体仅支持一个显式构造器，可带末尾的 `out bool`；普通方法按值接收参数和返回结果。编译器使用 Roslyn 绑定的构造器和 Append 方法，按顺序传递原参数、格式和对齐，并遵循构造器 `out bool` 与 bool Append 的短路语义。构造器对调用接收者和先前值实参的依赖支持普通方法调用。带依赖的构造器调用、索引器、base 调用或条件访问，以及有状态、按引用传递或 ref struct handler 保留源码诊断。普通字符串插值继续走字符串 lowering。
 
 当前不实现 C# 动态绑定器、表达式树对象模型、固定内存/指针、持久 ref 位置、共享位置 ref/out、每个闭合泛型的静态存储、通用接口默认体/静态抽象分派、可变 record struct 隐式复制、可执行 record 构造器以及自定义枚举器/awaiter 协议。这些形式必须带源码位置明确失败。安全的现有 ref/out、JS iterable/Promise 宿主协议继续使用原有 lowering。
 

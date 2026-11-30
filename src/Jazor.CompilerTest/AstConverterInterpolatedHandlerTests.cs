@@ -12,7 +12,7 @@ namespace Jazor.CompilerTest;
 public sealed class AstConverterInterpolatedHandlerTests
 {
     [TestMethod]
-    public async Task Convert_ClassHandler_MatchesClrConstructorAppendAndCallOrder()
+    public async Task Convert_SourceHandlers_MatchClrConstructorAppendAndCallOrder()
     {
         var compilation = Compile("""
             static string trace = "";
@@ -86,6 +86,57 @@ public sealed class AstConverterInterpolatedHandlerTests
             }
 
             public static string RunOrdinary(int value) => $"ordinary {value}";
+            public static void Record(string text) { trace += text; }
+
+            static void WriteTopLevel(TopLevelHandler handler) { trace += "W"; }
+            public static string RunTopLevel(int value)
+            {
+                trace = "";
+                WriteTopLevel($"value {value}");
+                return trace;
+            }
+
+            static void WriteStateless(int mode, [InterpolatedStringHandlerArgument(nameof(mode))] StatelessHandler handler)
+            {
+                trace += "W";
+            }
+
+            public static string RunStateless(int mode)
+            {
+                trace = "";
+                WriteStateless(mode, $"a{Mark(mode == 1 ? 4 : 6)}b{Mark(5)}");
+                return trace;
+            }
+            """, """
+            [InterpolatedStringHandler]
+            public struct TopLevelHandler
+            {
+                public TopLevelHandler(int literalLength, int formattedCount) { }
+                public void AppendLiteral(string value) => Fixture.Record(value);
+                public void AppendFormatted<T>(T value) => Fixture.Record("F");
+            }
+
+            [InterpolatedStringHandler]
+            public struct StatelessHandler
+            {
+                public StatelessHandler(int literalLength, int formattedCount, int mode, out bool enabled)
+                {
+                    Fixture.Record($"C{literalLength}{formattedCount}");
+                    enabled = mode != 0;
+                }
+
+                public bool AppendLiteral(string value)
+                {
+                    Fixture.Record(value);
+                    return true;
+                }
+
+                public bool AppendFormatted(int value)
+                {
+                    Fixture.Record($"F{value}");
+                    return value != 4;
+                }
+            }
             """);
         using var image = new MemoryStream();
         var result = compilation.Emit(image);
@@ -95,7 +146,8 @@ public sealed class AstConverterInterpolatedHandlerTests
         try
         {
             var type = context.LoadFromStream(image).GetType("Fixture")!;
-            var cases = new[] { ("Run", (int?)0), ("Run", 1), ("Run", 2), ("Run", 3), ("RunNamed", null), ("RunVoid", null), ("RunOrdinary", 55) };
+            var cases = new[] { ("Run", (int?)0), ("Run", 1), ("Run", 2), ("Run", 3), ("RunNamed", null), ("RunVoid", null), ("RunOrdinary", 55),
+                ("RunTopLevel", 6), ("RunStateless", 0), ("RunStateless", 1), ("RunStateless", 2) };
             var assertions = new List<string>();
             foreach (var (name, value) in cases)
             {
@@ -112,7 +164,7 @@ public sealed class AstConverterInterpolatedHandlerTests
                 await File.WriteAllTextAsync(Path.Combine(root, "app.mjs"), script);
                 var testPath = Path.Combine(root, "test.mjs");
                 await File.WriteAllTextAsync(testPath, """
-                    import { Run, RunNamed, RunVoid, RunOrdinary } from './app.mjs';
+                    import { Run, RunNamed, RunVoid, RunOrdinary, RunTopLevel, RunStateless } from './app.mjs';
                     import assert from 'node:assert/strict';
                     globalThis.__jazorTest('CLR interpolated string handlers', () => {
                     """ + Environment.NewLine + string.Join(Environment.NewLine, assertions) + Environment.NewLine + "});");
@@ -131,33 +183,37 @@ public sealed class AstConverterInterpolatedHandlerTests
     }
 
     [TestMethod]
-    public async Task Convert_ExternalStructHandler_ReportsTheAuthoredInterpolation()
+    [DataRow("public int State;", DisplayName = "Handler with instance state")]
+    [DataRow("public void Mutate(ref int value) { }", DisplayName = "Handler with a byref member")]
+    public async Task Convert_UnsupportedTopLevelStructHandler_ReportsTheAuthoredInterpolation(string unsupportedMember)
     {
         var compilation = Compile("""
-            static void Write(ExternalHandler handler) { }
+            static void Write(UnsupportedHandler handler) { }
             public static void Run(int value) => Write($"{value}");
-            """, """
+            """, $$"""
             [InterpolatedStringHandler]
-            public struct ExternalHandler
+            public struct UnsupportedHandler
             {
-                public ExternalHandler(int literalLength, int formattedCount) { }
+                {{unsupportedMember}}
+                public UnsupportedHandler(int literalLength, int formattedCount) { }
                 public void AppendFormatted(int value) { }
             }
             """);
         var failure = await Assert.ThrowsExactlyAsync<OperationTransformationException>(() => Convert(compilation));
-        Assert.Contains("class declared in the same Jazor module", failure.Message);
+        Assert.Contains("stateless source struct captured by the Jazor module", failure.Message);
         var location = failure.SourceLocation;
         Assert.AreEqual("interpolated-handler.cs", location.SourceTree!.FilePath);
         Assert.AreEqual("$\"{value}\"", location.SourceTree.GetText().ToString(location.SourceSpan));
     }
 
     [TestMethod]
-    public async Task Convert_NestedStructHandler_ReportsTheAuthoredDeclaration()
+    public async Task Convert_StatefulNestedStructHandler_ReportsTheAuthoredDeclaration()
     {
         var compilation = Compile("""
             [InterpolatedStringHandler]
             public struct Handler
             {
+                public int State;
                 public Handler(int literalLength, int formattedCount) { }
                 public void AppendFormatted(int value) { }
             }
@@ -169,6 +225,27 @@ public sealed class AstConverterInterpolatedHandlerTests
         var location = failure.SourceLocation;
         Assert.AreEqual("interpolated-handler.cs", location.SourceTree!.FilePath);
         Assert.AreEqual("Handler", location.SourceTree.GetText().ToString(location.SourceSpan));
+    }
+
+    [TestMethod]
+    public async Task Convert_StatelessHandlerReceiverAssignment_ReportsTheAuthoredAssignment()
+    {
+        var compilation = Compile("""
+            static void Write(Handler handler) { }
+            public static void Run(int value) => Write($"{value}");
+            """, """
+            [InterpolatedStringHandler]
+            public struct Handler
+            {
+                public Handler(int literalLength, int formattedCount) { }
+                public void AppendFormatted(int value) { this = default; }
+            }
+            """);
+        var failure = await Assert.ThrowsExactlyAsync<OperationTransformationException>(() => Convert(compilation));
+        Assert.Contains("Assigning a source struct receiver", failure.Message);
+        var location = failure.SourceLocation;
+        Assert.AreEqual("interpolated-handler.cs", location.SourceTree!.FilePath);
+        Assert.AreEqual("this = default", location.SourceTree.GetText().ToString(location.SourceSpan));
     }
 
     private static CSharpCompilation Compile(string body, string additionalTypes = "")
