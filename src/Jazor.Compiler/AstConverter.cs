@@ -222,9 +222,18 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
 
         var members = new List<Statement>();
         var moduleEvents = new List<Statement>();
+        var staticConstructor = GetExplicitStaticConstructor(_classSymbol);
+        var staticInitializers = staticConstructor is null ? null : new List<Statement>();
+        if (staticConstructor is not null &&
+            (_classSymbol.IsGenericType || _options.Host is not null ||
+             !ReferenceEquals(_modulePolicy, AstConverterModulePolicy.Default) ||
+             _classSymbol.GetMembers().OfType<IFieldSymbol>().Any(field => !field.IsConst &&
+                 !ShouldBePrivate(field.DeclaredAccessibility) && ShouldIncludeModuleMember(field) && ShouldExportModuleMember(field))))
+            throw RejectStaticConstructor(staticConstructor, "module");
+
         // CLR storage is zeroed before any authored initializer can call back into the
         // module. Product hosts own their setup/state initialization phases themselves.
-        var defaultStorage = _options.Host is null && EnumerateModuleMembersForConversion()
+        var defaultStorage = staticConstructor is not null || _options.Host is null && EnumerateModuleMembersForConversion()
             .OfType<IFieldSymbol>().Where(ShouldIncludeModuleMember)
             .Any(field => StructuralRecordSupport.IsModuleLocalRecordStaticMember(field) ||
                 (GetFieldInitializerSyntax(field) is { } initializer &&
@@ -267,7 +276,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             switch (member)
             {
                 case IFieldSymbol field:
-                    await ConvertModuleField(members, field, cancellationToken, defaultStorage);
+                    await ConvertModuleField(members, field, cancellationToken, defaultStorage, staticInitializers);
                     break;
                 case IPropertySymbol:
                     break;                    
@@ -306,6 +315,8 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             }
         }
 
+        if (staticConstructor is not null)
+            defaultStorage!.AddRange(ConvertModuleStaticInitialization(staticConstructor, staticInitializers!, cancellationToken));
         if (defaultStorage is not null)
             members.InsertRange(0, defaultStorage);
         // 先初始化事件存储，模块或类的初始化器才可以安全地订阅。
@@ -529,7 +540,8 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
     /// <param name="statements"></param>
     /// <param name="symbol"></param>
     /// <returns></returns>
-    private async Task ConvertModuleField(List<Statement> statements, IFieldSymbol symbol, CancellationToken cancellationToken, List<Statement>? defaultStorage = null)
+    private async Task ConvertModuleField(List<Statement> statements, IFieldSymbol symbol, CancellationToken cancellationToken,
+        List<Statement>? defaultStorage = null, List<Statement>? staticInitializers = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -542,7 +554,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                 new VariableDeclarator(new Identifier(localName), GetMemberFieldDefaultValue(symbol))));
             target = defaultStorage;
             if (GetFieldInitializerSyntax(symbol) is not null)
-                statements.Add(new NonSpecialExpressionStatement(new AssignmentExpression(Operator.Assignment,
+                (staticInitializers ?? statements).Add(new NonSpecialExpressionStatement(new AssignmentExpression(Operator.Assignment,
                     new Identifier(localName), initializer!)));
         }
         if (ShouldBePrivate(symbol.DeclaredAccessibility) ||
@@ -591,12 +603,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             _options.DeclaredNames?.ContainsKey(symbol.OriginalDefinition) == true);
 
         if (symbol.MethodKind == MethodKind.SharedConstructor)
-        {
-            if (symbol.IsImplicitlyDeclared)
-                return;
-
-            throw RejectStaticConstructor(symbol, "module");
-        }
+            return;
 
         if (Util.IsBodylessInitAccessor(symbol))
             return;
@@ -721,6 +728,13 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
 
         if (refParas.Count > 0)
             body = RefOutReturnProtocol.Apply(body, refParas, hasReturn);
+
+        if (GetExplicitStaticConstructor(symbol.ContainingType) is { } moduleStaticConstructor)
+        {
+            if (symbol.IsAsync || functionOperation is not null && OperationTree.ContainsYieldOperation(functionOperation))
+                throw RejectStaticConstructor(moduleStaticConstructor, "module");
+            body = PrependStaticInitialization(body, symbol.ContainingType);
+        }
 
         var localName = GetModuleDeclaredName(symbol);
         var identifier = new Identifier(localName);
@@ -1020,7 +1034,9 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                 ? GetMemberBackingFieldName((IPropertySymbol)symbol.AssociatedSymbol!)
                 : GetMemberFieldDeclaredName(backingField);
             var backField = CreatePrivateStorageKey(backingField, backName);
-            Expression receiver = new ThisExpression();
+            Expression receiver = symbol.IsStatic && GetExplicitStaticConstructor(symbol.ContainingType) is not null
+                ? new Identifier(GetModuleDeclaredName(symbol.ContainingType))
+                : new ThisExpression();
             if (backingField is not null)
                 receiver = _options.Host?.RewriteAutoPropertyBackingFieldReceiver(backingField, receiver) ?? receiver;
 
@@ -1068,6 +1084,13 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             // Runtime class methods use the same caller protocol as module functions. Library
             // recovery must not accept ref/out calls whose callee silently returns undefined.
             body = RefOutReturnProtocol.Apply(body, writableParameters, !symbol.ReturnsVoid);
+        if (symbol.IsStatic && GetExplicitStaticConstructor(symbol.ContainingType) is { } staticConstructor)
+        {
+            if (symbol.IsAsync || isGenerator)
+                throw RejectStaticConstructor(staticConstructor, "member");
+            body = PrependStaticInitialization(body, symbol.ContainingType);
+        }
+
         if (eventAccessorName is not null)
         {
             // Custom accessors receive a callable delegate value, including the original method
@@ -1336,12 +1359,15 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         }
 
         var body = lowering.Body;
+        var containingType = lowering.Symbol.ContainingType;
         if (baseType is not null)
         {
-            var statements = CreateSuperConstructorStatements(lowering.Initializer, lowering.Symbol.ContainingType, cancellationToken);
+            var statements = CreateSuperConstructorStatements(lowering.Initializer, containingType, cancellationToken);
             statements.AddRange(body.Body);
             body = new FunctionBody(NodeList.From(statements), body.Strict);
         }
+        if (GetExplicitStaticConstructor(containingType) is not null)
+            body = PrependStaticInitialization(body, containingType);
 
         var writableParameters = lowering.Symbol.Parameters
             .Where(static parameter => parameter.RefKind is RefKind.Ref or RefKind.Out)
@@ -1435,13 +1461,16 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                     JavaScriptAstFactory.CreateStringLiteral(
                         $"No matching constructor overload for {containingType.Name}.")))));
 
+        var body = new FunctionBody(NodeList.From(statements), strict: true);
+        if (GetExplicitStaticConstructor(containingType) is not null)
+            body = PrependStaticInitialization(body, containingType);
         return new MethodDefinition(
             PropertyKind.Method,
             key: new Identifier("constructor"),
             value: new FunctionExpression(
                 id: null,
                 parameters: NodeList.Empty<Node>(),
-                body: new FunctionBody(NodeList.From(statements), strict: true),
+                body: body,
                 generator: false,
                 async: false),
             computed: false,
@@ -1542,11 +1571,16 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
 
         ValidateRuntimeClassJavaScriptNameScope(symbol);
 
+        var staticConstructor = GetExplicitStaticConstructor(symbol);
+        if (staticConstructor is not null &&
+            (symbol.IsGenericType || _options.Host is not null || _options.RuntimeMemberFilter is not null))
+            throw RejectStaticConstructor(staticConstructor, "member");
+
         var nodes = new List<Node>();
         var staticInitializers = symbol.GetMembers().OfType<IFieldSymbol>()
             .Where(field => field.IsStatic && ShouldIncludeMemberClassMember(field.AssociatedSymbol ?? field))
             .Where(field => GetFieldInitializerSyntax(field) is not null).ToArray();
-        var needsStaticInitializationBlock = staticInitializers.Any(field =>
+        var needsStaticInitializationBlock = staticConstructor is not null || staticInitializers.Any(field =>
             !GetSemanticModel(GetFieldInitializerSyntax(field)!).GetConstantValue(GetFieldInitializerSyntax(field)!.Value).HasValue);
         var constructorLowerings = GetMemberConstructorLowerings(symbol, baseType, cancellationToken);
         var hasExplicitConstructor = constructorLowerings.Count > 0;
@@ -1579,6 +1613,9 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             switch (member)
             {
                 case IFieldSymbol field when field.IsImplicitlyDeclared:
+                    break;
+                case IFieldSymbol field when field.IsStatic && !field.IsConst && staticConstructor is not null:
+                    nodes.AddRange(ConvertLazyStaticField(field));
                     break;
                 case IFieldSymbol field:
                     nodes.Add(ConvertMemberField(
@@ -1631,9 +1668,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                         constructorsEmitted = true;
                     }
                     break;
-                case IMethodSymbol ctor when ctor.MethodKind == MethodKind.SharedConstructor:
-                    if (!ctor.IsImplicitlyDeclared)
-                        throw RejectStaticConstructor(ctor, "member");
+                case IMethodSymbol { MethodKind: MethodKind.SharedConstructor }:
                     break;
                 case IMethodSymbol accessor when accessor.AssociatedSymbol is IEventSymbol:
                     break;
@@ -1685,8 +1720,8 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             }
         }
 
-        if (baseType is not null && !hasExplicitConstructor)
-            nodes.Insert(0, CreateImplicitBaseConstructor(symbol, cancellationToken));
+        if (!hasExplicitConstructor && (baseType is not null || staticConstructor is not null))
+            nodes.Insert(0, CreateImplicitBaseConstructor(symbol, baseType, cancellationToken));
 
         // Interface-typed calls use the same slot for explicit and public implementations.
         // A derived class that reimplements the interface can change its binding even
@@ -1732,7 +1767,10 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                 var target = new MemberExpression(new ThisExpression(), authored.Key, authored.Computed, false);
                 initializers.Add(new NonSpecialExpressionStatement(new AssignmentExpression(Operator.Assignment, target, authored.Value!)));
             }
-            nodes.Add(new StaticBlock(NodeList.From(initializers)));
+            if (staticConstructor is null)
+                nodes.Add(new StaticBlock(NodeList.From(initializers)));
+            else
+                nodes.AddRange(ConvertStaticInitialization(symbol, staticConstructor, initializers, cancellationToken));
         }
 
         var className = ModuleDeclaredNames.ContainsKey(symbol.OriginalDefinition)
@@ -1759,6 +1797,103 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
 
         return declaration;
     }
+
+    private static IMethodSymbol? GetExplicitStaticConstructor(INamedTypeSymbol type)
+        => type.StaticConstructors.FirstOrDefault(static constructor => !constructor.IsImplicitlyDeclared);
+
+    private FunctionBody PrependStaticInitialization(FunctionBody body, INamedTypeSymbol type)
+        => new(NodeList.From(new[] { CreateStaticInitializationCall(type) }.Concat(body.Body)), body.Strict);
+
+    private Statement CreateStaticInitializationCall(INamedTypeSymbol type)
+        => new NonSpecialExpressionStatement(new CallExpression(
+            SymbolEqualityComparer.Default.Equals(type, _classSymbol)
+                ? new Identifier("$initializeType")
+                : new MemberExpression(new Identifier(GetModuleDeclaredName(type)), new Identifier("$initializeType"), false, false),
+            NodeList.Empty<Expression>(), false));
+
+    private IEnumerable<Node> ConvertLazyStaticField(IFieldSymbol field)
+    {
+        var property = ConvertMemberField(field, suppressInitializer: true);
+        var storage = new PrivateIdentifier("$static" + Format.HashName(field.OriginalDefinition.ToDisplayString(Format.NameFormat)));
+        yield return new PropertyDefinition(storage, property.Value, false, true, NodeList.Empty<Decorator>());
+        var receiver = new Identifier(GetModuleDeclaredName(field.ContainingType));
+        var access = new MemberExpression(receiver, storage, false, false);
+        var value = new Identifier("value");
+        yield return CreateLazyStaticAccessor(PropertyKind.Get, new ReturnStatement(access), NodeList.Empty<Node>());
+        yield return CreateLazyStaticAccessor(PropertyKind.Set, new NonSpecialExpressionStatement(
+            new AssignmentExpression(Operator.Assignment, access, value)), NodeList.From<Node>(value));
+
+        MethodDefinition CreateLazyStaticAccessor(PropertyKind kind, Statement statement, in NodeList<Node> parameters)
+            => new(kind, property.Key,
+                new FunctionExpression(null, parameters,
+                    new FunctionBody(NodeList.From<Statement>(CreateStaticInitializationCall(field.ContainingType), statement), true),
+                    generator: false, async: false), false, true, NodeList.Empty<Decorator>());
+    }
+
+    private IEnumerable<Node> ConvertStaticInitialization(INamedTypeSymbol type, IMethodSymbol constructor,
+        List<Statement> initializers, CancellationToken cancellationToken)
+    {
+        var receiver = new Identifier(GetModuleDeclaredName(type));
+        var stateKey = new PrivateIdentifier("$initializationState");
+        var failureKey = new PrivateIdentifier("$initializationFailure");
+        var state = new MemberExpression(receiver, stateKey, false, false);
+        var failure = new MemberExpression(receiver, failureKey, false, false);
+        yield return new PropertyDefinition(stateKey, StaticInitializationNumber(0), false, true, NodeList.Empty<Decorator>());
+        yield return new PropertyDefinition(failureKey, null, false, true, NodeList.Empty<Decorator>());
+        yield return new MethodDefinition(PropertyKind.Method, new Identifier("$initializeType"),
+            new FunctionExpression(null, NodeList.Empty<Node>(),
+                CreateStaticInitializationBody(type, constructor, initializers, state, failure, cancellationToken), false, false),
+            false, true, NodeList.Empty<Decorator>());
+    }
+
+    private IEnumerable<Statement> ConvertModuleStaticInitialization(IMethodSymbol constructor,
+        List<Statement> initializers, CancellationToken cancellationToken)
+    {
+        var state = new Identifier("$initializationState");
+        var failure = new Identifier("$initializationFailure");
+        yield return new VariableDeclaration(VariableDeclarationKind.Let, NodeList.From(
+            new VariableDeclarator(state, StaticInitializationNumber(0)), new VariableDeclarator(failure, null)));
+        yield return new FunctionDeclaration(new Identifier("$initializeType"), NodeList.Empty<Node>(),
+            CreateStaticInitializationBody(constructor.ContainingType, constructor, initializers, state, failure, cancellationToken),
+            generator: false, async: false);
+    }
+
+    private FunctionBody CreateStaticInitializationBody(INamedTypeSymbol type, IMethodSymbol constructor,
+        List<Statement> initializers, Expression state, Expression failure, CancellationToken cancellationToken)
+    {
+        var error = new Identifier("$error");
+        var syntax = (ConstructorDeclarationSyntax)constructor.DeclaringSyntaxReferences[0].GetSyntax(cancellationToken);
+        var root = (SyntaxNode?)syntax.Body ?? syntax.ExpressionBody!.Expression;
+        var operation = GetSemanticModel(root).GetOperation(root)!;
+        var body = ConvertMemberOperationToFunctionBody(operation, returnsVoid: true, cancellationToken,
+            runtimeType: type, isExpressionBody: syntax.ExpressionBody is not null);
+        // Run authored statements in their own function. A bare return must complete
+        // the initialization instead of leaving the type permanently marked running.
+        var runBody = new ArrowFunctionExpression(NodeList.Empty<Node>(), body, expression: false, async: false);
+        initializers.Add(new NonSpecialExpressionStatement(new CallExpression(runBody, NodeList.Empty<Expression>(), false)));
+        initializers.Add(Assign(state, Number(2)));
+
+        // 0 = untouched, 1 = running (same-thread reentry sees partial state), 2 = done,
+        // 3 = failed. Cache the failing value independently because JS can throw null.
+        Statement[] initialize =
+        [
+            new IfStatement(new NonLogicalBinaryExpression(Operator.StrictEquality, state, Number(3)), new ThrowStatement(failure), null),
+            new IfStatement(new NonLogicalBinaryExpression(Operator.StrictInequality, state, Number(0)), new ReturnStatement(null), null),
+            Assign(state, Number(1)),
+            new TryStatement(new NestedBlockStatement(NodeList.From(initializers)),
+                new CatchClause(error, new NestedBlockStatement(NodeList.From<Statement>(
+                    Assign(failure, error), Assign(state, Number(3)), new ThrowStatement(error)))), null)
+        ];
+
+        return new FunctionBody(NodeList.From(initialize), true);
+
+        static NumericLiteral Number(int value) => StaticInitializationNumber(value);
+        static Statement Assign(Expression target, Expression value)
+            => new NonSpecialExpressionStatement(new AssignmentExpression(Operator.Assignment, target, value));
+    }
+
+    private static NumericLiteral StaticInitializationNumber(int value)
+        => new(value, value.ToString(CultureInfo.InvariantCulture));
 
     private static bool HasDeferredConstructorInitializer(
         IPropertySymbol property,
@@ -2396,7 +2531,8 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
     }
 
     private static SymbolTransformationException RejectStaticConstructor(IMethodSymbol constructor, string classKind)
-        => new(constructor.Kind, $"Jazor {classKind} class does not support static constructor {constructor.Name}.",
+        => new(constructor.Kind,
+            $"Jazor {classKind} class does not support static constructor {constructor.Name} with this type or member shape.",
             constructor.Locations.FirstOrDefault() ?? Location.None);
 
     private INamedTypeSymbol? GetSupportedMemberBaseType(INamedTypeSymbol symbol)
@@ -2426,11 +2562,13 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             authoredBase?.Type.GetLocation() ?? symbol.Locations.FirstOrDefault() ?? Location.None);
     }
 
-    private MethodDefinition CreateImplicitBaseConstructor(INamedTypeSymbol derivedType, CancellationToken cancellationToken)
+    private MethodDefinition CreateImplicitBaseConstructor(INamedTypeSymbol derivedType, INamedTypeSymbol? baseType, CancellationToken cancellationToken)
     {
         var body = new FunctionBody(
             strict: true,
-            body: NodeList.From(CreateSuperConstructorStatements(null, derivedType, cancellationToken)));
+            body: baseType is null ? NodeList.Empty<Statement>() : NodeList.From(CreateSuperConstructorStatements(null, derivedType, cancellationToken)));
+        if (GetExplicitStaticConstructor(derivedType) is not null)
+            body = PrependStaticInitialization(body, derivedType);
 
         return new MethodDefinition(
             PropertyKind.Method,

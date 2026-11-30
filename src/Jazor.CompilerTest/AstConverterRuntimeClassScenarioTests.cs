@@ -13,6 +13,82 @@ namespace Jazor.CompilerTest;
 public sealed class AstConverterRuntimeClassScenarioTests
 {
     [TestMethod]
+    public async Task ConvertModule_StaticConstructors_InitializeOnDemandAndCacheFailure()
+    {
+        var fixture = CompileModule(
+            """
+            using System;
+            public static class TestModule
+            {
+                private static int trace;
+                static TestModule() { trace = 1; }
+                public static int ReadTrace() => trace;
+                private static int Mark(int value) => trace = trace * 10 + value;
+                public static int Read() => First.Value;
+                public static int ReadOther() => Second.Value;
+                public static int ReadFailed() => Failed.Value;
+                public static int Create() => new Instance().Read();
+                public class First
+                {
+                    public static int Value = Mark(2);
+                    static First() { Value = Second.Value + 1; }
+                }
+                public class Second
+                {
+                    public static int Value { get; set; }
+                    static Second() { Value = First.Value + 1; Mark(3); }
+                }
+                public class Failed
+                {
+                    public static int Value = Mark(4);
+                    static Failed() { throw null!; }
+                }
+                public class Instance
+                {
+                    private static int value;
+                    static Instance() => value = Mark(5);
+                    public int Read() => value;
+                }
+            }
+            """,
+            "ast-converter-runtime-class.explicit-static-initialization");
+        var module = await new AstConverter(fixture.Module, fixture.SemanticModel).Convert();
+
+        Assert.IsNotNull(module);
+        var script = module.ToKnRECMAScript();
+        _ = new Parser().ParseModule(script);
+        var root = Path.Combine(RepositoryTemp.Root, "jazor-explicit-static-initialization-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(root, "module.mjs"), script);
+            var testPath = Path.Combine(root, "module.test.mjs");
+            await File.WriteAllTextAsync(testPath,
+                """
+                import { ReadTrace, Read, ReadOther, ReadFailed, Create } from "./module.mjs";
+                globalThis.__jazorTest("explicit static constructor initialization", () => {
+                    if (ReadTrace() !== 1 || Read() !== 14 || ReadOther() !== 13 || Read() !== 14 || ReadTrace() !== 123)
+                        throw new Error("first use and reentrant initialization order");
+                    const errors = [];
+                    for (let attempt = 0; attempt < 2; attempt++) {
+                        try { ReadFailed(); } catch (error) { errors.push(error); }
+                    }
+                    if (errors.length !== 2 || errors[0] !== null || errors[1] !== null || ReadTrace() !== 1234)
+                        throw new Error("failed initializer executed twice or changed exception");
+                    if (Create() !== 12345 || Create() !== 12345 || ReadTrace() !== 12345)
+                        throw new Error("construction must initialize exactly once");
+                });
+                """);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await NodeModuleRunner.RunAsync(root, testPath, cancellationToken: timeout.Token);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
     public async Task ConvertModule_BaseFields_KeepHiddenSlotsSeparateAcrossUpdatesAndRefCalls()
     {
         var fixture = CompileModule(

@@ -900,12 +900,12 @@ Assert.AreEqual(
     }
 
     [TestMethod]
-    public async Task Convert_ClassWithNestedClassStaticConstructor_ReportsAuthoredLocation()
+    public async Task Convert_ClassWithGenericNestedClassStaticConstructor_ReportsAuthoredLocation()
     {
         var code = """
             public static class TestClass
             {
-                public class NestedClass
+                public class NestedClass<T>
                 {
                     static NestedClass()
                     {
@@ -919,7 +919,7 @@ Assert.AreEqual(
 
         var exception = await Assert.ThrowsAsync<SymbolTransformationException>(converter.Convert);
 
-        Assert.AreEqual("Jazor member class does not support static constructor .cctor.", exception.Message);
+        Assert.AreEqual("Jazor member class does not support static constructor .cctor with this type or member shape.", exception.Message);
         Assert.AreEqual("NestedClass", exception.SourceLocation.SourceTree!.GetText().ToString(exception.SourceLocation.SourceSpan));
     }
 
@@ -3211,7 +3211,7 @@ export function Method_04bbed0f7a07bb40(a, b) {
 
         // Assert
         var exception = await Assert.ThrowsAsync<SymbolTransformationException>(converter.Convert);
-        Assert.AreEqual("Jazor module class does not support static constructor .cctor.", exception.Message);
+        Assert.AreEqual("Jazor module class does not support static constructor .cctor with this type or member shape.", exception.Message);
         Assert.AreEqual("TestClass", exception.SourceLocation.SourceTree!.GetText().ToString(exception.SourceLocation.SourceSpan));
     }
 

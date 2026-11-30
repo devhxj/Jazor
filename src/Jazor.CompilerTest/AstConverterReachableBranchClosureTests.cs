@@ -1083,13 +1083,13 @@ public sealed class AstConverterReachableBranchClosureTests
     }
 
     [TestMethod]
-    public async Task Convert_RuntimeClassStaticConstructor_RejectsTheUnsupportedInitializationProtocol()
+    public async Task Convert_RuntimeClassStaticConstructor_RejectsGenericStaticStorage()
     {
         var fixture = CompileModule(
             """
             public static class TestModule
             {
-                public sealed class ReleaseSession
+                public sealed class ReleaseSession<T>
                 {
                     public static int Current { get; set; }
 
