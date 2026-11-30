@@ -199,10 +199,10 @@ public partial class SemanticWalker
 		// by the syntax node. Preserve that identifier directly so nested-loop control flow remains
 		// valid JavaScript (`break outer;` / `continue outer;`).
 		if (operation.Syntax is BreakStatementSyntax breakSyntax)
-			return breakSyntax.Name is null ? GetDispatchedLoopLabel(operation, argument) : new Identifier(breakSyntax.Name.Identifier.Text);
+			return breakSyntax.Name is null ? GetDispatchedBranchLabel(operation, argument) : new Identifier(breakSyntax.Name.Identifier.Text);
 
 		if (operation.Syntax is ContinueStatementSyntax continueSyntax)
-			return continueSyntax.Name is null ? GetDispatchedLoopLabel(operation, argument) : new Identifier(continueSyntax.Name.Identifier.Text);
+			return continueSyntax.Name is null ? GetDispatchedBranchLabel(operation, argument) : new Identifier(continueSyntax.Name.Identifier.Text);
 
 		return HandleTransformationFailure<Identifier>(
 			operation,

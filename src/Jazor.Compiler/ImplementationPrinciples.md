@@ -200,9 +200,9 @@
 
 模式 switch 的 return、await、yield、continue 和带标签的转移不能被额外函数截断；保留原函数控制流，并在执行 case 测试前声明测试需要的变量。额外临时变量是保真手段。
 
-普通 goto label 支持当前代码块中的标签，包括前跳、回跳、离开嵌套块和经过 finally。跳转前的普通局部变量可以保留在分派块外。分派区内需要跨段保留的局部变量、块级 using 声明、局部函数和外层 switch 的 break，均在 goto 处报告不支持。
+普通 goto label 支持当前代码块中的标签，包括前跳、回跳、离开嵌套块和经过 finally。跳转前的普通局部变量可以保留在分派块外。分派区内需要跨段保留的局部变量、块级 using 声明、和局部函数，均在 goto 处报告不支持。
 
-`goto case` / `goto default` 支持常量 switch 内的跳转。首次进入时只求值一次 switch 输入，后续根据 Roslyn 绑定的目标节继续执行，保留嵌套块和 `finally` 的清理顺序。跨分派循环的 break / continue 仍指向 Roslyn 绑定的源循环。模式 switch 和跨节局部变量在原 goto 处报告不支持。
+`goto case` / `goto default` 支持常量 switch 内的跳转。首次进入时只求值一次 switch 输入，后续根据 Roslyn 绑定的目标节继续执行，保留嵌套块和 `finally` 的清理顺序。跨分派循环的 break / continue 仍指向 Roslyn 绑定的源循环或 switch。模式 switch 和跨节局部变量在原 goto 处报告不支持。
 
 自定义插值字符串 handler 支持同模块、按值传递的普通类，以及纳入模块源码闭包的无状态普通结构体。结构体仅支持一个显式构造器，可带末尾的 `out bool`；普通方法按值接收参数和返回结果。编译器使用 Roslyn 绑定的构造器和 Append 方法，按顺序传递原参数、格式和对齐，并遵循构造器 `out bool` 与 bool Append 的短路语义。构造器对调用接收者和先前值实参的依赖支持普通方法调用。带依赖的构造器调用、索引器、base 调用或条件访问，以及有状态、按引用传递或 ref struct handler 保留源码诊断。普通字符串插值继续走字符串 lowering。
 

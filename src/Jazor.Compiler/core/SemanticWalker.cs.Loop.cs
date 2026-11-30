@@ -44,7 +44,7 @@ public partial class SemanticWalker
 			body = new NestedBlockStatement(NodeList.From(bindings));
 		}
 
-		return LabelDispatchedLoop(operation, new ForOfStatement(left, right, body, @await: operation.IsAsynchronous));
+		return LabelDispatchTarget(operation, new ForOfStatement(left, right, body, @await: operation.IsAsynchronous));
 	}
 
 	/// <summary>
@@ -312,10 +312,10 @@ public partial class SemanticWalker
 			// the JS for initializer empty whenever Roslyn proves a nested function captures it.
 			return new NestedBlockStatement(NodeList.From<Statement>(
 				declaration,
-				LabelDispatchedLoop(operation, new ForStatement(null, test, updateExpression, body))));
+				LabelDispatchTarget(operation, new ForStatement(null, test, updateExpression, body))));
 		}
 
-		return LabelDispatchedLoop(operation, new ForStatement(init, test, updateExpression, body));
+		return LabelDispatchTarget(operation, new ForStatement(init, test, updateExpression, body));
 	}
 
 	private static bool HasCapturedForControlVariable(IForLoopOperation operation)
@@ -395,9 +395,9 @@ public partial class SemanticWalker
 
 		// ConditionIsTop: true = while (条件在顶部), false = do-while (条件在底部)
 		if (!operation.ConditionIsTop)
-			return LabelDispatchedLoop(operation, new DoWhileStatement(body, test));
+			return LabelDispatchTarget(operation, new DoWhileStatement(body, test));
 		else
-			return LabelDispatchedLoop(operation, new WhileStatement(test, body));
+			return LabelDispatchTarget(operation, new WhileStatement(test, body));
 	}
 
 }

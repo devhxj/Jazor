@@ -193,6 +193,46 @@ public sealed class AstConverterSwitchTransferTests
         await AssertMatchesClr(compilation, [0, 1, 2], "Run", "RunLabelBreak", "RunNamedLabel");
     }
 
+    [TestMethod]
+    public async Task Convert_LabelDispatcherBreak_ExitsTheEnclosingSwitchAfterFinally()
+    {
+        var compilation = Compile("""
+            public static int Run(int input)
+            {
+                int trace = 0;
+                switch (input)
+                {
+                    case 0: goto case 1;
+                    case 1:
+                    {
+                        retry:
+                        trace = trace * 10 + 1;
+                        if (trace == 1) goto retry;
+                        try { break; }
+                        finally { trace = trace * 10 + 2; }
+                    }
+                    default:
+                        trace = 3;
+                        break;
+                }
+                switch (trace)
+                {
+                    case int n when n == 112:
+                    {
+                        retryPattern:
+                        trace++;
+                        if (trace == 113) goto retryPattern;
+                        break;
+                    }
+                    default:
+                        break;
+                }
+                return trace;
+            }
+            """);
+        await AssertMatchesClr(compilation, [0, 1, 2], "Run");
+    }
+
     private static async Task AssertMatchesClr(CSharpCompilation compilation, int[] inputs, params string[] methodNames)
     {
         using var image = new MemoryStream();

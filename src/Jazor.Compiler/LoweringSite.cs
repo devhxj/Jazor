@@ -37,7 +37,7 @@ internal enum LoweringSiteKind
     SwitchDispatch,
     InterpolatedHandler,
     LabelDispatch,
-    DispatchLoopLabel
+    DispatchTargetLabel
 }
 
 /// <summary>
@@ -77,7 +77,7 @@ internal readonly record struct LoweringSite(LoweringSiteKind Kind, string Slot 
             LoweringSiteKind.SwitchDispatch => "swdispatch",
             LoweringSiteKind.InterpolatedHandler => "handler",
             LoweringSiteKind.LabelDispatch => "gotodispatch",
-            LoweringSiteKind.DispatchLoopLabel => "dispatchloop",
+            LoweringSiteKind.DispatchTargetLabel => "dispatchtarget",
             _ => "temp"
         };
 
@@ -159,8 +159,8 @@ internal readonly record struct LoweringSite(LoweringSiteKind Kind, string Slot 
     public static LoweringSite LabelDispatch(string slot)
         => new(LoweringSiteKind.LabelDispatch, slot);
 
-    public static LoweringSite DispatchLoopLabel()
-        => new(LoweringSiteKind.DispatchLoopLabel, "target");
+    public static LoweringSite DispatchTargetLabel()
+        => new(LoweringSiteKind.DispatchTargetLabel, "target");
 
     public static LoweringSite SwitchDispatch(string slot)
         => new(LoweringSiteKind.SwitchDispatch, slot);

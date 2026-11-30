@@ -60,7 +60,7 @@ public partial class SemanticWalker
 		{
 			if (hasPatternCase)
 				return RejectSwitchTransfer(firstTransfer);
-			return BuildSwitchDispatch(operation, argument, firstTransfer);
+			return LabelDispatchTarget(operation, BuildSwitchDispatch(operation, argument, firstTransfer));
 		}
 
 		// 模式匹配根据控制流选择结构化 switch 或简单 IIFE。
@@ -71,12 +71,12 @@ public partial class SemanticWalker
 			if (OperationTree.ContainsOperation(operation, static child => child is IReturnOperation or IAwaitOperation ||
 				child is IBranchOperation { BranchKind: BranchKind.Continue or BranchKind.GoTo } ||
 				child.Syntax is Microsoft.CodeAnalysis.CSharp.Syntax.BreakStatementSyntax { Name: not null }))
-				return BuildStructuredPatternSwitch(operation, argument);
+				return LabelDispatchTarget(operation, BuildStructuredPatternSwitch(operation, argument));
 			return VisitSwitchPatternMatching(operation, argument);
 		}
 
 		// 否则转换为传统的 switch 语句
-		return VisitSwitchTraditional(operation, argument);
+		return LabelDispatchTarget(operation, VisitSwitchTraditional(operation, argument));
 	}
 
 	private static bool IsSwitchTransfer(IBranchOperation branch)
@@ -94,7 +94,7 @@ public partial class SemanticWalker
 		return null;
 	}
 
-	private Node BuildSwitchDispatch(ISwitchOperation operation, SenseArgument argument, IBranchOperation firstTransfer)
+	private Statement BuildSwitchDispatch(ISwitchOperation operation, SenseArgument argument, IBranchOperation firstTransfer)
 	{
 		// Each case dispatches into a fresh lexical block. Storage carried across sections
 		// would need to outlive that block, so reject the jump at the authored goto.
@@ -112,7 +112,7 @@ public partial class SemanticWalker
 		{
 			if (section.Descendants().OfType<ILocalReferenceOperation>().Any(local =>
 					localSections.TryGetValue(local.Local, out var owner) && owner != section))
-				return HandleTransformationFailure<Node>(firstTransfer,
+				return HandleTransformationFailure<Statement>(firstTransfer,
 					"Goto case/default requires local variables scoped to one section.");
 		}
 

@@ -578,7 +578,6 @@ public sealed class SemanticWalkerLanguageProtocolScenarioTests
 
     [TestMethod]
     [DataRow("if (value > 0) goto done; int step = value; value += step; done: return value;", "goto done;", DisplayName = "Across local initialization")]
-    [DataRow("switch (value) { case 1: { retry: if (value == 0) break; value--; goto retry; } } return value;", "goto retry;", DisplayName = "Enclosing switch break")]
     public void Visit_LabelGoto_ReportsTheAuthoredJump(string body, string jump)
     {
         var block = GetBlock(

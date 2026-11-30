@@ -13,11 +13,11 @@ public partial class SemanticWalker
 
     private readonly List<LabelDispatch> _labelDispatches = [];
     private readonly List<IOperation> _branchDispatchBoundaries = [];
-    private readonly Dictionary<ILoopOperation, Identifier> _dispatchLoopLabels = [];
+    private readonly Dictionary<IOperation, Identifier> _dispatchTargetLabels = [];
 
-    // A synthetic switch or loop can capture an unqualified branch. Resolve the
-    // authored loop by Roslyn symbol and label its actual JavaScript iteration statement.
-    private Identifier? GetDispatchedLoopLabel(IBranchOperation branch, SenseArgument argument)
+    // A synthetic switch or loop can capture an unqualified branch. Resolve its
+    // authored loop or switch by Roslyn symbol and label the emitted target.
+    private Identifier? GetDispatchedBranchLabel(IBranchOperation branch, SenseArgument argument)
     {
         if (_branchDispatchBoundaries.Count == 0)
             return null;
@@ -28,31 +28,36 @@ public partial class SemanticWalker
             if (parent is IAnonymousFunctionOperation or ILocalFunctionOperation)
                 break;
 
-            if (parent is ILoopOperation loop && SymbolEqualityComparer.Default.Equals(branch.Target,
-                    branch.BranchKind == BranchKind.Continue ? loop.ContinueLabel : loop.ExitLabel))
-                return crossesDispatcher ? GetLoopLabel(loop, argument) : null;
+            var target = parent switch
+            {
+                ILoopOperation loop => branch.BranchKind == BranchKind.Continue ? loop.ContinueLabel : loop.ExitLabel,
+                ISwitchOperation @switch when branch.BranchKind == BranchKind.Break => @switch.ExitLabel,
+                _ => null
+            };
+            if (SymbolEqualityComparer.Default.Equals(branch.Target, target))
+                return crossesDispatcher ? GetDispatchTargetLabel(parent, argument) : null;
 
             crossesDispatcher |= _branchDispatchBoundaries.Contains(parent);
         }
         return null;
     }
 
-    private Identifier GetLoopLabel(ILoopOperation loop, SenseArgument argument)
+    private Identifier GetDispatchTargetLabel(IOperation target, SenseArgument argument)
     {
-        if (!_dispatchLoopLabels.TryGetValue(loop, out var label))
+        if (!_dispatchTargetLabels.TryGetValue(target, out var label))
         {
-            label = new Identifier(AllocateUniqueName(loop, argument, LoweringSite.DispatchLoopLabel()));
-            _dispatchLoopLabels.Add(loop, label);
+            label = new Identifier(AllocateUniqueName(target, argument, LoweringSite.DispatchTargetLabel()));
+            _dispatchTargetLabels.Add(target, label);
         }
         return label;
     }
 
-    private Statement LabelDispatchedLoop(ILoopOperation loop, Statement statement)
+    private Statement LabelDispatchTarget(IOperation target, Statement statement)
     {
-        if (!_dispatchLoopLabels.TryGetValue(loop, out var label))
+        if (!_dispatchTargetLabels.TryGetValue(target, out var label))
             return statement;
 
-        _dispatchLoopLabels.Remove(loop);
+        _dispatchTargetLabels.Remove(target);
         return new LabeledStatement(label, statement);
     }
 
@@ -87,9 +92,9 @@ public partial class SemanticWalker
         var suffixStart = statements[firstDispatched].Syntax.SpanStart;
         if (statements.Any(static statement => statement is IUsingDeclarationOperation) ||
             block.Locals.Any(local => local.Locations.Any(location => location.SourceSpan.Start >= suffixStart)) ||
-            statements.Skip(firstDispatched).Any(statement => ContainsDispatchEscape(statement, block)))
+            statements.Skip(firstDispatched).Any(static statement => statement is ILocalFunctionOperation))
             return HandleTransformationFailure<List<Statement>>(firstTransfer,
-                "Goto statements are not supported across block-local declarations, local functions, or enclosing switch breaks.");
+                "Goto statements are not supported across block-local declarations or local functions.");
 
         var prefix = TranslateOperationsToStatements(statements.Take(firstDispatched), context);
         var state = new Identifier(AllocateUniqueName(firstTransfer, context, LoweringSite.LabelDispatch("state")));
@@ -137,27 +142,6 @@ public partial class SemanticWalker
                 NodeList.From<Statement>(new NestedBlockStatement(NodeList.From(lowered)))));
             body.Clear();
         }
-    }
-
-    private static bool ContainsDispatchEscape(IOperation statement, IBlockOperation block)
-    {
-        if (statement is ILocalFunctionOperation)
-            return true;
-        return OperationTree.ContainsOperation(statement, candidate =>
-        {
-            if (candidate is not IBranchOperation { BranchKind: BranchKind.Break } branch)
-                return false;
-
-            var outsideDispatcher = false;
-            for (var parent = branch.Parent; parent is not null; parent = parent.Parent)
-            {
-                if (parent is ISwitchOperation @switch && SymbolEqualityComparer.Default.Equals(@switch.ExitLabel, branch.Target))
-                    return outsideDispatcher;
-
-                outsideDispatcher |= ReferenceEquals(parent, block);
-            }
-            return false;
-        });
     }
 
     private Node VisitLabelTransfer(IBranchOperation branch)

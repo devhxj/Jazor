@@ -6,7 +6,7 @@
 
 | 议题 | 当前契约 |
 | --- | --- |
-| [#11](https://github.com/devhxj/Jazor/issues/11) 普通 `goto` | 同一代码块内的标签支持前跳、回跳和从嵌套块跳出，离开 `try` 时执行 `finally`。需要跨段保留的局部声明、块级 `using`、局部函数和跳出外层 switch 的 `break` 仍有源码诊断。 |
+| [#11](https://github.com/devhxj/Jazor/issues/11) 普通 `goto` | 同一代码块内的标签支持前跳、回跳和从嵌套块跳出，离开 `try` 时执行 `finally`。需要跨段保留的局部声明、块级 `using`、局部函数仍有源码诊断。跨分派区的 `break` 保留外层 switch 目标。 |
 | [#12](https://github.com/devhxj/Jazor/issues/12) `goto case/default` | 常量 switch 可在绑定的节之间跳转，保留输入单次求值和清理顺序，跨分派循环的 `break` 和 `continue` 指向原循环。模式 switch 和跨节局部变量保持诊断。 |
 | [#14](https://github.com/devhxj/Jazor/issues/14) 自定义插值 handler | 按值类 handler 和源码闭包中的无状态普通结构体 handler 按绑定顺序构造并调用 Append，支持普通方法调用的接收者与前序实参、构造器 `out bool` 和布尔 Append 短路。有状态结构体、引用参数及特殊调用位置的依赖仍受限。 |
 | [#101](https://github.com/devhxj/Jazor/issues/101) 枚举插值 | 从成员常量取得名称，支持标志组合、未知值、可空值、对齐及 G/F/D/X 格式。枚举仍使用擦除后的底层值，字符串枚举使用 wire 值。 |
