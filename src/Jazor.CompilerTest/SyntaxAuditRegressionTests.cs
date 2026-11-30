@@ -8,7 +8,7 @@ using Microsoft.CodeAnalysis.CSharp;
 namespace Jazor.CompilerTest;
 
 [TestClass]
-public sealed class SyntaxAuditRegressionTests
+public sealed partial class SyntaxAuditRegressionTests
 {
     [TestMethod]
     [DataRow("void D(ref int value)", "'ref' parameter 'value'")]

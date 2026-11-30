@@ -371,7 +371,7 @@ public partial class Analyzer : DiagnosticAnalyzer
 
     private static void CheckOperator(Action<Diagnostic> report, IMethodSymbol? method, Location location)
     {
-        if (method is null)
+        if (method is null || Util.IsSourceRuntimeOperator(method))
             return;
 
         if (StructuralRecordSupport.IsNonStructuralRecordRuntimeMember(method) ||

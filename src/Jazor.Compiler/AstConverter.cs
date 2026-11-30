@@ -944,7 +944,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         foreach (var reference in symbol.DeclaringSyntaxReferences)
         {
             var syntax = reference.GetSyntax();
-            if (syntax is MethodDeclarationSyntax methodDecl)
+            if (syntax is BaseMethodDeclarationSyntax methodDecl)
             {
                 if (methodDecl.Body is not null)
                 {
@@ -1663,7 +1663,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                 case IMethodSymbol explicitMethod when !explicitMethod.ExplicitInterfaceImplementations.IsEmpty:
                     nodes.Add(ConvertMemberMethod(explicitMethod, cancellationToken));
                     break;
-                case IMethodSymbol func when func.MethodKind == MethodKind.Ordinary:
+                case IMethodSymbol func when func.MethodKind == MethodKind.Ordinary || Util.IsSourceRuntimeOperator(func):
                     if (func.IsAbstract)
                         ValidateSourceCallable(func);
                     else
@@ -1898,7 +1898,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             }
 
             if (member is IMethodSymbol method &&
-                (method.MethodKind == MethodKind.Ordinary || Util.GetExplicitDisposeSlot(method) is not null) &&
+                (method.MethodKind == MethodKind.Ordinary || Util.IsSourceRuntimeOperator(method) || Util.GetExplicitDisposeSlot(method) is not null) &&
                 method.AssociatedSymbol is not IEventSymbol)
             {
                 AddRuntimeClassJavaScriptName(

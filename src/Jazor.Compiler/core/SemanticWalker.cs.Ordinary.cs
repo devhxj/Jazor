@@ -582,7 +582,7 @@ public partial class SemanticWalker
 
 		if (operation.OperatorMethod is not null)
 		{
-			var mapped = GetWhiteListExpression(operation.OperatorMethod, argument, [expr], out _);
+			var mapped = TryBuildBoundOperatorCall(operation.OperatorMethod, operation, argument, [expr]);
 			if (mapped is not null)
 				return mapped;
 
@@ -869,7 +869,7 @@ public partial class SemanticWalker
 		var operand = Translate<Expression>(operation.Operand, argument);
 		if (operation.OperatorMethod is not null)
 		{
-			var mapped = GetWhiteListExpression(operation.OperatorMethod, argument, [operand], out _);
+			var mapped = TryBuildBoundOperatorCall(operation.OperatorMethod, operation, argument, [operand]);
 			if (mapped is not null)
 				return mapped;
 
@@ -940,7 +940,7 @@ public partial class SemanticWalker
 
 		if (operation.OperatorMethod is not null)
 		{
-			var mapped = GetWhiteListExpression(operation.OperatorMethod, argument, [left, right], out _, operation);
+			var mapped = TryBuildBoundOperatorCall(operation.OperatorMethod, operation, argument, [left, right]);
 			if (mapped is not null)
 				return mapped;
 

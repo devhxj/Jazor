@@ -332,6 +332,17 @@ public static class Util
             hasBoundary);
     }
 
+    public static bool IsSourceRuntimeOperator(IMethodSymbol method)
+        => method is
+            {
+                IsStatic: true,
+                IsAbstract: false,
+                MethodKind: MethodKind.UserDefinedOperator or MethodKind.Conversion,
+                ContainingType: { TypeKind: TypeKind.Class, IsRecord: false }
+            } &&
+            method.Locations.Any(static location => location.IsInSource) &&
+            !IsRuntimeMarkerType(method.ContainingType);
+
     /// <summary>
     /// 获取最终用于输出的符号名。
     ///
@@ -343,6 +354,11 @@ public static class Util
     public static string GetConfigOrSymbolName(ISymbol symbol)
     {
         symbol = GetRuntimeClassMemberSlot(symbol);
+
+        // Conversion overloads may differ only by return type. The complete Roslyn
+        // signature identifies the same slot at the declaration and every use.
+        if (symbol is IMethodSymbol sourceOperator && IsSourceRuntimeOperator(sourceOperator))
+            return "$operator" + Format.HashName(sourceOperator.OriginalDefinition.ToDisplayString(Format.NameFormat));
 
         if (symbol is IMethodSymbol method && GetExplicitDisposeSlot(method) is { } slot)
             return slot;
