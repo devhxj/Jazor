@@ -1014,10 +1014,11 @@ public sealed class PreviewBindingEmitterTests
                         ])
                 ]));
 
-        StringAssert.Contains(output, $"/// <summary>{Environment.NewLine}/// A controller that can stop a request when its lifetime ends.{Environment.NewLine}/// </summary>{Environment.NewLine}/// <remarks>{Environment.NewLine}/// <see href=\"https://dom.spec.whatwg.org/#abortcontroller\">DOM Standard: 3.1 Interface AbortController</see>{Environment.NewLine}/// </remarks>");
-        StringAssert.Contains(output, $"/// <example>{Environment.NewLine}/// <code>controller = new AbortController()</code>{Environment.NewLine}/// </example>{Environment.NewLine}[ECMAScript]");
-        StringAssert.Contains(output, $"    /// <summary>{Environment.NewLine}    /// <see href=\"https://dom.spec.whatwg.org/#dom-abortcontroller-signal\">DOM Standard: 3.1 Interface AbortController</see>{Environment.NewLine}    /// </summary>{Environment.NewLine}    [Description(\"@#signal\")]");
-        StringAssert.Contains(output, $"    /// <param name=\"reason\"><see href=\"https://dom.spec.whatwg.org/#dom-abortcontroller-abort-reason-reason\">DOM Standard: 3.1 Interface AbortController</see></param>{Environment.NewLine}    [Description(\"@#abort\")]");
+        output = output.ReplaceLineEndings("\n");
+        StringAssert.Contains(output, "/// <summary>\n/// A controller that can stop a request when its lifetime ends.\n/// </summary>\n/// <remarks>\n/// <see href=\"https://dom.spec.whatwg.org/#abortcontroller\">DOM Standard: 3.1 Interface AbortController</see>\n/// </remarks>");
+        StringAssert.Contains(output, "/// <example>\n/// <code>controller = new AbortController()</code>\n/// </example>\n[ECMAScript]");
+        StringAssert.Contains(output, "    /// <summary>\n    /// <see href=\"https://dom.spec.whatwg.org/#dom-abortcontroller-signal\">DOM Standard: 3.1 Interface AbortController</see>\n    /// </summary>\n    [Description(\"@#signal\")]");
+        StringAssert.Contains(output, "    /// <param name=\"reason\"><see href=\"https://dom.spec.whatwg.org/#dom-abortcontroller-abort-reason-reason\">DOM Standard: 3.1 Interface AbortController</see></param>\n    [Description(\"@#abort\")]");
         Assert.IsFalse(output.Contains("Represents the", StringComparison.Ordinal));
         Assert.IsFalse(output.Contains("Invokes the", StringComparison.Ordinal));
     }
