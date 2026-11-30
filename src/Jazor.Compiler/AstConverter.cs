@@ -2477,6 +2477,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                 constructors.Enqueue(initializer.TargetMethod);
 
         var examined = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
+        var examinedHelpers = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
         while (constructors.Count > 0)
         {
             var constructor = constructors.Dequeue().OriginalDefinition;
@@ -2499,12 +2500,14 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                 if (body.Initializer is IExpressionStatementOperation { Operation: IInvocationOperation initializer })
                     constructors.Enqueue(initializer.TargetMethod);
 
-                foreach (var operation in body.Descendants())
+                foreach (var operation in EnumerateConstructionOperations(body))
                 {
                     var dispatched = operation switch
                     {
-                        IInvocationOperation { IsVirtual: true, Instance: IInstanceReferenceOperation } call => new[] { call.TargetMethod },
-                        IPropertyReferenceOperation { Instance: IInstanceReferenceOperation { Syntax: not BaseExpressionSyntax } } property =>
+                        IInvocationOperation { IsVirtual: true, Instance: IInstanceReferenceOperation
+                            { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } call => new[] { call.TargetMethod },
+                        IPropertyReferenceOperation { Instance: IInstanceReferenceOperation
+                            { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance, Syntax: not BaseExpressionSyntax } } property =>
                             GetDispatchedAccessors(property),
                         _ => []
                     };
@@ -2517,11 +2520,13 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                         .Select(reference => reference.GetSyntax(cancellationToken))
                         .Select(syntax => GetSemanticModel(syntax).GetOperation(syntax, cancellationToken))
                         .Where(operation => operation is not null)
-                        .SelectMany(operation => operation!.DescendantsAndSelf())
+                        .SelectMany(operation => OperationTree.EnumerateInFunction(operation!))
                         .Select(operation => operation switch
                         {
-                            IFieldReferenceOperation { Instance: IInstanceReferenceOperation } field => field.Field,
-                            IPropertyReferenceOperation { Instance: IInstanceReferenceOperation } property => (ISymbol)property.Property,
+                            IFieldReferenceOperation { Instance: IInstanceReferenceOperation
+                                { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } field => field.Field,
+                            IPropertyReferenceOperation { Instance: IInstanceReferenceOperation
+                                { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } property => (ISymbol)property.Property,
                             _ => null
                         })
                         .OfType<ISymbol>()
@@ -2533,6 +2538,34 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                     throw new SyntaxNodeTransformationException(location.Kind(),
                         $"'{type.Name}' requires pre-base instance initialization because '{constructor.ContainingType.Name}' calls an overridden member during construction.",
                         location.GetLocation());
+                }
+            }
+        }
+
+        IEnumerable<IOperation> EnumerateConstructionOperations(IOperation body)
+        {
+            foreach (var operation in OperationTree.EnumerateInFunction(body))
+            {
+                yield return operation;
+
+                // Private calls on this receiver have a fixed target. Their bodies execute
+                // during construction, while nested functions have their own execution context.
+                if (operation is not IInvocationOperation
+                    {
+                        Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance },
+                        TargetMethod: { MethodKind: MethodKind.Ordinary, DeclaredAccessibility: Accessibility.Private } helper
+                    } || !examinedHelpers.Add(helper.OriginalDefinition))
+                    continue;
+
+                foreach (var reference in helper.OriginalDefinition.DeclaringSyntaxReferences)
+                {
+                    var syntax = reference.GetSyntax(cancellationToken);
+                    if (!_classModel.Compilation.SyntaxTrees.Contains(syntax.SyntaxTree) ||
+                        GetSemanticModel(syntax).GetOperation(syntax, cancellationToken) is not IMethodBodyOperation helperBody)
+                        continue;
+
+                    foreach (var nested in EnumerateConstructionOperations(helperBody))
+                        yield return nested;
                 }
             }
         }
