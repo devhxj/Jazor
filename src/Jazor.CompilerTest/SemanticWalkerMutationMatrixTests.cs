@@ -454,9 +454,8 @@ internal static class MutationLoweringCaseCatalog
             "UInt128LocalPrefixDecrement",
             """
             {
-              let v$0;
               let value = 0n;
-              let after = (v$0 = BigInt.asUintN(128, value - 1n), value = v$0, v$0);
+              let after = value = BigInt.asUintN(128, value - 1n);
             }
             """)
     ];
