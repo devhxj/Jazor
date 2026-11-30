@@ -47,9 +47,32 @@ public sealed class GenericDefaultAndConstructionBoundaryTests
     }
 
     [TestMethod]
+    public async Task PrivateGenericDefaults_UseClosedTypesAndForwardFactories()
+    {
+        await VerifyRuntimeDefaults("""
+            private static T Value<T>() => default;
+            private static T Forward<T>() => Value<T>();
+            private static T StructValue<T>() where T : struct => default(T);
+            public static int Run()
+            {
+                return Forward<string>() == null && Forward<int?>() == null &&
+                    !Value<bool>() && Value<int>() == 0 && StructValue<long>() == 0L ? 1 : 0;
+            }
+            """, 1);
+    }
+
+    [TestMethod]
+    public async Task PrivateGenericDefault_MethodGroupReportsAuthoredReference()
+    {
+        await AssertBoundaryFailure(
+            "private static T Create<T>() => default(T); public static Func<int> Run() => Create<int>;",
+            "Create<int>", "require a direct call", OperationKind.MethodReference);
+    }
+
+    [TestMethod]
     public async Task TypedFactoryAndExplicitDefaults_PreserveForwardingAndConstructionSideEffects()
     {
-        var compilation = CreateCompilation("""
+        await VerifyRuntimeDefaults("""
             private static int count;
             public class Counter
             {
@@ -69,13 +92,18 @@ public sealed class GenericDefaultAndConstructionBoundaryTests
                 return ReferenceDefault<Counter>() == null && NullableDefault<int>() == null
                     ? count * 100 + number * 10 + explicitDefault : -1;
             }
-            """);
+            """, 220);
+    }
+
+    private static async Task VerifyRuntimeDefaults(string members, int expectedResult)
+    {
+        var compilation = CreateCompilation(members);
         using var dll = new MemoryStream();
         var emit = compilation.Emit(dll);
         Assert.IsTrue(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics));
         var assembly = System.Reflection.Assembly.Load(dll.ToArray());
         var expected = (int)assembly.GetType("M")!.GetMethod("Run")!.Invoke(null, null)!;
-        Assert.AreEqual(220, expected);
+        Assert.AreEqual(expectedResult, expected);
 
         var module = await CreateConverter(compilation).Convert();
         Assert.IsNotNull(module);
@@ -88,7 +116,7 @@ public sealed class GenericDefaultAndConstructionBoundaryTests
             await System.IO.File.WriteAllTextAsync(testPath, $$"""
                 import { Run } from "./generic-defaults.mjs";
 
-                globalThis.__jazorTest("generic factory and explicit defaults match CLR behavior", () => {
+                globalThis.__jazorTest("generic runtime behavior matches CLR", () => {
                     const actual = Run();
                     if (actual !== {{expected}})
                         throw new Error(`expected {{expected}}, got ${actual}`);

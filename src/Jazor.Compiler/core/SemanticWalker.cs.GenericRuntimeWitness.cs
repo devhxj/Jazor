@@ -9,11 +9,11 @@ namespace Jazor.Compiler;
 
 public partial class SemanticWalker
 {
-    internal ConstrainedOperatorWitness? OperatorWitnesses { get; init; }
+    internal GenericRuntimeWitness? RuntimeWitnesses { get; init; }
 
-    private void AppendOperatorWitnesses(IInvocationOperation operation, SenseArgument argument, List<Expression> arguments)
+    private void AppendRuntimeWitnesses(IInvocationOperation operation, SenseArgument argument, List<Expression> arguments)
     {
-        if (OperatorWitnesses is not { } witnesses || witnesses.GetSlots(operation.TargetMethod) is not { IsDefaultOrEmpty: false } slots)
+        if (RuntimeWitnesses is not { } witnesses || witnesses.GetSlots(operation.TargetMethod) is not { IsDefaultOrEmpty: false } slots)
             return;
 
         var type = operation.TargetMethod.TypeArguments[0];
@@ -25,27 +25,34 @@ public partial class SemanticWalker
                 var forwarded = available.FirstOrDefault(candidate => SymbolEqualityComparer.Default.Equals(candidate.Contract, slot.Contract));
                 arguments.Add(forwarded.Name is { } name
                     ? new Identifier(name)
-                    : HandleTransformationFailure<Expression>(operation, "Generic forwarding requires the caller to supply the same constrained operator witness."));
+                    : HandleTransformationFailure<Expression>(operation, "Generic forwarding requires the caller to supply the same runtime type witness."));
             }
             return;
         }
 
-        if (type is not INamedTypeSymbol concrete || ConstrainedOperatorWitness.ContainsOpenOperatorType(concrete))
-            HandleTransformationFailure<Node>(operation, ConstrainedOperatorWitness.ClosedCallRequired);
+        if (GenericRuntimeWitness.ContainsOpenType(type))
+            HandleTransformationFailure<Node>(operation, GenericRuntimeWitness.ClosedCallRequired);
         else
             foreach (var slot in slots)
-                arguments.Add(BuildOperatorWitness(operation, argument, concrete, slot));
+                arguments.Add(slot.Contract is null
+                    // Materialize inside the generic body. A helper may evaluate default repeatedly
+                    // or may return before it reaches the default expression.
+                    ? new ArrowFunctionExpression(NodeList.Empty<Node>(),
+                        BuildDefaultValueExpression(operation, type, argument), expression: true, async: false)
+                    : type is INamedTypeSymbol concrete
+                        ? BuildOperatorWitness(operation, argument, concrete, slot.Contract, slot.Kind)
+                        : HandleTransformationFailure<Expression>(operation, GenericRuntimeWitness.ClosedCallRequired));
     }
 
     private Expression BuildOperatorWitness(
-        IInvocationOperation operation, SenseArgument argument, INamedTypeSymbol concrete, ConstrainedOperatorWitness.Slot slot)
+        IInvocationOperation operation, SenseArgument argument, INamedTypeSymbol concrete, IMethodSymbol operatorContract, BinaryOperatorKind kind)
     {
         var left = new Identifier("$left");
         var right = new Identifier("$right");
-        var isChecked = slot.Contract.MetadataName == "op_CheckedAddition";
+        var isChecked = operatorContract.MetadataName == "op_CheckedAddition";
         Expression? body = null;
         if (IntegralWidth(concrete).Bits > 0)
-            body = IntegralBinary(slot.Kind, left, right, concrete, isChecked);
+            body = IntegralBinary(kind, left, right, concrete, isChecked);
         else if (concrete.SpecialType == SpecialType.System_Double)
             body = new NonLogicalBinaryExpression(Operator.Addition, left, right);
         else if (concrete.SpecialType == SpecialType.System_Single)
@@ -54,12 +61,12 @@ public partial class SemanticWalker
         {
             // Ask Roslyn for the concrete implementation of the precise constructed interface
             // member. Checked addition may inherit the standard interface fallback to addition.
-            var contract = slot.Contract.ContainingType.Construct(concrete, concrete, concrete);
-            var member = contract.GetMembers(slot.Contract.Name).OfType<IMethodSymbol>()
-                .Single(candidate => SymbolEqualityComparer.Default.Equals(candidate.OriginalDefinition, slot.Contract));
+            var contract = operatorContract.ContainingType.Construct(concrete, concrete, concrete);
+            var member = contract.GetMembers(operatorContract.Name).OfType<IMethodSymbol>()
+                .Single(candidate => SymbolEqualityComparer.Default.Equals(candidate.OriginalDefinition, operatorContract));
             var implementation = concrete.FindImplementationForInterfaceMember(member) as IMethodSymbol;
             if (isChecked && (implementation is null ||
-                SymbolEqualityComparer.Default.Equals(implementation.OriginalDefinition, slot.Contract)))
+                SymbolEqualityComparer.Default.Equals(implementation.OriginalDefinition, operatorContract)))
             {
                 var uncheckedMember = contract.GetMembers("op_Addition").OfType<IMethodSymbol>().Single();
                 implementation = concrete.FindImplementationForInterfaceMember(uncheckedMember) as IMethodSymbol;
@@ -71,7 +78,7 @@ public partial class SemanticWalker
 
         if (body is null)
             return HandleTransformationFailure<Expression>(operation,
-                $"Constrained operator '{slot.Contract.ToDisplayString()}' has no supported implementation for '{concrete.ToDisplayString()}'.");
+                $"Constrained operator '{operatorContract.ToDisplayString()}' has no supported implementation for '{concrete.ToDisplayString()}'.");
 
         // Creating the callable does not evaluate operands. The body of the generic helper
         // invokes it after the two authored operands have evaluated in their original order.

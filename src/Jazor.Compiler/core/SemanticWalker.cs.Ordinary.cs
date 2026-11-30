@@ -989,7 +989,7 @@ public partial class SemanticWalker
 		var left = Translate<Expression>(operation.LeftOperand, argument);
 		var right = Translate<Expression>(operation.RightOperand, argument);
 
-		if (OperatorWitnesses is { } witnesses && witnesses.TryGetOperatorWitness(operation, out var witness))
+		if (RuntimeWitnesses is { } witnesses && witnesses.TryGetOperatorWitness(operation, out var witness))
 			return new CallExpression(new Identifier(witness.Name), NodeList.From(left, right), optional: false);
 
 		if (operation.OperatorMethod is not null)
@@ -1692,7 +1692,9 @@ public partial class SemanticWalker
 	public override Node? VisitDefaultValue(IDefaultValueOperation operation, SenseArgument argument)
 	{
 		// A bound C# default expression always carries its target type.
-		var expression = BuildDefaultValueExpression(operation, operation.Type!, argument);
+		var expression = RuntimeWitnesses?.HasDefaultWitness(operation) == true
+			? new CallExpression(new Identifier(GenericRuntimeWitness.DefaultSlotName), NodeList.Empty<Expression>(), optional: false)
+			: BuildDefaultValueExpression(operation, operation.Type!, argument);
 		return WithOrigin(expression, operation);
 	}
 
