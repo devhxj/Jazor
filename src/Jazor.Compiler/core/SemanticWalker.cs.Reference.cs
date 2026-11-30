@@ -965,6 +965,14 @@ public partial class SemanticWalker
 
 	private Expression BuildFieldAccess(Expression instance, IFieldSymbol field, string fieldName, bool optional)
 	{
+		if (field.ContainingType.IsTupleType && field.CorrespondingTupleField is { } positionalField)
+		{
+			// ItemN and its friendly name denote one slot. The receiver's static tuple
+			// view owns the emitted key even when the author spells the access as ItemN.
+			var element = field.ContainingType.TupleElements.First(candidate =>
+				SymbolEqualityComparer.Default.Equals(candidate.CorrespondingTupleField, positionalField));
+			fieldName = GetTupleRuntimeFieldName(element);
+		}
 		if (!IsPrivateRuntimeClassField(field))
 			return BuildAliasedPropertyAccess(instance, fieldName, optional);
 

@@ -702,26 +702,14 @@ public sealed class SemanticWalkerReachableBranchClosureTests
     }
 
     [TestMethod]
-    public void Visit_ExtensionDeconstruction_RejectsTheMissingReceiverRuntimeSlot()
+    public void Visit_ExtensionDeconstruction_RejectsUnmappedMetadataMethodAtTheTarget()
     {
-        var block = GetBlock(
-            """
-            sealed class RevisionBox
-            {
-            }
-
-            static class RevisionBoxExtensions
-            {
-                public static void Deconstruct(this RevisionBox box, out int revision, out int next)
-                {
-                    revision = 1;
-                    next = 2;
-                }
-            }
+        var block = GetBlock("""
+            using System;
 
             static class TestClass
             {
-                static int TestMethod(RevisionBox box)
+                static int TestMethod(Tuple<int, int> box)
                 {
                     var (revision, _) = box;
                     return revision;
@@ -732,8 +720,10 @@ public sealed class SemanticWalkerReachableBranchClosureTests
         var exception = Assert.ThrowsExactly<OperationTransformationException>(() =>
             new SemanticWalker(true).Visit(block, new SenseArgument()));
 
-        StringAssert.Contains(exception.Message, "Extension Deconstruct method", StringComparison.Ordinal);
-        StringAssert.Contains(exception.Message, "receiver-member runtime slot", StringComparison.Ordinal);
+        StringAssert.Contains(exception.Message, "System.TupleExtensions", StringComparison.Ordinal);
+        var operation = block.Descendants().OfType<IDeconstructionAssignmentOperation>().Single();
+        Assert.AreSame(operation.Syntax.SyntaxTree, exception.SourceLocation.SourceTree);
+        Assert.IsTrue(operation.Target.Syntax.Span.Contains(exception.SourceLocation.SourceSpan));
     }
 
     [TestMethod]

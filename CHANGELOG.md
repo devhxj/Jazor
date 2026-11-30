@@ -10,6 +10,8 @@
 
 #### 体验优化
 
+- 解构声明、赋值和 `foreach` 现在支持 Roslyn 选中的扩展 `Deconstruct`。支持嵌套输出，保留左侧接收者、右侧表达式和属性 setter 的执行顺序。by @codex
+- `foreach (var (x, y) in values)` 现在可以调用普通类的实例 `Deconstruct`。嵌套解构保留调用顺序，每轮创建的闭包能读到当轮的变量。by @codex
 - 源码类的 `this[Range]` 支持读写。列表模式 `[head, .. var rest, tail]` 会把 `1..^1` 交给选中的切片 getter，保留从末尾计数的边界和访问器的副作用。by @codex
 - 源码抽象类现在支持实例方法和属性。基类引用与方法组会调用派生类的重写，分别在不同层级实现的 getter 和 setter 也能一起使用。by @codex
 - 源码类可以显式实现 `IDisposable` 和 `IAsyncDisposable`。在 C# 模块和 Jolt 组件中，`using` 和 `await using` 会调用对应的清理方法，包括经由接口或基类引用使用的资源。by @codex
@@ -35,6 +37,8 @@
 
 Improvements
 
+- Deconstruction declarations, assignments, and `foreach` now call the extension `Deconstruct` selected by Roslyn. Nested outputs preserve the evaluation order of assignment targets, the source expression, and property setters. by @codex
+- `foreach (var (x, y) in values)` now supports instance `Deconstruct` methods on ordinary classes. Nested calls run in order, and closures retain their iteration's values. by @codex
 - Source-defined `this[Range]` indexers support reads and writes. A list pattern such as `[head, .. var rest, tail]` passes `1..^1` to the selected getter, preserving from-end bounds and accessor side effects. by @codex
 - Source abstract classes support instance methods and properties. Calls and method groups bound through a base reference reach the concrete override, including properties whose getter and setter are implemented at different levels of the hierarchy. by @codex
 - Source classes can implement `IDisposable` and `IAsyncDisposable` explicitly. C# modules and Jolt components honor those implementations in `using` and `await using`, including when a resource is accessed through an interface or base class. by @codex

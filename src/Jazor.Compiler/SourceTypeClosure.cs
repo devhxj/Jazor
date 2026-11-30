@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Threading;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Jazor.Compiler;
@@ -45,11 +46,21 @@ internal static class SourceTypeClosure
                     models.Add(declaration.SyntaxTree, model);
                 }
                 bool includeAllMembers = includeMember is null || !rootTypes.Contains(type);
-                foreach (var name in declaration.DescendantNodes(VisitChildren).OfType<SimpleNameSyntax>())
+                foreach (var node in declaration.DescendantNodes(VisitChildren))
                 {
-                    var symbol = model.GetSymbolInfo(name, cancellationToken).Symbol;
-                    if (symbol is not null)
-                        Add(symbol as INamedTypeSymbol ?? symbol.ContainingType);
+                    switch (node)
+                    {
+                        case SimpleNameSyntax name when model.GetSymbolInfo(name, cancellationToken).Symbol is { } symbol:
+                            Add(symbol as INamedTypeSymbol ?? symbol.ContainingType);
+                            break;
+                        case AssignmentExpressionSyntax { Left: TupleExpressionSyntax or DeclarationExpressionSyntax } assignment
+                            when assignment.IsKind(SyntaxKind.SimpleAssignmentExpression):
+                            AddExtensionDeconstructTypes(model.GetDeconstructionInfo(assignment));
+                            break;
+                        case ForEachVariableStatementSyntax forEach:
+                            AddExtensionDeconstructTypes(model.GetDeconstructionInfo(forEach));
+                            break;
+                    }
                 }
 
                 bool VisitChildren(SyntaxNode node)
@@ -67,6 +78,14 @@ internal static class SourceTypeClosure
 
         return included.OrderBy(static type => type.ToDisplayString(), StringComparer.Ordinal).ToImmutableArray();
 
+        void AddExtensionDeconstructTypes(DeconstructionInfo deconstruction)
+        {
+            // 隐式扩展调用的静态声明类型不会出现在源码的名称引用中。
+            foreach (var method in EnumerateDeconstructMethods(deconstruction))
+                if (method.IsExtensionMethod)
+                    Add(method.ContainingType);
+        }
+
         void Add(INamedTypeSymbol? type, bool isRoot = false)
         {
             if (type is null)
@@ -81,6 +100,17 @@ internal static class SourceTypeClosure
             if (included.Add(type))
                 pending.Enqueue(type);
         }
+    }
+
+    internal static IEnumerable<IMethodSymbol> EnumerateDeconstructMethods(DeconstructionInfo deconstruction)
+    {
+        if (deconstruction.Method is { } method)
+            yield return method.ReducedFrom ?? method;
+
+        if (!deconstruction.Nested.IsDefaultOrEmpty)
+            foreach (var nested in deconstruction.Nested)
+                foreach (var nestedMethod in EnumerateDeconstructMethods(nested))
+                    yield return nestedMethod;
     }
 
     public static void ValidateModuleOwnership(Compilation compilation,

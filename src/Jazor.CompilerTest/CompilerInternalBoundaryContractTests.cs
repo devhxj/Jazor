@@ -1396,7 +1396,7 @@ public sealed class CompilerInternalBoundaryContractTests
     }
 
     [TestMethod]
-    public void DeconstructionAssignments_RejectExtensionAndStructProtocolsWithoutRuntimeCarriers()
+    public void DeconstructionAssignments_RejectUnmappedExtensionAndInstanceStructProtocols()
     {
         var (_, structBlock) = CreateBlock(
             """
@@ -1418,27 +1418,14 @@ public sealed class CompilerInternalBoundaryContractTests
                 }
             }
             """);
-        var (_, extensionBlock) = CreateBlock(
-            """
-            public sealed class TestClass
-            {
-                public sealed class Value
-                {
-                }
+        var (_, extensionBlock) = CreateBlock("""
+            using System;
 
-                void TestMethod()
+            class TestClass
+            {
+                void TestMethod(Tuple<int, int> value)
                 {
-                    var value = new Value();
                     var (first, second) = value;
-                }
-            }
-
-            public static class Extensions
-            {
-                public static void Deconstruct(this TestClass.Value value, out int first, out int second)
-                {
-                    first = 1;
-                    second = 2;
                 }
             }
             """);
@@ -1449,7 +1436,7 @@ public sealed class CompilerInternalBoundaryContractTests
             new SemanticWalker(true).Visit(extensionBlock, new SenseArgument()));
 
         StringAssert.Contains(structFailure.Message, "Custom Deconstruct on struct type");
-        StringAssert.Contains(extensionFailure.Message, "Extension Deconstruct method");
+        StringAssert.Contains(extensionFailure.Message, "System.TupleExtensions");
     }
 
     [TestMethod]

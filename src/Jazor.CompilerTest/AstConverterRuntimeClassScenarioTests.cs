@@ -2714,6 +2714,319 @@ public sealed class AstConverterRuntimeClassScenarioTests
     }
 
     [TestMethod]
+    public async Task ConvertModule_CustomForEachDeconstruction_MatchesExplicitBodyAndClr()
+    {
+        const string scenarioId = "ast-converter-runtime-class.custom-foreach-deconstruction";
+        const string loopBody = """
+            Trace += "B" + id;
+            if (id == 2) continue;
+            if (id == 4) break;
+            callbacks[count++] = () => id * 100 + other;
+            """;
+        var fixture = CompileModule(
+            $$"""
+            using System;
+            using System.Collections.Generic;
+
+            public static class TestModule
+            {
+                public static string Trace;
+                public static int FailAt;
+
+                public sealed class Leaf(int value)
+                {
+                    public void Deconstruct(out int id, out int ignored)
+                    {
+                        Trace += "L" + value;
+                        if (value == FailAt) throw new Exception();
+                        id = value;
+                        ignored = -1;
+                    }
+                }
+
+                public sealed record Coordinates(int X, int Y);
+
+                public sealed class Entry(int value)
+                {
+                    public void Deconstruct(out Leaf left, out Leaf right)
+                    {
+                        Trace += "E" + value;
+                        left = new Leaf(value);
+                        right = new Leaf(value + 10);
+                    }
+                }
+
+                public static Entry[] ReadItems()
+                {
+                    Trace += "R";
+                    return [new Entry(1), new Entry(2), new Entry(3), new Entry(4), new Entry(5)];
+                }
+
+                public static string Run(bool header, int failAt)
+                {
+                    Trace = "";
+                    FailAt = failAt;
+                    var callbacks = new Func<int>[5];
+                    int count = 0;
+                    try
+                    {
+                        if (header)
+                        {
+                            foreach (var ((id, _), (other, _)) in ReadItems())
+                            {
+                                {{loopBody}}
+                            }
+                        }
+                        else
+                        {
+                            foreach (var item in ReadItems())
+                            {
+                                var ((id, _), (other, _)) = item;
+                                {{loopBody}}
+                            }
+                        }
+                    }
+                    catch { Trace += "!"; }
+                    for (int i = 0; i < count; ++i)
+                        Trace += "C" + callbacks[i]();
+                    return Trace;
+                }
+
+                public static string RunNestedContainers()
+                {
+                    Trace = "";
+                    FailAt = -1;
+                    var rows = new Dictionary<int, (Leaf Item, int Tag)> { [3] = (new Leaf(5), 8) };
+                    foreach (var (key, ((value, _), tag)) in rows)
+                        Trace += "B" + key + "," + value + "," + tag;
+                    (Leaf, Coordinates)[] incomplete = [(new Leaf(7), null)];
+                    try
+                    {
+                        foreach (var ((undefined, _), (x, _)) in incomplete)
+                            Trace += "B" + undefined + x;
+                    }
+                    catch { Trace += "!"; }
+                    return Trace;
+                }
+            }
+            """,
+            scenarioId);
+
+        using var assembly = new MemoryStream();
+        var compilation = fixture.SemanticModel.Compilation;
+        var emit = compilation.Emit(assembly);
+        Assert.IsTrue(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics));
+        assembly.Position = 0;
+        var context = new System.Runtime.Loader.AssemblyLoadContext(scenarioId, isCollectible: true);
+        var root = RepositoryTemp.CreateDirectory("jazor-custom-foreach-");
+        try
+        {
+            var type = context.LoadFromStream(assembly).GetType("TestModule")!;
+            var run = type.GetMethod("Run")!.CreateDelegate<Func<bool, int, string>>();
+            var cases = new[] { -1, 3, 12 }.Select(failAt =>
+            {
+                var expected = run(false, failAt);
+                Assert.AreEqual(expected, run(true, failAt));
+                return new { failAt, expected };
+            }).ToArray();
+            var nested = type.GetMethod("RunNestedContainers")!.CreateDelegate<Func<string>>()();
+
+            var module = await new AstConverter(fixture.Module, fixture.SemanticModel).Convert();
+            Assert.IsNotNull(module);
+            var script = module.ToKnRECMAScript();
+            Assert.AreEqual(script, (await new AstConverter(fixture.Module, fixture.SemanticModel).Convert())?.ToKnRECMAScript());
+            await SemanticWalkerEnumerableElementAtTests.MaterializeRuntimeCatalogAsync(root);
+            await File.WriteAllTextAsync(Path.Combine(root, "scenario.mjs"), script);
+            var testPath = Path.Combine(root, "scenario.test.mjs");
+            await File.WriteAllTextAsync(testPath, $$"""
+                import assert from "node:assert/strict";
+                import { Run, RunNestedContainers } from "./scenario.mjs";
+                globalThis.__jazorTest("foreach runs the CLR deconstruction protocol per iteration", () => {
+                    for (const { failAt, expected } of {{System.Text.Json.JsonSerializer.Serialize(cases)}}) {
+                        assert.equal(Run(true, failAt), expected, "loop header, failAt=" + failAt);
+                        assert.equal(Run(false, failAt), expected, "explicit body, failAt=" + failAt);
+                    }
+                    assert.equal(RunNestedContainers(), {{System.Text.Json.JsonSerializer.Serialize(nested)}});
+                });
+                """);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await NodeModuleRunner.RunAsync(root, testPath, cancellationToken: timeout.Token);
+        }
+        finally
+        {
+            context.Unload();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async Task ConvertModule_SourceExtensionDeconstruction_MatchesClrDispatchAndEvaluationOrder()
+    {
+        const string scenarioId = "ast-converter-runtime-class.source-extension-deconstruction";
+        var fixture = CompileModule(
+            """
+            using Selected;
+
+            public static class TestModule
+            {
+                public sealed class Recorder
+                {
+                    public string Trace = "";
+                    public int First { set { Trace += "A" + value; } }
+                    public int Second { set { Trace += "B" + value; } }
+                }
+
+                public sealed class Group
+                {
+                    public C Item;
+                }
+
+                public sealed class WithInstance
+                {
+                    public Recorder State;
+                    public void Deconstruct(out int left, out int right)
+                    {
+                        State.Trace += "I";
+                        left = 7;
+                        right = 8;
+                    }
+                }
+
+                private static Recorder Target(Recorder state, string label)
+                {
+                    state.Trace += label;
+                    return state;
+                }
+
+                private static C Receiver(C value)
+                {
+                    value.State.Trace += "R";
+                    return value;
+                }
+
+                public static string Run()
+                {
+                    var state = new Recorder();
+                    var pair = new C { State = state };
+                    var (first, second) = Receiver(pair);
+                    state.Trace += "V" + first + second;
+
+                    var assigned = ((Target(state, "L").First, Target(state, "M").Second) = Receiver(pair));
+                    state.Trace += "T" + assigned.Item1 + assigned.Item2;
+
+                    foreach (var ((left, right), tag) in new[] { new Group { Item = pair } })
+                        state.Trace += "F" + left + right + tag;
+                    var nested = (((first, _), _) = new Group { Item = pair });
+                    state.Trace += "T" + nested.Item1.Item1 + nested.Item1.Item2 + nested.Item2;
+                    var ((a, b), _) = (Receiver(pair), Target(state, "K"));
+                    state.Trace += "P" + a + b;
+
+                    var (instanceLeft, instanceRight) = new WithInstance { State = state };
+                    state.Trace += "V" + instanceLeft + instanceRight;
+
+                    C missing = null;
+                    var (nullLeft, nullRight) = missing;
+                    return state.Trace + "N" + nullLeft + nullRight;
+                }
+            }
+
+            public sealed class C
+            {
+                public TestModule.Recorder State;
+            }
+
+            namespace Selected
+            {
+                public static class Ext
+                {
+                    public static void Deconstruct(this C value, out int left, out int right)
+                    {
+                        if (value == null)
+                        {
+                            left = 4;
+                            right = 5;
+                            return;
+                        }
+
+                        value.State.Trace += "E";
+                        left = 1;
+                        right = 2;
+                    }
+
+                    public static void Deconstruct(this object value, out int left, out int right)
+                    {
+                        left = 80;
+                        right = 81;
+                    }
+
+                    public static void Deconstruct(this TestModule.Group value, out C item, out int tag)
+                    {
+                        value.Item.State.Trace += "G";
+                        item = value.Item;
+                        tag = 3;
+                    }
+
+                    public static void Deconstruct(this TestModule.WithInstance value, out int left, out int right)
+                    {
+                        value.State.Trace += "X";
+                        left = 90;
+                        right = 91;
+                    }
+                }
+            }
+
+            namespace Other
+            {
+                public static class Ext
+                {
+                    public static void Deconstruct(this C value, out int left, out int right)
+                    {
+                        left = 98;
+                        right = 99;
+                    }
+                }
+            }
+            """,
+            scenarioId);
+
+        using var assembly = new MemoryStream();
+        var emit = fixture.SemanticModel.Compilation.Emit(assembly);
+        Assert.IsTrue(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics));
+        assembly.Position = 0;
+        var context = new System.Runtime.Loader.AssemblyLoadContext(scenarioId, isCollectible: true);
+        var root = RepositoryTemp.CreateDirectory("jazor-extension-deconstruction-");
+        try
+        {
+            var type = context.LoadFromStream(assembly).GetType("TestModule")!;
+            var expected = type.GetMethod("Run")!.CreateDelegate<Func<string>>()();
+            // CLR evaluates both assignment receivers before the RHS and invokes each setter after Deconstruct.
+            Assert.AreEqual("REV12LMREA1B2T12GEF123GET123RKEP12IV78N45", expected);
+
+            var module = await new AstConverter(fixture.Module, fixture.SemanticModel).Convert();
+            Assert.IsNotNull(module);
+            var script = module.ToKnRECMAScript();
+            Assert.AreEqual(script, (await new AstConverter(fixture.Module, fixture.SemanticModel).Convert())?.ToKnRECMAScript());
+            await SemanticWalkerEnumerableElementAtTests.MaterializeRuntimeCatalogAsync(root);
+            await File.WriteAllTextAsync(Path.Combine(root, "scenario.mjs"), script);
+            var testPath = Path.Combine(root, "scenario.test.mjs");
+            await File.WriteAllTextAsync(testPath, $$"""
+                import assert from "node:assert/strict";
+                import { Run } from "./scenario.mjs";
+                globalThis.__jazorTest("extension deconstruction follows the CLR trace", () => {
+                    assert.equal(Run(), {{System.Text.Json.JsonSerializer.Serialize(expected)}});
+                });
+                """);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await NodeModuleRunner.RunAsync(root, testPath, cancellationToken: timeout.Token);
+        }
+        finally
+        {
+            context.Unload();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
     public async Task ConvertModule_NestedRecordForEachDeconstruction_PreservesStructuralBindings()
     {
         const string scenarioId = "ast-converter-runtime-class.nested-record-foreach-deconstruction";

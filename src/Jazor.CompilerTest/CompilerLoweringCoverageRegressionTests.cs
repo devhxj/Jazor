@@ -1150,7 +1150,7 @@ public sealed class CompilerLoweringCoverageRegressionTests
     }
 
     [TestMethod]
-    public void Visit_ExtensionDeconstruction_ReportsTheUnsupportedReceiverProtocol()
+    public void Visit_ExtensionDeconstruction_UsesTheStaticHostWithReceiverFirst()
     {
         var block = CreateBlock(
             """
@@ -1186,10 +1186,10 @@ public sealed class CompilerLoweringCoverageRegressionTests
             }
             """);
 
-        var exception = Assert.Throws<OperationTransformationException>(
-            () => new SemanticWalker(true).Visit(block, new SenseArgument()));
+        var script = new SemanticWalker(true).Visit(block, new SenseArgument())?.ToKnRECMAScript();
 
-        StringAssert.Contains(exception.Message, "Extension Deconstruct method", StringComparison.Ordinal);
+        Assert.IsNotNull(script);
+        StringAssert.Contains(script, "PairExtensions.Deconstruct(pair, left, right)", StringComparison.Ordinal);
     }
 
     [TestMethod]

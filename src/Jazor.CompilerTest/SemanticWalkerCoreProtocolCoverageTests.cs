@@ -177,9 +177,9 @@ public sealed class SemanticWalkerCoreProtocolCoverageTests
     }
 
     [TestMethod]
-    public void Visit_ForEachDeconstructionOverCustomType_RejectsAnUnknownRuntimeShape()
+    public void Visit_ForEachDeconstructionOverCustomType_UsesValidBindingsForEscapedLocals()
     {
-        var block = GetBlock(
+        var script = VisitBlock(
             """
             using System.Collections.Generic;
 
@@ -196,17 +196,15 @@ public sealed class SemanticWalkerCoreProtocolCoverageTests
 
                 void TestMethod(IEnumerable<Point> values)
                 {
-                    foreach (var (x, y) in values)
-                    {
-                    }
+                    int result = 0;
+                    foreach (var (@class, y) in values)
+                        result += @class + y;
                 }
             }
             """);
 
-        var exception = Assert.ThrowsExactly<OperationTransformationException>(() =>
-            new SemanticWalker(true).Visit(block, new SenseArgument()));
-
-        StringAssert.Contains(exception.Message, "does not have a compiler-known structural runtime shape", StringComparison.Ordinal);
+        _ = new Parser().ParseScript(script);
+        StringAssert.Contains(script, ".Deconstruct(", StringComparison.Ordinal);
     }
 
     [TestMethod]

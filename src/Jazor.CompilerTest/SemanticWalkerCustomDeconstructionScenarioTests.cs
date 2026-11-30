@@ -74,6 +74,19 @@ public sealed class SemanticWalkerCustomDeconstructionScenarioTests
             .ToArray();
         CollectionAssert.AreEqual(testCase.ExpectedReceiverKinds.ToArray(), receiverKinds, testCase.Id);
 
+        var extensionCalls = deconstructCalls.Where(static call => GetReceiverKind(call) == CustomDeconstructReceiverKind.ExtensionHost);
+        foreach (var call in extensionCalls)
+        {
+            var targetDepth = testCase.ExpectedBoundMethods.Count;
+            var target = targetDepth == 1
+                ? operation.Target
+                : operation.Target.Descendants().OfType<ITupleOperation>().Single();
+            var span = target.Syntax.GetLocation().GetMappedLineSpan();
+            var expectedOrigin = new SourceOrigin(span.Path, span.StartLinePosition.Line, span.StartLinePosition.Character,
+                span.EndLinePosition.Line, span.EndLinePosition.Character);
+            Assert.AreEqual(expectedOrigin, call.UserData, testCase.Id);
+        }
+
         var argumentCounts = deconstructCalls
             .Select(static call => call.Arguments.Count)
             .ToArray();
@@ -124,6 +137,7 @@ public sealed class SemanticWalkerCustomDeconstructionScenarioTests
         Assert.IsInstanceOfType<MemberExpression>(call.Callee);
         return ((MemberExpression)call.Callee).Object switch
         {
+            Identifier { Name: "PointExtensions" } => CustomDeconstructReceiverKind.ExtensionHost,
             Identifier => CustomDeconstructReceiverKind.Identifier,
             CallExpression => CustomDeconstructReceiverKind.Invocation,
             MemberExpression => CustomDeconstructReceiverKind.Member,
@@ -171,7 +185,8 @@ public sealed class SemanticWalkerCustomDeconstructionScenarioTests
         var compilation = CSharpCompilation.Create(
             assemblyName: "SemanticWalker.CustomDeconstruction.Tests",
             syntaxTrees: [syntaxTree],
-            references: TestMetadataReferences.Net11,
+            references: TestMetadataReferences.Net11.Add(
+                MetadataReference.CreateFromFile(typeof(ECMAScript.ECMAScriptAttribute).Assembly.Location)),
             options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         var errors = compilation.GetDiagnostics()
             .Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
@@ -213,7 +228,8 @@ public enum CustomDeconstructReceiverKind
 {
     Identifier,
     Invocation,
-    Member
+    Member,
+    ExtensionHost
 }
 
 public sealed record CustomDeconstructionScenario(
@@ -234,6 +250,7 @@ internal static class CustomDeconstructionScenarioCatalog
     private static readonly CustomDeconstructReceiverKind Identifier = CustomDeconstructReceiverKind.Identifier;
     private static readonly CustomDeconstructReceiverKind Invocation = CustomDeconstructReceiverKind.Invocation;
     private static readonly CustomDeconstructReceiverKind Member = CustomDeconstructReceiverKind.Member;
+    private static readonly CustomDeconstructReceiverKind ExtensionHost = CustomDeconstructReceiverKind.ExtensionHost;
 
     public static IReadOnlyList<CustomDeconstructionScenario> All { get; } =
     [
@@ -589,11 +606,12 @@ internal static class CustomDeconstructionScenarioCatalog
             """,
             ["Point.Deconstruct"],
             "member struct runtime declarations are not emitted"),
-        Failure(
+        Success(
             "class-extension",
-            "source-extension-runtime-slot-is-explicitly-rejected",
+            "source-extension-static-call",
             """
             sealed class Point { }
+            [ECMAScript.ECMAScript]
             static class PointExtensions
             {
                 public static void Deconstruct(this Point point, out int x, out int y)
@@ -606,28 +624,38 @@ internal static class CustomDeconstructionScenarioCatalog
                 void Run(Point point) { int x, y; (x, y) = point; }
             }
             """,
-            ["PointExtensions.Deconstruct"],
-            "source extension methods do not have a receiver-member runtime slot",
+            ["PointExtensions.Deconstruct"], [ExtensionHost], [3], ["x", "y"],
             wrapInSourceBoundary: false),
         Failure(
-            "struct-extension",
-            "struct-extension-runtime-slot-is-explicitly-rejected",
+            "extension-output-conversion",
+            "number-output-requires-a-bigint-conversion",
             """
-            readonly struct Point { }
+            class Point { }
             static class PointExtensions
             {
-                public static void Deconstruct(this Point point, out int x, out int y)
-                {
-                    x = 1; y = 2;
-                }
+                public static void Deconstruct(this Point point, out int x, out int y) { x = 1; y = 2; }
             }
             class Demo
             {
-                void Run(Point point) { int x, y; (x, y) = point; }
+                void Run(Point point) { long x; int y; (x, y) = point; }
             }
             """,
             ["PointExtensions.Deconstruct"],
-            "source extension methods do not have a receiver-member runtime slot",
+            "Use var and convert the value after deconstruction",
+            wrapInSourceBoundary: false),
+        Failure(
+            "unmapped-metadata-extension",
+            "extension-without-an-implementation-is-explicitly-rejected",
+            """
+            using System;
+
+            class Demo
+            {
+                void Run(Tuple<int, int> point) { int x, y; (x, y) = point; }
+            }
+            """,
+            ["TupleExtensions.Deconstruct"],
+            "System.TupleExtensions",
             wrapInSourceBoundary: false),
         Failure(
             "tuple-with-nested-struct",
@@ -648,11 +676,12 @@ internal static class CustomDeconstructionScenarioCatalog
             """,
             ["Point.Deconstruct"],
             "member struct runtime declarations are not emitted"),
-        Failure(
+        Success(
             "record-with-nested-extension",
-            "nested-source-extension-runtime-slot-is-explicitly-rejected",
+            "nested-source-extension-static-call",
             """
             sealed class Point { }
+            [ECMAScript.ECMAScript]
             static class PointExtensions
             {
                 public static void Deconstruct(this Point point, out int x, out int y)
@@ -670,8 +699,7 @@ internal static class CustomDeconstructionScenarioCatalog
                 }
             }
             """,
-            ["Envelope.Deconstruct", "PointExtensions.Deconstruct"],
-            "source extension methods do not have a receiver-member runtime slot",
+            ["Envelope.Deconstruct", "PointExtensions.Deconstruct"], [ExtensionHost], [3], ["x", "y", "id"],
             wrapInSourceBoundary: false)
     ];
 
@@ -684,7 +712,8 @@ internal static class CustomDeconstructionScenarioCatalog
         IReadOnlyList<int> expectedArgumentCounts,
         IReadOnlyList<string> expectedLocalWrites,
         int expectedMemberWriteCount = 0,
-        IReadOnlyList<string>? expectedNonDeconstructCallNames = null)
+        IReadOnlyList<string>? expectedNonDeconstructCallNames = null,
+        bool wrapInSourceBoundary = true)
         => new(
             $"semantic.custom-deconstruction.{id}",
             dimension,
@@ -696,7 +725,7 @@ internal static class CustomDeconstructionScenarioCatalog
             expectedLocalWrites,
             expectedMemberWriteCount,
             null,
-            true);
+            wrapInSourceBoundary);
 
     private static CustomDeconstructionScenario Failure(
         string id,

@@ -325,12 +325,13 @@ public sealed class SemanticWalkerProtocolGapTests
     }
 
     [TestMethod]
-    public void VisitDeconstruction_ExtensionMethodReportsUnsupportedRuntimeReceiverProtocol()
+    public void VisitDeconstruction_ExtensionMethodUsesStaticCallForDeclaration()
     {
         var block = GetBlock(
             """
             class Point { }
 
+            [ECMAScript.ECMAScript]
             static class PointExtensions
             {
                 public static void Deconstruct(this Point value, out int x, out int y)
@@ -350,10 +351,10 @@ public sealed class SemanticWalkerProtocolGapTests
             }
             """);
 
-        var exception = Assert.ThrowsExactly<OperationTransformationException>(() =>
-            new SemanticWalker(true).Visit(block, new SenseArgument()));
+        var script = new SemanticWalker(true).Visit(block, new SenseArgument())?.ToKnRECMAScript();
 
-        StringAssert.Contains(exception.Message, "Extension Deconstruct", StringComparison.Ordinal);
+        Assert.IsNotNull(script);
+        StringAssert.Contains(script, "PointExtensions.Deconstruct(point, x, y)", StringComparison.Ordinal);
     }
 
     [TestMethod]

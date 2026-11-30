@@ -1,10 +1,10 @@
+using Acornima.Ast;
 using ECMAScript;
 using Jazor.Compiler;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Operations;
-using System.Text.RegularExpressions;
 
 namespace Jazor.ComplierTest;
 
@@ -798,45 +798,43 @@ public sealed class SemanticWalkerLoopTest
   }
 
   [TestMethod]
-  public void Visit_ForEachLoop_CustomDeconstructSource_ReportsStructuralRuntimeBoundary()
+  public void Visit_ForEachLoop_CustomDeconstructSource_AllDiscardsStillInvokeAtTheAuthoredTarget()
   {
     var block = GetBlockOperation(@"
-            sealed class Point
-            {
-                public int X { get; }
-                public int Y { get; }
-
-                public void Deconstruct(out int x, out int y)
-                {
-                    x = X;
-                    y = Y;
-                }
-            }
-
             class TestClass
             {
+                sealed class Point
+                {
+                    public void Deconstruct(out int x, out int y)
+                    {
+                        x = 1;
+                        y = 2;
+                    }
+                }
+
                 void TestMethod(Point[] points)
                 {
-                    foreach (var (x, y) in points)
+                    foreach (var (_, _) in points)
                     {
-                        Console.WriteLine(x + y);
                     }
                 }
             }
             ");
     var walker = new SemanticWalker(true);
 
-    var exception = Assert.Throws<OperationTransformationException>(() => walker.Visit(block, new()));
+    var operation = block.Descendants().OfType<IForEachLoopOperation>().Single();
+    var loop = Assert.IsInstanceOfType<ForOfStatement>(walker.Visit(operation, new()));
+    var body = Assert.IsInstanceOfType<BlockStatement>(loop.Body);
+    var binding = Assert.IsInstanceOfType<VariableDeclaration>(body.Body[0]);
+    var call = Assert.IsInstanceOfType<CallExpression>(binding.Declarations.Single().Init);
+    var callee = Assert.IsInstanceOfType<MemberExpression>(call.Callee);
+    Assert.AreEqual("Deconstruct", Assert.IsInstanceOfType<Identifier>(callee.Property).Name);
 
-    Assert.AreEqual(OperationKind.Loop, exception.Kind);
-    StringAssert.Contains(
-      exception.Message ?? string.Empty,
-      "For-each deconstruction source type 'Point' does not have a compiler-known structural runtime shape.",
-      StringComparison.Ordinal);
-    StringAssert.Contains(
-      exception.Message ?? string.Empty,
-      "Use an ordinary loop variable and deconstruct it inside the loop body.",
-      StringComparison.Ordinal);
+    var target = operation.LoopControlVariable.DescendantsAndSelf().OfType<ITupleOperation>().Single();
+    var span = target.Syntax.GetLocation().GetMappedLineSpan();
+    var expected = new SourceOrigin(span.Path, span.StartLinePosition.Line, span.StartLinePosition.Character,
+      span.EndLinePosition.Line, span.EndLinePosition.Character);
+    Assert.AreEqual(expected, call.UserData);
   }
 
   /// <summary>

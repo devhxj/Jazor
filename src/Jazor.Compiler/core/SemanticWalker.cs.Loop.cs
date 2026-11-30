@@ -33,9 +33,16 @@ public partial class SemanticWalker
 	/// <returns>Acornima的ESTree的Node</returns>
 	public override Node? VisitForEachLoop(IForEachLoopOperation operation, SenseArgument argument)
 	{
-		var left = BuildForEachLoopBinding(operation, argument);
+		var left = BuildForEachLoopBinding(operation, argument, out var bindings);
 		var right = BuildForEachLoopCollection(operation, argument);
 		var body = Translate<Statement>(operation.Body, argument);
+		if (bindings is not null)
+		{
+			// Keep the bindings inside each iteration. A closure captures this iteration's
+			// locals, and a throwing Deconstruct prevents entry into the authored body.
+			bindings.Add(body);
+			body = new NestedBlockStatement(NodeList.From(bindings));
+		}
 
 		return new ForOfStatement(left, right, body, @await: operation.IsAsynchronous);
 	}
@@ -82,131 +89,125 @@ public partial class SemanticWalker
 	/// </summary>
 	public Node BuildForEachLoopBinding(IForEachLoopOperation operation, SenseArgument argument)
 	{
-		var targetTuple = GetForEachTargetTuple(operation.LoopControlVariable);
+		var binding = BuildForEachLoopBinding(operation, argument, out var bindings);
+		return bindings is null ? binding : HandleTransformationFailure<Node>(operation.LoopControlVariable,
+			"Custom Deconstruct requires per-iteration statements. Lower the complete foreach loop.");
+	}
+
+	private Node BuildForEachLoopBinding(IForEachLoopOperation operation, SenseArgument argument,
+		out List<Statement>? bindings)
+	{
+		bindings = null;
+		var targetTuple = GetDeconstructionTargetTuple(operation.LoopControlVariable);
 		if (targetTuple is null)
 			return CreateForEachLoopBinding(Translate<Node>(operation.LoopControlVariable, argument));
 
-		var elementType = (INamedTypeSymbol)GetForEachElementType(operation);
-		if (CanLowerForEachDeconstructionSource(elementType))
-		{
-			var pattern = BuildForEachDeconstructionPattern(targetTuple, elementType, argument);
-			return CreateForEachLoopBinding(pattern);
-		}
-
-		var elementDisplayName = elementType.ToDisplayString(Jazor.Common.Format.NameFormat);
-		return HandleTransformationFailure<Node>(
-			operation,
-			$"For-each deconstruction source type '{elementDisplayName}' does not have a compiler-known structural runtime shape. " +
-			"Use an ordinary loop variable and deconstruct it inside the loop body.");
+		var syntax = (ForEachVariableStatementSyntax)operation.Syntax;
+		var model = operation.SemanticModel!;
+		var info = model.GetDeconstructionInfo(syntax);
+		var elementType = model.GetForEachStatementInfo(syntax).ElementType!;
+		if (HasForEachDeconstructCall(info))
+			bindings = [];
+		var pattern = BuildForEachDeconstructionPattern(targetTuple, elementType, info, argument, bindings);
+		return CreateForEachLoopBinding(pattern);
 	}
 
-	private static ITupleOperation? GetForEachTargetTuple(IOperation loopControlVariable)
-		=> loopControlVariable switch
-		{
-			IDeclarationExpressionOperation { Expression: ITupleOperation tuple } => tuple,
-			ITupleOperation tuple => tuple,
-			_ => null
-		};
-
-	private static ITypeSymbol GetForEachElementType(IForEachLoopOperation operation)
-		=> operation.SemanticModel!
-			.GetForEachStatementInfo((CommonForEachStatementSyntax)operation.Syntax)
-			.ElementType!;
+	private static bool HasForEachDeconstructCall(DeconstructionInfo info)
+	{
+		if (info.Method is { } method && (method.IsExtensionMethod ||
+			(!method.ContainingType.IsRecord && !IsKeyValuePairType(method.ContainingType))))
+			return true;
+		return !info.Nested.IsDefaultOrEmpty && info.Nested.Any(HasForEachDeconstructCall);
+	}
 
 	private Node BuildForEachDeconstructionPattern(
 		ITupleOperation targetTuple,
-		INamedTypeSymbol sourceType,
-		SenseArgument argument)
-		=> IsKeyValuePairType(sourceType)
-			? BuildForEachKeyValuePairPattern(targetTuple, sourceType, argument)
-			: BuildForEachObjectPattern(targetTuple, sourceType, argument);
-
-	private ObjectPattern BuildForEachObjectPattern(
-		ITupleOperation targetTuple,
-		INamedTypeSymbol sourceType,
-		SenseArgument argument)
+		ITypeSymbol sourceType,
+		DeconstructionInfo info,
+		SenseArgument argument,
+		List<Statement>? bindings)
 	{
+		var namedType = sourceType as INamedTypeSymbol;
+		var method = info.Method;
+		var extension = method is { IsExtensionMethod: true };
+		var isPair = !extension && namedType is not null && IsKeyValuePairType(namedType);
+		var useProperties = !extension && (sourceType.IsTupleType || ShouldLowerStructurally(namedType));
+		if (namedType is { IsRecord: true } && method is { IsExtensionMethod: false, IsImplicitlyDeclared: false } &&
+			!method.GetAttributes().Any(attribute => attribute.AttributeClass?.ToDisplayString() ==
+				"System.Runtime.CompilerServices.CompilerGeneratedAttribute"))
+			return HandleTransformationFailure<Node>(targetTuple,
+				$"Authored Deconstruct method on structural record '{sourceType}' requires a runtime method body. Use a positional record or an ordinary class.");
+
+		var requiresCall = !isPair && !useProperties;
+		if (requiresCall && !extension && sourceType.IsValueType)
+			return HandleTransformationFailure<Node>(targetTuple,
+				$"Custom Deconstruct on struct type '{sourceType.ToDisplayString(Jazor.Common.Format.NameFormat)}' is not supported because member struct runtime declarations are not emitted.");
+
+		var children = bindings is null ? null : new List<Statement>();
 		var properties = new List<Node>();
-		for (var index = 0; index < targetTuple.Elements.Length; index++)
-		{
-			var targetElement = targetTuple.Elements[index];
-			if (targetElement is IDiscardOperation)
-				continue;
-
-			// Roslyn binds the deconstruction arity before this structural record path is selected.
-			// Every target slot therefore has a corresponding tuple/record runtime property.
-			GetForEachSourceSlot(sourceType, index, out var propertyName, out var propertyType);
-
-			var value = BuildForEachDeconstructionValue(
-				targetElement,
-				propertyType,
-				sourceType,
-				index,
-				argument);
-
-			properties.Add(new AssignmentProperty(
-				key: CreateObjectPropertyKey(propertyName),
-				value: value,
-				computed: false,
-				shorthand: false));
-		}
-
-		return WithOrigin(new ObjectPattern(NodeList.From(properties)), targetTuple);
-	}
-
-	private ArrayPattern BuildForEachKeyValuePairPattern(
-		ITupleOperation targetTuple,
-		INamedTypeSymbol sourceType,
-		SenseArgument argument)
-	{
 		var elements = new List<Node?>();
 		for (var index = 0; index < targetTuple.Elements.Length; index++)
 		{
 			var targetElement = targetTuple.Elements[index];
-			if (targetElement is IDiscardOperation)
+			if (targetElement is IDiscardOperation or IDeclarationExpressionOperation { Expression: IDiscardOperation })
 			{
-				elements.Add(null);
+				if (!useProperties)
+					elements.Add(null);
 				continue;
 			}
 
-			elements.Add(BuildForEachDeconstructionValue(
-				targetElement,
-				sourceType.TypeArguments[index],
-				sourceType,
-				index,
-				argument));
+			string propertyName = "";
+			ITypeSymbol slotType;
+			if (useProperties)
+				GetForEachSourceSlot(namedType!, index, out propertyName, out slotType);
+			else
+				slotType = isPair ? namedType!.TypeArguments[index] : GetDeconstructOutputType(method!, index);
+
+			var slot = info.Nested[index];
+			Node value;
+			if (GetDeconstructionTargetTuple(targetElement) is { } nested)
+				value = BuildForEachDeconstructionPattern(nested, slotType, slot, argument, children);
+			else
+			{
+				if (bindings is not null && slot.Conversion is { IsIdentity: false, IsReference: false, IsBoxing: false })
+					return HandleTransformationFailure<Node>(targetElement,
+						$"Conversion from '{slotType}' to '{targetElement.Type}' in foreach deconstruction is not supported. Use var and convert the value in the loop body.");
+				value = Translate<Expression>(targetElement, argument);
+			}
+
+			if (useProperties)
+				properties.Add(new AssignmentProperty(CreateObjectPropertyKey(propertyName), value, computed: false, shorthand: false));
+			else
+				elements.Add(value);
 		}
 
-		return WithOrigin(new ArrayPattern(NodeList.From(elements)), targetTuple);
-	}
+		var pattern = WithOrigin<Node>(useProperties ? new ObjectPattern(NodeList.From(properties))
+			: new ArrayPattern(NodeList.From(elements)), targetTuple);
+		if (bindings is null)
+			return pattern;
 
-	private Node BuildForEachDeconstructionValue(
-		IOperation targetElement,
-		ITypeSymbol sourceSlotType,
-		INamedTypeSymbol sourceType,
-		int index,
-		SenseArgument argument)
-	{
-		var nestedTarget = GetForEachTargetTuple(targetElement);
-		if (nestedTarget is null)
-			return Translate<Expression>(targetElement, argument);
-
-		if (sourceSlotType is INamedTypeSymbol nestedSourceType &&
-			CanLowerForEachDeconstructionSource(nestedSourceType))
+		// Bind only the immediate outputs at each level. A nested structural read
+		// (e.g. destructuring null) must not precede an earlier sibling's Deconstruct.
+		var input = WithOrigin(new Identifier(
+			AllocateUniqueName(targetTuple, argument, LoweringSite.TupleDeconstructionSource())), targetTuple);
+		Expression initializer = input;
+		if (requiresCall)
 		{
-			return BuildForEachDeconstructionPattern(nestedTarget, nestedSourceType, argument);
+			// Out slots have no incoming value, even when an authored local shadows 'undefined'.
+			var args = targetTuple.Elements.Select(static _ =>
+				(Expression)new NonUpdateUnaryExpression(Acornima.Operator.Void, new NumericLiteral(0, "0"))).ToList();
+			var call = extension
+				? BuildExtensionDeconstructCall(targetTuple, method!, input, args, argument)
+				: TryBuildEcmascriptInlineExpression(method!, input, args, argument, out var inline)
+					? inline!
+					: BuildMethodCallExpression(targetTuple, method!, targetTuple.Syntax, targetTuple.SemanticModel, input, args, argument, sourceType);
+			initializer = WithOrigin(call, targetTuple);
 		}
-
-		return HandleTransformationFailure<Node>(
-			targetElement,
-			$"Nested for-each deconstruction slot {index} on source type " +
-			$"'{sourceType.ToDisplayString(Jazor.Common.Format.NameFormat)}' does not have a structural runtime shape.");
+		bindings.Add(WithOrigin(new VariableDeclaration(VariableDeclarationKind.Let,
+			NodeList.From(new VariableDeclarator(pattern, initializer))), targetTuple));
+		bindings.AddRange(children!);
+		return input;
 	}
-
-	private bool CanLowerForEachDeconstructionSource(INamedTypeSymbol sourceType)
-		=> sourceType.IsTupleType ||
-		   IsKeyValuePairType(sourceType) ||
-		   ShouldLowerStructurally(sourceType);
 
 	private static bool IsKeyValuePairType(INamedTypeSymbol sourceType)
 		=> sourceType.OriginalDefinition.MetadataName == "KeyValuePair`2" &&
@@ -226,8 +227,7 @@ public partial class SemanticWalker
 			return;
 		}
 
-		// The caller admits this route only after CanLowerForEachDeconstructionSource() has
-		// established a structural source. Roslyn has already validated the deconstruction arity.
+		// Roslyn has already bound the structural record's deconstruction arity.
 		_ = TryGetStructuralRuntimeProperty(sourceType, index, out propertyName, out propertyType);
 	}
 

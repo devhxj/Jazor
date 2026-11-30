@@ -97,7 +97,9 @@ public partial class SemanticWalker
 	public override Node? VisitTuple(ITupleOperation operation, SenseArgument argument)
 	{
 		var nodes = new List<Node>();
-		var tupleType = (INamedTypeSymbol)operation.NaturalType!;
+		// A target-typed tuple such as (value, null) can lack a natural type.
+		// Its bound type still supplies the runtime field names.
+		var tupleType = (INamedTypeSymbol)(operation.NaturalType ?? operation.Type)!;
 		for (var index = 0; index < operation.Elements.Length; index++)
 		{
 			var fieldName = GetTupleRuntimeFieldName(tupleType.TupleElements[index]);
@@ -381,7 +383,14 @@ public partial class SemanticWalker
 		// AssignmentExpressionSyntax Roslyn used to compute DeconstructionInfo.
 		var deconstructionInfo = operation.SemanticModel!
 			.GetDeconstructionInfo((AssignmentExpressionSyntax)operation.Syntax);
+		var callsExtension = SourceTypeClosure.EnumerateDeconstructMethods(deconstructionInfo).Any(static method => method.IsExtensionMethod);
+		if (callsExtension)
+			ValidateExtensionDeconstructionConversions(operation.Target, deconstructionInfo);
+		var resultSlots = callsExtension && operation.Parent is not IExpressionStatementOperation
+			? new Dictionary<IOperation, Expression>() : null;
+		var targetEvaluations = new List<Expression>();
 		var preparations = new List<Expression>();
+		var resultEvaluations = new List<Expression>();
 		var writes = new List<Expression>();
 		Deconstruct(
 			operation.Target,
@@ -390,8 +399,29 @@ public partial class SemanticWalker
 			deconstructionInfo,
 			preparations,
 			writes);
-		preparations.AddRange(writes);
-		return WithOrigin(new SequenceExpression(NodeList.From(preparations)), operation);
+		// Evaluate assignment locations before the source. The deconstructor may rebind
+		// a receiver or index. Setters run left to right only after all calls succeed.
+		targetEvaluations.AddRange(preparations);
+		targetEvaluations.AddRange(resultEvaluations);
+		targetEvaluations.AddRange(writes);
+		if (resultSlots is not null)
+			targetEvaluations.Add(BuildResult(GetDeconstructionTargetTuple(operation.Target)!, (INamedTypeSymbol)operation.Type!));
+		return WithOrigin(new SequenceExpression(NodeList.From(targetEvaluations)), operation);
+
+		ObjectExpression BuildResult(ITupleOperation target, INamedTypeSymbol type)
+		{
+			var properties = new List<Node>();
+			for (var i = 0; i < target.Elements.Length; i++)
+			{
+				var element = target.Elements[i];
+				var field = type.TupleElements[i];
+				var value = GetDeconstructionTargetTuple(element) is { } nested
+					? BuildResult(nested, (INamedTypeSymbol)field.Type) : resultSlots![element];
+				properties.Add(new ObjectProperty(PropertyKind.Init, CreateObjectPropertyKey(GetTupleRuntimeFieldName(field)),
+					value, computed: false, shorthand: false, method: false));
+			}
+			return WithOrigin(new ObjectExpression(NodeList.From(properties)), target);
+		}
 
 		static DeconstructionInfo? GetNestedDeconstructionInfo(DeconstructionInfo? current, int index)
 		{
@@ -403,10 +433,6 @@ public partial class SemanticWalker
 
 			return info.Nested[index];
 		}
-
-		static bool HasDeconstructionBinding(DeconstructionInfo? current)
-			=> current is { } info &&
-				(info.Method is not null || !info.Nested.IsDefaultOrEmpty);
 
 		/// <summary>
 		/// 从 value 获取某个 tuple 槽位的值表达式。
@@ -530,11 +556,19 @@ public partial class SemanticWalker
 			return id;
 		}
 
+		Expression? TranslateWriteOperand(IOperation? operand, string slot)
+		{
+			var expression = Translate<Expression>(operand, argument, null);
+			return callsExtension && operand is not null
+				? MaterializePropertyMutationOperand(expression, operand, argument, targetEvaluations, slot, snapshotLocals: true)
+				: expression;
+		}
+
 		Expression BuildDeconstructionFieldWriteTarget(IFieldReferenceOperation fieldReference)
 		{
 			RejectImportedFieldWrite(fieldReference, argument);
 
-			var instance = Translate<Expression>(fieldReference.Instance, argument, null);
+			var instance = TranslateWriteOperand(fieldReference.Instance, "instance");
 			var fieldName = ResolveInitializerAssignmentMemberName(
 				fieldReference,
 				fieldReference.Field,
@@ -555,9 +589,19 @@ public partial class SemanticWalker
 
 		void AppendDeconstructionWrite(IOperation target, Expression right, List<Expression> exprs, bool declareTarget = false)
 		{
+			if (resultSlots is not null)
+			{
+				// The value of an assignment expression is the complete tuple, including
+				// discards. Capture before setters run, without reading destinations back.
+				var slot = new Identifier(AllocateUniqueName(target, argument, LoweringSite.TupleFieldCache("result")));
+				argument.AddVarDeclarator(new VariableDeclarator(slot, null), _recursionDepth);
+				resultEvaluations.Add(new AssignmentExpression(Operator.Assignment, slot, right));
+				resultSlots.Add(target, slot);
+				right = slot;
+			}
 			switch (target)
 			{
-				case IDiscardOperation:
+				case IDiscardOperation or IDeclarationExpressionOperation { Expression: IDiscardOperation }:
 					return;
 
 				case IDeclarationExpressionOperation declarationExpression:
@@ -598,10 +642,10 @@ public partial class SemanticWalker
 
 				case IPropertyReferenceOperation propertyReference:
 				{
-					var instance = Translate<Expression>(propertyReference.Instance, argument, null);
+					var instance = TranslateWriteOperand(propertyReference.Instance, "instance");
 					var propertyArguments = new List<Expression>(propertyReference.Arguments.Length);
 					foreach (var propertyArgument in propertyReference.Arguments)
-						propertyArguments.Add(Translate<Expression>(propertyArgument.Value, argument));
+						propertyArguments.Add(TranslateWriteOperand(propertyArgument.Value, "index")!);
 
 					exprs.Add(BuildPropertySetterAssignment(propertyReference, argument, instance, propertyArguments, right));
 					return;
@@ -623,7 +667,7 @@ public partial class SemanticWalker
 			bool declareTargets = false,
 			string tupleSlot = "")
 		{
-			if (valueType.IsTupleType)
+			if (valueType.IsTupleType && bindingInfo?.Method is null)
 			{
 				ITupleOperation tupleTarget;
 				if (target is IDeclarationExpressionOperation declarationExpressionOp)
@@ -657,12 +701,14 @@ public partial class SemanticWalker
 					var element = tupleTarget.Elements[index];
 					var field = ((INamedTypeSymbol)valueType).TupleElements[index];
 
-					if (element is IDiscardOperation)
+					if (element is IDiscardOperation && resultSlots is null && !callsExtension)
 						continue;
 
 					var fieldValue = GetTupleFieldValue(value, field, index, tempVar, argument);
 
-					if (ShouldCacheTupleField(value, index, targetSymbols))
+					// Snapshot every source slot before nested calls can mutate it, and
+					// evaluate discarded tuple literal elements for their side effects.
+					if (callsExtension || ShouldCacheTupleField(value, index, targetSymbols))
 					{
 						// 右侧这个槽位会引用左侧的某个写目标。
 						// 必须先把槽位值缓存下来，再进行后续赋值，否则会被前面已执行的回写污染。
@@ -683,14 +729,14 @@ public partial class SemanticWalker
 					var element = tupleTarget.Elements[index];
 					var field = ((INamedTypeSymbol)valueType).TupleElements[index];
 
-					if (element is IDiscardOperation)
+					if (element is IDiscardOperation && resultSlots is null)
 						continue;
 
 					// 第一轮已为每个非 discard 槽位建立字段表达式或缓存。
 					var right = cachedValues[index]!;
 
 					var nestedBinding = GetNestedDeconstructionInfo(bindingInfo, index);
-					if (field.Type.IsTupleType || HasDeconstructionBinding(nestedBinding))
+					if (GetDeconstructionTargetTuple(element) is not null)
 					{
 						Deconstruct(
 							element,
@@ -708,7 +754,7 @@ public partial class SemanticWalker
 			}
 			else if (valueType is INamedTypeSymbol recordType &&
 					 ShouldLowerStructurally(recordType) &&
-					 bindingInfo?.Method is IMethodSymbol structuralDeconstructMethod)
+					 bindingInfo?.Method is { IsExtensionMethod: false } structuralDeconstructMethod)
 			{
 				var isDeclarationExpressionTarget = target is IDeclarationExpressionOperation;
 				var tupleResult = isDeclarationExpressionTarget
@@ -741,7 +787,7 @@ public partial class SemanticWalker
 				for (var index = 0; index < tupleResult.Elements.Length; index++)
 				{
 					var element = tupleResult.Elements[index];
-					if (element is IDiscardOperation)
+					if (element is IDiscardOperation && resultSlots is null)
 						continue;
 
 					ResolveStructuralRuntimeMember(
@@ -754,7 +800,7 @@ public partial class SemanticWalker
 					var right = new MemberExpression(recordExprValue, new Identifier(propertyName), false, false);
 					var nestedBinding = GetNestedDeconstructionInfo(bindingInfo, index);
 
-					if (sourceMemberType.IsTupleType || HasDeconstructionBinding(nestedBinding))
+					if (GetDeconstructionTargetTuple(element) is not null)
 						Deconstruct(
 							element,
 							sourceMemberType,
@@ -770,15 +816,7 @@ public partial class SemanticWalker
 			}
 			else if (bindingInfo?.Method is IMethodSymbol method)
 			{
-				if (method.IsExtensionMethod)
-				{
-					HandleTransformationFailure<Node>(
-						target,
-						$"Extension Deconstruct method '{method.ToDisplayString(Jazor.Common.Format.NameFormat)}' is not supported because source extension methods do not have a receiver-member runtime slot.");
-					return;
-				}
-
-				if (valueType.TypeKind == TypeKind.Struct)
+				if (!method.IsExtensionMethod && valueType.TypeKind == TypeKind.Struct)
 				{
 					HandleTransformationFailure<Node>(
 						target,
@@ -788,7 +826,7 @@ public partial class SemanticWalker
 
 				// 自定义 Deconstruct 与 tuple 直接字段访问是两条路径：
 				// 1. tuple 解构：按对象字段直接展开；
-				// 2. 自定义 Deconstruct：先调用实例 Deconstruct(...)，
+				// 2. 自定义 Deconstruct：先调用绑定的实例方法或静态扩展方法，
 				//    再按当前编译器约定从返回数组中取出各 out 值。
 				var isDeclarationExpressionTarget = target is IDeclarationExpressionOperation;
 				var tupleResult = isDeclarationExpressionTarget
@@ -798,26 +836,24 @@ public partial class SemanticWalker
 				List<Expression> args = [];
 				var assignmentTargets = new IOperation?[tupleResult.Elements.Length];
 				var nestedAssignmentIds = new Identifier?[tupleResult.Elements.Length];
-				var skipAssignments = new bool[tupleResult.Elements.Length];
 				for (var index = 0; index < tupleResult.Elements.Length; index++)
 				{
 					var element = tupleResult.Elements[index];
-					if (element is IDiscardOperation)
+					if (element is IDiscardOperation or IDeclarationExpressionOperation { Expression: IDiscardOperation })
 					{
 						args.Add(CreateDeconstructSlotPlaceholder(ComposeTupleSlot(tupleSlot, index)));
-						skipAssignments[index] = true;
+						assignmentTargets[index] = element;
 					}
-					else if (element is ILocalReferenceOperation localRef && isDeclarationExpressionTarget)
+					else if (element is ILocalReferenceOperation localRef && (isDeclarationExpressionTarget || declareTargets))
 					{
-						var name = localRef.Local.Name;
-						var id = new Identifier(name);
+						var id = new Identifier(GetJavaScriptBindingName(localRef.Local));
 						var declarator = new VariableDeclarator(id, null);
 
 						args.Add(id);
 						assignmentTargets[index] = localRef;
 						argument.AddVarDeclarator(declarator, _recursionDepth);
 					}
-					else if (element is IDeclarationExpressionOperation declarationExpression)
+					else if (element is IDeclarationExpressionOperation { Expression: not ITupleOperation } declarationExpression)
 					{
 						var id = Translate<Expression>(declarationExpression.Expression, argument);
 						var declarator = new VariableDeclarator(id, null);
@@ -826,7 +862,7 @@ public partial class SemanticWalker
 						assignmentTargets[index] = declarationExpression;
 						argument.AddVarDeclarator(declarator, _recursionDepth);
 					}
-					else if (element is ITupleOperation subTuple)
+					else if (GetDeconstructionTargetTuple(element) is not null)
 					{
 						// 如果是一个元组，需要创建一个临时变量，被自定义Deconstruct方法调用后
 						// 再解构出元组里面变量定义或引用
@@ -857,17 +893,20 @@ public partial class SemanticWalker
 				var obj = value.Operation is { } valueOperation
 					? Translate<Expression>(valueOperation, argument)
 					: value.AstExpression!;
-				var methodName = GetCurrentModuleDeclaredOrConfigName(method);
-				var callee = new MemberExpression(
-					obj,
-					new Identifier(methodName),
-					computed: false,
-					optional: false);
-				// An extern Deconstruct can supply the out-slot array directly.
-				var call = TryBuildEcmascriptInlineExpression(method, obj, args, argument, out var inline)
-					? inline!
-					: new CallExpression(callee, NodeList.From(args), optional: false);
-				var deconstructName = AllocateUniqueName(operation, argument, LoweringSite.DeconstructResult());
+				Expression call;
+				if (method.IsExtensionMethod)
+					call = BuildExtensionDeconstructCall(target, method, obj, args, argument);
+				else if (TryBuildEcmascriptInlineExpression(method, obj, args, argument, out var inline))
+					call = inline!;
+				else
+				{
+					var methodName = GetCurrentModuleDeclaredOrConfigName(method);
+					var callee = new MemberExpression(obj, new Identifier(methodName), computed: false, optional: false);
+					call = new CallExpression(callee, NodeList.From(args), optional: false);
+				}
+				// Nested calls prepare their outputs before any target is written. Each result
+				// must survive its siblings until the final assignment sequence.
+				var deconstructName = AllocateUniqueName(tupleSlot.Length == 0 ? operation : target, argument, LoweringSite.DeconstructResult());
 				var deconstructId = new Identifier(deconstructName);
 				var deconstructDecl = new VariableDeclarator(deconstructId, null);
 				argument.AddVarDeclarator(deconstructDecl, _recursionDepth);
@@ -876,9 +915,6 @@ public partial class SemanticWalker
 				// 从返回数组中取值，再回写到目标变量或临时嵌套 tuple 引用。
 				for (var i = 0; i < args.Count; i++)
 				{
-					if (skipAssignments[i])
-						continue;
-
 					var indexer = new NumericLiteral(i, i.ToString());
 					var member = new MemberExpression(deconstructId, indexer, computed: true, optional: false);
 					if (nestedAssignmentIds[i] is { } nestedAssignmentId)
@@ -886,11 +922,12 @@ public partial class SemanticWalker
 						preparations.Add(new AssignmentExpression(Operator.Assignment, nestedAssignmentId, member));
 						Deconstruct(
 							tupleResult.Elements[i],
-							method.Parameters[i].Type,
+							GetDeconstructOutputType(method, i),
 							new TupleValueSource(nestedAssignmentId),
 							GetNestedDeconstructionInfo(bindingInfo, i),
 							preparations,
 							writes,
+							declareTargets: isDeclarationExpressionTarget || declareTargets,
 							tupleSlot: ComposeTupleSlot(tupleSlot, i));
 						continue;
 					}
@@ -905,6 +942,43 @@ public partial class SemanticWalker
 			}
 		}
 	}
+
+	// DeconstructionInfo normally exposes a reduced extension symbol. Its parameters
+	// describe the out slots, while the emitted static method takes the receiver first.
+	private static ITypeSymbol GetDeconstructOutputType(IMethodSymbol method, int index)
+		=> method.Parameters[index + (method.IsExtensionMethod && method.ReducedFrom is null ? 1 : 0)].Type;
+
+	private void ValidateExtensionDeconstructionConversions(IOperation target, DeconstructionInfo info)
+	{
+		if (GetDeconstructionTargetTuple(target) is { } tuple)
+		{
+			for (var index = 0; index < tuple.Elements.Length; index++)
+				ValidateExtensionDeconstructionConversions(tuple.Elements[index], info.Nested[index]);
+		}
+		else if (info.Conversion is { IsIdentity: false, IsReference: false, IsBoxing: false })
+			HandleTransformationFailure<Node>(target,
+				$"Conversion to '{target.Type}' in extension deconstruction is not supported. Use var and convert the value after deconstruction.");
+	}
+
+	private Expression BuildExtensionDeconstructCall(IOperation target, IMethodSymbol method, Expression receiver,
+		List<Expression> outputs, SenseArgument argument)
+	{
+		var definition = method.ReducedFrom ?? method;
+		var arguments = new List<Expression>(outputs.Count + 1) { receiver };
+		arguments.AddRange(outputs);
+		var call = TryBuildEcmascriptInlineExpression(definition, null, arguments, argument, out var inline)
+			? inline!
+			: BuildMethodCallExpression(target, definition, target.Syntax, target.SemanticModel, null, arguments, argument, definition.ContainingType);
+		return WithOrigin(call, target);
+	}
+
+	private static ITupleOperation? GetDeconstructionTargetTuple(IOperation target)
+		=> target switch
+		{
+			IDeclarationExpressionOperation { Expression: ITupleOperation tuple } => tuple,
+			ITupleOperation tuple => tuple,
+			_ => null
+		};
 
 	/// <summary>
 	/// 处理元组二元操作符操作（相等/不等比较）

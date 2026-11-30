@@ -31,7 +31,9 @@ public sealed class SemanticWalkerForEachDeconstructionScenarioTests
             testCase.Id.StartsWith("semantic.foreach-deconstruction.", StringComparison.Ordinal)));
         Assert.IsTrue(cases.All(static testCase => !string.IsNullOrWhiteSpace(testCase.Dimension)));
         Assert.IsTrue(cases.All(static testCase =>
-            (testCase.ExpectedPattern is null) != (testCase.ExpectedErrorFragment is null)));
+            (testCase.ExpectedPattern is not null ? 1 : 0) +
+            (testCase.ExpectedErrorFragment is not null ? 1 : 0) +
+            (testCase.ExpectedExtensionHost is not null ? 1 : 0) == 1));
     }
 
     [TestMethod]
@@ -46,6 +48,8 @@ public sealed class SemanticWalkerForEachDeconstructionScenarioTests
             var exception = Assert.ThrowsExactly<OperationTransformationException>(() =>
                 walker.VisitForEachLoop(operation, new SenseArgument()));
             StringAssert.Contains(exception.Message, testCase.ExpectedErrorFragment, testCase.Id);
+            Assert.AreSame(operation.Syntax.SyntaxTree, exception.SourceLocation.SourceTree, testCase.Id);
+            Assert.IsTrue(operation.LoopControlVariable.Syntax.Span.Contains(exception.SourceLocation.SourceSpan), testCase.Id);
             return;
         }
 
@@ -57,9 +61,34 @@ public sealed class SemanticWalkerForEachDeconstructionScenarioTests
         Assert.IsInstanceOfType<VariableDeclaration>(forOf.Left, testCase.Id);
         var declaration = (VariableDeclaration)forOf.Left;
         Assert.HasCount(1, declaration.Declarations, testCase.Id);
-        AssertPattern(declaration.Declarations[0].Id, testCase.ExpectedPattern!, testCase.Id);
+        if (testCase.ExpectedExtensionHost is { } extensionHost)
+        {
+            var item = Assert.IsInstanceOfType<Identifier>(declaration.Declarations[0].Id, testCase.Id);
+            var body = Assert.IsInstanceOfType<BlockStatement>(forOf.Body, testCase.Id);
+            var binding = Assert.IsInstanceOfType<VariableDeclaration>(body.Body[0], testCase.Id);
+            var call = Assert.IsInstanceOfType<CallExpression>(binding.Declarations.Single().Init, testCase.Id);
+            var callee = Assert.IsInstanceOfType<MemberExpression>(call.Callee, testCase.Id);
+            Assert.AreEqual(extensionHost, Assert.IsInstanceOfType<Identifier>(callee.Object, testCase.Id).Name, testCase.Id);
+            Assert.AreEqual("Deconstruct", Assert.IsInstanceOfType<Identifier>(callee.Property, testCase.Id).Name, testCase.Id);
+            Assert.HasCount(3, call.Arguments, testCase.Id);
+            Assert.AreEqual(item.Name, Assert.IsInstanceOfType<Identifier>(call.Arguments[0], testCase.Id).Name, testCase.Id);
+
+            var target = operation.LoopControlVariable.DescendantsAndSelf().OfType<ITupleOperation>().Single();
+            var span = target.Syntax.GetLocation().GetMappedLineSpan();
+            Assert.AreEqual(new SourceOrigin(span.Path, span.StartLinePosition.Line, span.StartLinePosition.Character,
+                span.EndLinePosition.Line, span.EndLinePosition.Character), call.UserData, testCase.Id);
+        }
+        else
+        {
+            AssertPattern(declaration.Declarations[0].Id, testCase.ExpectedPattern!, testCase.Id);
+        }
 
         var script = forOf.ToKnRECMAScript();
+        if (testCase.ExpectedExtensionHost is not null)
+        {
+            var secondVisit = new SemanticWalker(true).VisitForEachLoop(operation, new SenseArgument());
+            Assert.AreEqual(script, secondVisit!.ToKnRECMAScript(), testCase.Id);
+        }
         if (testCase.IsAsynchronous)
             _ = new Parser().ParseModule(script);
         else
@@ -149,7 +178,8 @@ public sealed class SemanticWalkerForEachDeconstructionScenarioTests
         var compilation = CSharpCompilation.Create(
             assemblyName: "SemanticWalker.ForEachDeconstruction.Tests",
             syntaxTrees: [syntaxTree],
-            references: TestMetadataReferences.Net11,
+            references: TestMetadataReferences.Net11.Add(
+                MetadataReference.CreateFromFile(typeof(ECMAScript.ECMAScriptAttribute).Assembly.Location)),
             options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         var errors = compilation.GetDiagnostics()
             .Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
@@ -188,7 +218,8 @@ public sealed record ForEachDeconstructionScenario(
     string Source,
     ForEachPatternSpec? ExpectedPattern,
     bool IsAsynchronous,
-    string? ExpectedErrorFragment);
+    string? ExpectedErrorFragment,
+    string? ExpectedExtensionHost = null);
 
 internal static class ForEachDeconstructionScenarioCatalog
 {
@@ -424,36 +455,75 @@ internal static class ForEachDeconstructionScenarioCatalog
                                 NestedItem(Object(Property("Count", "count"))))),
                         Property("Revision", "revision"))),
                 Property("Label", "text"))),
-        Failure(
-            "custom-class-deconstruct",
-            "unproven-custom-runtime-shape-is-rejected",
+        Extension(
+            "extension-deconstruct",
+            "extension-method-receives-the-current-item",
             """
-            public sealed class Entry
+            [ECMAScript.ECMAScript]
+            public static class Extensions
             {
-                public int SourceId { get; init; }
-                public string Label { get; init; } = string.Empty;
-
-                public void Deconstruct(out int sourceId, out string label)
-                {
-                    sourceId = SourceId;
-                    label = Label;
-                }
+                public static void Deconstruct(this string text, out int length, out string label)
+                    => (length, label) = (text.Length, text);
             }
 
             class TestClass
             {
-                void TestMethod(Entry[] entries)
+                void TestMethod(string[] entries)
                 {
                     foreach (var (id, text) in entries) { }
                 }
             }
             """,
-            "does not have a compiler-known structural runtime shape"),
-        Failure(
-            "nested-custom-deconstruct",
-            "unproven-nested-runtime-shape-is-rejected",
+            "Extensions"),
+        Extension(
+            "array-extension-deconstruct",
+            "array-element-type-uses-the-bound-extension",
             """
-            public sealed class Value
+            [ECMAScript.ECMAScript]
+            static class Extensions
+            {
+                public static void Deconstruct(this int[] pair, out int x, out int y)
+                { x = pair[0]; y = pair[1]; }
+            }
+            class Demo
+            {
+                void Run(int[][] rows) { foreach (var (x, y) in rows) { } }
+            }
+            """,
+            "Extensions"),
+        Failure(
+            "authored-record-deconstruct",
+            "structural-record-cannot-run-an-authored-deconstructor",
+            """
+            sealed record Point(int X)
+            {
+                public void Deconstruct(out int x, out int y) { x = X; y = X + 1; }
+            }
+            class Demo
+            {
+                void Run(Point[] points) { foreach (var (x, y) in points) { } }
+            }
+            """,
+            "Authored Deconstruct method on structural record"),
+        Failure(
+            "numeric-slot-conversion",
+            "out-number-needs-a-bigint-conversion",
+            """
+            class Demo
+            {
+                sealed class Point
+                {
+                    public void Deconstruct(out int x, out int y) { x = 1; y = 2; }
+                }
+                void Run(Point[] points) { foreach ((long x, int y) in points) { } }
+            }
+            """,
+            "Use var and convert the value in the loop body"),
+        Failure(
+            "nested-struct-deconstruct",
+            "nested-member-struct-has-no-runtime-carrier",
+            """
+            public struct Value
             {
                 public int Left { get; init; }
                 public int Right { get; init; }
@@ -473,8 +543,15 @@ internal static class ForEachDeconstructionScenarioCatalog
                 }
             }
             """,
-            "Nested for-each deconstruction slot 0")
+            "Custom Deconstruct on struct type")
     ];
+
+    private static ForEachDeconstructionScenario Extension(
+        string id,
+        string dimension,
+        string source,
+        string host)
+        => new($"semantic.foreach-deconstruction.{id}", dimension, source, null, false, null, host);
 
     private static ForEachDeconstructionScenario Success(
         string id,

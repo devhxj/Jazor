@@ -800,6 +800,104 @@ public sealed class OrdinaryLibraryImportTests
     }
 
     [TestMethod]
+    public async Task Generator_ForeachNestedDeconstruction_RecoversOrdinaryDllMethods()
+    {
+        using var fixture = new Fixture("""
+            namespace Ordinary;
+            public sealed class Outer
+            {
+                private readonly int first;
+                public Outer(int first) { this.first = first; }
+                public void Deconstruct(out int first, out Inner rest)
+                {
+                    first = this.first;
+                    rest = new Inner(first + 1);
+                }
+            }
+            public sealed class Inner
+            {
+                private readonly int second;
+                public Inner(int second) { this.second = second; }
+                public void Deconstruct(out int second, out int third)
+                {
+                    second = this.second;
+                    third = second + 1;
+                }
+            }
+            """);
+
+        fixture.Generate("""
+            using ECMAScript;
+            [ECMAScriptModule("app.mjs")]
+            public static class App
+            {
+                public static int Run()
+                {
+                    var result = 0;
+                    foreach (var (first, (second, third)) in new[] { new Ordinary.Outer(1), new Ordinary.Outer(4) })
+                    {
+                        result = result * 1000 + first * 100 + second * 10 + third;
+                    }
+                    return result;
+                }
+            }
+            """);
+
+        await fixture.AssertRun(123456);
+    }
+
+    [TestMethod]
+    [DataRow("var (first, (second, third)) = new Outer(2); return first * 100 + second * 10 + third;", DisplayName = "Nested extension assignment recovers ordinary DLL methods")]
+    [DataRow("foreach (var (first, (second, third)) in new[] { new Outer(2) }) { return first * 100 + second * 10 + third; } return 0;", DisplayName = "Nested extension foreach recovers ordinary DLL methods")]
+    public async Task Generator_NestedExtensionDeconstruction_RecoversOrdinaryDllMethods(string body)
+    {
+        using var fixture = new Fixture("""
+            namespace Ordinary;
+            public sealed class Outer
+            {
+                public Outer(int value) { Value = value; }
+                public int Value { get; }
+            }
+            public sealed class Inner
+            {
+                public Inner(int value) { Value = value; }
+                public int Value { get; }
+            }
+            public static class OuterExtensions
+            {
+                public static void Deconstruct(this Outer value, out int first, out Inner rest)
+                {
+                    first = value.Value;
+                    rest = new Inner(first + 3);
+                }
+            }
+            public static class InnerExtensions
+            {
+                public static void Deconstruct(this Inner value, out int second, out int third)
+                {
+                    second = value.Value;
+                    third = second + 2;
+                }
+            }
+            """);
+
+        fixture.Generate($$"""
+            using ECMAScript;
+            using Ordinary;
+            [ECMAScriptModule("app.mjs")]
+            public static class App
+            {
+                public static int Run()
+                {
+                    {{body}}
+                }
+            }
+            """);
+
+        await fixture.AssertRun(257);
+    }
+
+    [TestMethod]
     public async Task Import_PublishedFastenshtein_PreservesResultsWithoutCompilingUnusedSpanOverload()
     {
         using var fixture = new Fixture(new FileInfo(typeof(Fastenshtein.Levenshtein).Assembly.Location));

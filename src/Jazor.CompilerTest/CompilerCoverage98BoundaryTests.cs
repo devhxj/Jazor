@@ -2435,30 +2435,20 @@ public sealed class CompilerCoverage98BoundaryTests
             new SemanticWalker(true).Visit(structDeconstruct, new SenseArgument()));
         StringAssert.Contains(structFailure.Message, "Custom Deconstruct on struct type", StringComparison.Ordinal);
 
-        var extensionDeconstruct = CreateBlock(
-            """
-            public sealed class ExtensionPoint { }
-
-            public static class ExtensionPointExtensions
-            {
-                public static void Deconstruct(this ExtensionPoint point, out int x, out int y)
-                {
-                    x = 1;
-                    y = 2;
-                }
-            }
+        var extensionDeconstruct = CreateBlock("""
+            using System;
 
             public sealed class ExtensionDeconstructHost
             {
-                static void TestMethod(ExtensionPoint point)
+                static void TestMethod(Tuple<int, int, int> point)
                 {
-                    var (x, y) = point;
+                    var (x, y, z) = point;
                 }
             }
             """);
         var extensionFailure = Assert.Throws<OperationTransformationException>(() =>
             new SemanticWalker(true).Visit(extensionDeconstruct, new SenseArgument()));
-        StringAssert.Contains(extensionFailure.Message, "Extension Deconstruct method", StringComparison.Ordinal);
+        StringAssert.Contains(extensionFailure.Message, "System.TupleExtensions", StringComparison.Ordinal);
 
         var labeledSwitch = CreateBlock(
             """

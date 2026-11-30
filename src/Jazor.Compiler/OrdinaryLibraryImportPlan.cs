@@ -236,12 +236,26 @@ public sealed class OrdinaryLibraryImportPlan
                 case ISlicePatternOperation { Pattern: not null and not IDiscardPatternOperation } slice:
                     AddPatternMember(slice.SliceSymbol);
                     break;
+                case IForEachLoopOperation when node is ForEachVariableStatementSyntax forEach:
+                    AddDeconstructionMethods(model.GetDeconstructionInfo(forEach));
+                    break;
+                case IDeconstructionAssignmentOperation when node is AssignmentExpressionSyntax deconstructionAssignment:
+                    AddDeconstructionMethods(model.GetDeconstructionInfo(deconstructionAssignment));
+                    break;
                 case IFieldReferenceOperation field when !field.Field.HasConstantValue: Add(field.Field); break;
             }
         }
 
         static bool IsMetadata(SyntaxNode node) => node is AttributeSyntax or
             InvocationExpressionSyntax { Expression: IdentifierNameSyntax { Identifier.ValueText: "nameof" } };
+    }
+
+    private void AddDeconstructionMethods(DeconstructionInfo deconstruction)
+    {
+        // Roslyn stores implicit calls, including nested ones, in DeconstructionInfo.
+        foreach (var method in SourceTypeClosure.EnumerateDeconstructMethods(deconstruction))
+            if (method.ContainingType.TypeKind == TypeKind.Class)
+                Add(method);
     }
 
     private void AddPatternMember(ISymbol? member)
