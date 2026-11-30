@@ -121,6 +121,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         options?.SourceDependencyFilter,
         options?.DeclaredNames);
     private readonly IReadOnlyDictionary<ISymbol, string>? _declaredNameOverrides = options?.DeclaredNames;
+    private readonly ConstrainedOperatorWitness _operatorWitnesses = new(classModel.Compilation, classSymbol);
     private readonly SemanticWalkerHost? _semanticWalkerHost = options?.Host;
     private readonly string? _currentModuleImportPath = Util.GetECMAScriptModuleImportPath(classSymbol);
 
@@ -471,6 +472,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             RegisterStyleSpecifier)
         {
             Host = effectiveHost,
+            OperatorWitnesses = _operatorWitnesses,
             LibraryImports = _options.LibraryImports ?? LibraryImportContext.ForCompilation(_classModel.Compilation)
         };
     }
@@ -638,6 +640,9 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             if (item.RefKind is RefKind.Out or RefKind.Ref)
                 refParas.Add(expr);
         }
+
+        foreach (var witness in _operatorWitnesses.GetSlots(symbol))
+            parameters.Add(new Identifier(witness.Name));
 
         // 获取方法体
         BlockSyntax? blockSyntax = null;

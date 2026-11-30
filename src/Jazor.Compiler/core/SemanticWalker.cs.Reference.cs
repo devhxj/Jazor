@@ -2482,6 +2482,9 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 	/// <returns>Acornima的ESTree的Node</returns>
 	public override Node? VisitMethodReference(IMethodReferenceOperation operation, SenseArgument argument)
 	{
+		if (OperatorWitnesses?.GetSlots(operation.Method).IsDefaultOrEmpty == false)
+			return HandleTransformationFailure<Node>(operation, "Constrained generic operator helpers require a direct call so the compiler can bind the operator.");
+
 		var reference = TranslateMethodReference(operation, argument);
 		var fixedArguments = ReadFixedArguments(operation.Method);
 		var adaptsArguments = operation.Method.Parameters.Any(NeedsArgumentAdapter);
@@ -3001,6 +3004,8 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 				arguments.Add(loweredArgument.Value);
 			}
 		}
+
+		AppendOperatorWitnesses(operation, argument, arguments);
 
 		InsertFixedArguments(arguments, fixedArguments);
 		if (Host?.RewriteInvocation(operation, argument, instance, arguments) is Expression hostExpression)

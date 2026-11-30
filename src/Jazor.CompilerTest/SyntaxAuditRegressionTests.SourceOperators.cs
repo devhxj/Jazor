@@ -1,4 +1,8 @@
 using Acornima;
+using Jazor.ComplierTest;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using System.Runtime.Loader;
 
 namespace Jazor.CompilerTest;
 
@@ -282,7 +286,6 @@ public sealed partial class SyntaxAuditRegressionTests
             """, "requires an explicit whitelist/ECMAScript mapping"));
 
     [TestMethod]
-    [DataRow("System.Numerics.IAdditionOperators<T, T, T>", "Add<int>")]
     [DataRow("IOperators<T>", "Add<Number>")]
     public Task ConstrainedGenericOperators_ReportUnresolvedImplementationEvenWhenCallerIsClosed(string contract, string call)
         => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(30, $$"""
@@ -303,6 +306,91 @@ public sealed partial class SyntaxAuditRegressionTests
                 public static void Run() { _ = {{call}}(default, default); }
             }
             """, "requires a concrete generic runtime implementation"));
+
+    [TestMethod]
+    public async Task ConstrainedGenericAddition_UsesConcreteNumericAndAuthoredWitnesses()
+    {
+        const string source = """
+            using System.Numerics;
+            public static class M
+            {
+                private static int trace;
+                private static T Add<T>(T a, T b) where T : IAdditionOperators<T, T, T> => a + b;
+                private static T CheckedAdd<T>(T a, T b) where T : IAdditionOperators<T, T, T> => checked(a + b);
+                private static T Forward<T>(T a, T b) where T : IAdditionOperators<T, T, T> => Add(a, b);
+
+                public sealed class Number : IAdditionOperators<Number, Number, Number>
+                {
+                    public int Value { get; }
+                    public Number(int value) { Value = value; }
+                    public static Number operator +(Number a, Number b)
+                    {
+                        trace = trace * 10 + 3;
+                        return new Number(a.Value + b.Value);
+                    }
+                    public static Number operator checked +(Number a, Number b)
+                    {
+                        trace = trace * 10 + 4;
+                        return new Number(a.Value + b.Value + 1);
+                    }
+                }
+
+                private static Number Read(int value) { trace = trace * 10 + value; return new Number(value); }
+
+                public static bool Run()
+                {
+                    trace = 0;
+                    var authored = Forward(Read(1), Read(2));
+                    var checkedAuthored = CheckedAdd(Read(1), Read(2));
+                    var wraps = Add(int.MaxValue, 1) == int.MinValue && Add(long.MaxValue, 1L) == long.MinValue;
+                    var rounds = Add(16777216f, 1f) == 16777216f;
+                    return authored.Value == 3 && checkedAuthored.Value == 4 && trace == 123124 && wraps && rounds;
+                }
+            }
+            """;
+        var tree = CSharpSyntaxTree.ParseText(source, TestMetadataReferences.PreviewParseOptions);
+        var oracle = CSharpCompilation.Create("GenericWitnessOracle", [tree],
+            TestMetadataReferences.Net11, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = oracle.Emit(image);
+        Assert.IsTrue(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        image.Position = 0;
+        var context = new AssemblyLoadContext("generic-witness-oracle", isCollectible: true);
+        try
+        {
+            var expected = (bool)context.LoadFromStream(image).GetType("M")!.GetMethod("Run")!.Invoke(null, null)!;
+            Assert.IsTrue(expected);
+            await Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(30, source, null,
+                Expected: expected ? "true" : "false"));
+        }
+        finally
+        {
+            context.Unload();
+        }
+    }
+
+    [TestMethod]
+    public Task ConstrainedGenericAddition_CheckedOverflowThrows()
+        => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(30, """
+            using System.Numerics;
+            public static class M
+            {
+                private static T Add<T>(T a, T b) where T : IAdditionOperators<T, T, T> => checked(a + b);
+                public static int Run() => Add(int.MaxValue, 1);
+            }
+            """, null, Error: "OverflowException"));
+
+    [TestMethod]
+    public Task ConstrainedGenericAddition_MethodGroupReportsTheAuthoredReference()
+        => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(30, """
+            using System;
+            using System.Numerics;
+            public static class M
+            {
+                private static T Add<T>(T a, T b) where T : IAdditionOperators<T, T, T> => a + b;
+                public static Func<int, int, int> Run() => Add<int>;
+            }
+            """, "require a direct call"));
 
     [TestMethod]
     public Task SourceCheckedOperators_UseTheBoundCheckedDeclarations()
