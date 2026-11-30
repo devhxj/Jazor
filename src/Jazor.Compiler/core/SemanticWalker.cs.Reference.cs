@@ -2664,6 +2664,23 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 		var methodName = string.IsNullOrEmpty(alias) ? GetCurrentModuleDeclaredOrConfigName(operation.Method) : alias;
 		if (hasBoundExtensionReceiver)
 		{
+			var originalMethod = operation.Method.ReducedFrom ?? operation.Method;
+			if (string.IsNullOrEmpty(alias) && !Util.IsECMAScriptRuntimeSymbol(originalMethod))
+			{
+				// Bind the receiver value immediately. Each delegate gets its own receiver
+				// even if a local is reassigned or the same method group runs again.
+				var extensionCallee = TryGetCurrentModuleDeclaredName(originalMethod, out var localExtension)
+					? new Identifier(localExtension)
+					: BuildStaticMethodReferenceCallee(operation, methodName!, argument, originalMethod.ContainingType);
+				var bind = new MemberExpression(extensionCallee, new Identifier("bind"), computed: false, optional: false);
+				var bound = new CallExpression(bind, NodeList.From<Expression>(Null, boundExtensionReceiver!), optional: false);
+				if (boundExtensionInitializations.Count == 0)
+					return WithOriginIfMissing(bound, operation);
+
+				boundExtensionInitializations.Add(bound);
+				return WithOriginIfMissing(new SequenceExpression(NodeList.From(boundExtensionInitializations)), operation);
+			}
+
 			var call = new CallExpression(
 				BuildStaticMethodReferenceCallee(operation, methodName!, argument, runtimeHostType),
 				NodeList.From(explicitArgs),

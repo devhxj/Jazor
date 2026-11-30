@@ -5031,7 +5031,7 @@ public sealed class AstConverterRuntimeClassScenarioTests
             public static class TestModule
             {
                 private static int trace;
-                private static Box<int> Receiver() { trace = trace * 10 + 1; return new Box<int> { Data = 5 }; }
+                private static Box<int> Receiver() { trace = trace * 10 + 1; return new Box<int> { Data = trace }; }
                 private static int Arg(int digit) { trace = trace * 10 + digit; return digit; }
 
                 public static int[] Run()
@@ -5039,7 +5039,15 @@ public sealed class AstConverterRuntimeClassScenarioTests
                     trace = 0;
                     int ordered = Receiver().Read(second: Arg(2), first: Arg(3));
                     Box<int> box = new() { Data = 8 };
-                    return [ordered, trace, box.Read(""), BoxExtensions.Read(box, ""), box.Capture()(), box.Classic(), box.UseGeneric(10)];
+                    Box<int> missing = null;
+                    int? absent = missing?.Read(second: Arg(4), first: Arg(5));
+                    Func<int> classic = box.Classic;
+                    box = new() { Data = 10 };
+                    Func<int> MakeClassic() => Receiver().Classic;
+                    Func<int> firstClassic = MakeClassic();
+                    Func<int> secondClassic = MakeClassic();
+                    return [ordered, trace, box.Read(""), BoxExtensions.Read(box, ""), box.Capture()(), box.Classic(), box.UseGeneric(10),
+                        absent ?? -1, classic(), firstClassic(), secondClassic()];
                 }
             }
 
@@ -5060,7 +5068,7 @@ public sealed class AstConverterRuntimeClassScenarioTests
             }
             """,
             "extension-block-methods");
-        return (fixture, [32, 123, 8, 8, 8, 9, 10]);
+        return (fixture, [32, 12311, 10, 10, 10, 11, 10, -1, 9, 1232, 12312]);
     }
 
     private static (RuntimeClassFixture Fixture, int[] Expected) ExtensionBlockProperties_PreserveReadWriteOrderAndResults()

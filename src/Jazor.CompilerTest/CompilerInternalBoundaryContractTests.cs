@@ -986,7 +986,7 @@ public sealed class CompilerInternalBoundaryContractTests
         Assert.IsNotNull(runtimeScript);
         Assert.IsNotNull(sourceScript);
         StringAssert.Contains(runtimeScript, "TestClass.RuntimeValue");
-        StringAssert.Contains(sourceScript, "Host.LocalValue");
+        Assert.AreEqual("TestClass.LocalValue.bind(null, host)", sourceScript);
         _ = new Parser().ParseExpression($"({runtimeScript})");
         _ = new Parser().ParseExpression($"({sourceScript})");
     }
