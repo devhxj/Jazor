@@ -2102,20 +2102,18 @@ ${name ?? """"}!`;
 	}
 
 	[TestMethod]
-	public void Visit_InterpolatedString_Enum_RejectsWithoutEnumTextRuntimeContract()
+	[DataRow("Q")]
+	[DataRow("D2")]
+	public void Visit_InterpolatedString_Enum_RejectsInvalidFormat(string format)
 	{
-		var block = GetBlockOperation("""
+		var block = GetBlockOperation($$"""
             class TestClass
             {
-                private enum State
-                {
-                    Ready
-                }
+                private enum State { Ready }
 
-                void TestMethod()
+                void TestMethod(State value)
                 {
-                    State value = State.Ready;
-                    string message = $"[{value}]";
+                    string message = $"[{value:{{format}}}]";
                 }
             }
             """);
@@ -2123,7 +2121,36 @@ ${name ?? """"}!`;
 		var exception = Assert.Throws<OperationTransformationException>(() =>
 			new SemanticWalker(true).Visit(block, new()));
 		Assert.AreEqual(OperationKind.Interpolation, exception.Kind);
-		StringAssert.Contains(exception.Message, "enum text runtime contract", StringComparison.Ordinal);
+		StringAssert.Contains(exception.Message, format, StringComparison.Ordinal);
+		Assert.AreEqual("{value:" + format + "}", exception.SourceLocation.SourceTree!.GetText().ToString(exception.SourceLocation.SourceSpan));
+	}
+
+	[TestMethod]
+	[DataRow("D")]
+	[DataRow("X")]
+	public void Visit_InterpolatedString_StringEnum_RejectsNumericFormat(string format)
+	{
+		var block = GetBlockOperation($$"""
+            using ECMAScript;
+
+            [String]
+            enum DisplayState { Ready }
+
+            class TestClass
+            {
+                void TestMethod(DisplayState value)
+                {
+                    string message = $"[{value:{{format}}}]";
+                }
+            }
+            """);
+
+		var exception = Assert.Throws<OperationTransformationException>(() =>
+			new SemanticWalker(true).Visit(block, new()));
+		Assert.AreEqual(OperationKind.Interpolation, exception.Kind);
+		StringAssert.Contains(exception.Message, format, StringComparison.Ordinal);
+		StringAssert.Contains(exception.Message, "wire value", StringComparison.Ordinal);
+		Assert.AreEqual("{value:" + format + "}", exception.SourceLocation.SourceTree!.GetText().ToString(exception.SourceLocation.SourceSpan));
 	}
 
 	[TestMethod]
@@ -2225,6 +2252,7 @@ ${name ?? """"}!`;
             [String]
             enum DisplayState
             {
+                [ECMAScriptName("wire-ready")]
                 Ready
             }
 
@@ -2242,7 +2270,7 @@ ${name ?? """"}!`;
 
 		AssertScriptEqual("""
             {
-              let state = "Ready";
+              let state = "wire-ready";
               let message = `[${state}]`;
             }
             """, script);

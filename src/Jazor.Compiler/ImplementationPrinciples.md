@@ -365,7 +365,8 @@ enum 的路线应定义为：
 - `E.A`、显式/隐式到底层数值类型的转换、`default(E)`、nullable enum 的值语义，都应按底层标量处理；
 - `typeof(E)`、反射、装箱身份、`System.Enum` 家族 API、按名字取值/格式化等能力，不应被默认视为仍然成立；
 - 当前 `typeof(E)` 仅允许一个窄例外：当目标类型能稳定对应到 JavaScript 构造器或运行时宿主时，可以把它 lower 成“runtime type token”；这不是完整 CLR `System.Type` 反射对象，也不自动为 shaped carrier / structural lowering 类型建立 nominal type identity；
-- 如果未来确实要支持“按名字看 enum”的能力，应通过显式 host seam 或编译期元数据映射引入，而不是反向恢复一个伪 CLR enum object；
+- 字符串插值在使用点读取枚举成员的名称和常量。普通枚举的默认格式与 `G` 优先显示名称；`[Flags]` 的 `G` 和所有枚举的 `F` 可以组合名称。无法完整表示时显示底层十进制值。同值别名可能返回其中任一声明名；
+- `D` 按底层符号位输出十进制，`X` 按底层位宽补零并使用大写十六进制。四个格式符都接受小写，可空枚举的空值按空文本对齐。`[String]` 宿主枚举使用无格式插值输出 wire value；显式格式会在插值处报告诊断；
 - 对于超出 JS `Number` 安全整数范围的底层枚举值，编译器不能继续假装“普通 number 就够了”；
 - 这类场景必须二选一：
   - 升级到精确的 `BigInt` 枚举路线；

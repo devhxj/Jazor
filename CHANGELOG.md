@@ -10,6 +10,7 @@
 
 #### 体验优化
 
+- 字符串插值支持普通枚举的名称、Flags 组合、十进制和定宽十六进制格式。无法用名称表示的值按底层数值显示。by @codex
 - 结构化 record 的索引器和双参数 `Add` 初始化器现在支持运行时字符串和数值键。键和值各求值一次，与普通成员和 spread 保持源码顺序。by @codex
 - 解构声明、赋值和 `foreach` 现在支持 Roslyn 选中的扩展 `Deconstruct`。支持嵌套输出，保留左侧接收者、右侧表达式和属性 setter 的执行顺序。by @codex
 - `foreach (var (x, y) in values)` 现在可以调用普通类的实例 `Deconstruct`。嵌套解构保留调用顺序，每轮创建的闭包能读到当轮的变量。by @codex
@@ -38,6 +39,7 @@
 
 Improvements
 
+- Interpolated enum values now support member names, flag combinations, decimal values and fixed-width hexadecimal. Values without a matching name or flag combination display their underlying number. by @codex
 - Structural record initializers now accept runtime string and numeric keys through typed indexers and two-argument `Add` methods. Keys and values each run once, in source order with named members and spreads. by @codex
 - Deconstruction declarations, assignments, and `foreach` now call the extension `Deconstruct` selected by Roslyn. Nested outputs preserve the evaluation order of assignment targets, the source expression, and property setters. by @codex
 - `foreach (var (x, y) in values)` now supports instance `Deconstruct` methods on ordinary classes. Nested calls run in order, and closures retain their iteration's values. by @codex

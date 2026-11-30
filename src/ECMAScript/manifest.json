@@ -357,6 +357,13 @@
         "clr/System/RuntimeModule.js"
       ]
     },
+    "clr/System/EnumText.js": {
+      "type": "module",
+      "files": [],
+      "path": "clr/System/EnumText.js",
+      "hash": "e0cb3beeeeca845eaf971e1ead5cc6c6ee6b81b8b664280e6cef01d12752c187",
+      "moduleDependencies": []
+    },
     "clr/System/ExceptionModule.js": {
       "type": "module",
       "files": [],

@@ -4470,6 +4470,117 @@ public sealed class AstConverterRuntimeClassScenarioTests
         }
     }
 
+    [TestMethod]
+    public async Task ConvertModule_EnumInterpolation_MatchesClrOnNodeApi()
+    {
+        const string scenarioId = "ast-converter-module.enum-interpolation";
+        var fixture = CompileModule(
+            """
+            #nullable enable
+            using System;
+
+            public static class TestModule
+            {
+                private enum State : byte { Ready = 1, Busy = 2 }
+                private enum Alias : byte { First = 1, Second = First }
+                [Flags]
+                private enum Access : sbyte { None = 0, Read = 1, Write = 2, ReadWrite = 3, Share = 4, High = -128 }
+                [Flags]
+                private enum Wide : ulong { Low = 1, Adjacent = 0x0020000000000001UL, High = 0x8000000000000000UL }
+                private enum SignedWide : long { Low = 1 }
+                private enum SignedShort : short { Low = 1 }
+                private enum UnsignedShort : ushort { Low = 1 }
+                [Flags]
+                private enum UnsignedWord : uint { Low = 1, High = 0x80000000U }
+                private enum SignedWord : int { Low = 1 }
+
+                private static int _trace;
+
+                private static Access? Next(int digit, Access? value)
+                {
+                    _trace = _trace * 10 + digit;
+                    return value;
+                }
+
+                private static string FormatState(State value) => $"{value}|{value:g}|{value:F}|{value:f}|{value:D}|{value:x}";
+                private static string FormatAccess(Access value) => $"{value}|{value:G}|{value:f}|{value:d}|{value:X}";
+                private static string FormatWide(Wide value) => $"{value}|{value:d}|{value:x}";
+
+                public static string FormatAlias() => $"{Alias.First}";
+
+                public static string[] Run()
+                {
+                    _trace = 0;
+                    string evaluation = $"[{Next(1, Access.Read),6:g}]|[{Next(2, null),-3:X}]|[{Next(3, Access.Share),-7:F}]|{_trace}";
+                    SignedWide signedWide = (SignedWide)long.MinValue;
+                    SignedShort signedShort = (SignedShort)(-2);
+                    UnsignedShort unsignedShort = (UnsignedShort)65534;
+                    UnsignedWord unsignedWord = UnsignedWord.High | UnsignedWord.Low;
+                    SignedWord signedWord = (SignedWord)(-2);
+                    return [
+                        FormatState(State.Ready), FormatState((State)0), FormatState((State)3), FormatState((State)255),
+                        FormatAccess(Access.None), FormatAccess(Access.ReadWrite), FormatAccess(Access.ReadWrite | Access.Share),
+                        FormatAccess(Access.High | Access.ReadWrite), FormatAccess(Access.High | (Access)8),
+                        FormatWide(Wide.Adjacent), FormatWide(Wide.High | Wide.Adjacent),
+                        FormatWide((Wide)0x0020000000000000UL), FormatWide((Wide)ulong.MaxValue),
+                        $"{signedWide:G}|{signedWide:d}|{signedWide:X}",
+                        $"{signedShort:D}|{signedShort:x}|{unsignedShort:d}|{unsignedShort:X}",
+                        $"{unsignedWord:G}|{unsignedWord:D}|{unsignedWord:x}|{signedWord:d}|{signedWord:X}",
+                        evaluation, $"[{(Access?)null,4:G}]"
+                    ];
+                }
+            }
+            """,
+            scenarioId);
+
+        using var assembly = new MemoryStream();
+        var emit = fixture.SemanticModel.Compilation.Emit(assembly);
+        Assert.IsTrue(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics));
+        assembly.Position = 0;
+        var loadContext = new System.Runtime.Loader.AssemblyLoadContext(scenarioId, isCollectible: true);
+        string[] expected;
+        try
+        {
+            var run = loadContext.LoadFromStream(assembly).GetType("TestModule")!.GetMethod("Run")!;
+            expected = (string[])run.Invoke(null, null)!;
+        }
+        finally
+        {
+            loadContext.Unload();
+        }
+
+        var converter = new AstConverter(fixture.Module, fixture.SemanticModel);
+        var module = await converter.Convert();
+        Assert.IsNotNull(module);
+        var script = module.ToKnRECMAScript();
+        Assert.Contains("clr/System/EnumText.js", converter.ProjectSourceImportKeys);
+        Assert.AreEqual(script, (await new AstConverter(fixture.Module, fixture.SemanticModel).Convert())?.ToKnRECMAScript());
+
+        var root = RepositoryTemp.CreateDirectory("jazor-enum-interpolation-");
+        try
+        {
+            await SemanticWalkerEnumerableElementAtTests.MaterializeRuntimeCatalogAsync(root);
+            await File.WriteAllTextAsync(Path.Combine(root, "scenario.mjs"), script);
+            var testPath = Path.Combine(root, "scenario.test.mjs");
+            await File.WriteAllTextAsync(testPath, $$"""
+                import assert from "node:assert/strict";
+                import { FormatAlias, Run } from "./scenario.mjs";
+
+                globalThis.__jazorTest("enum interpolation matches CLR formatting and evaluation order", () => {
+                    assert.deepEqual(Run(), {{System.Text.Json.JsonSerializer.Serialize(expected)}});
+                    // CLR permits either name when two members share one underlying value.
+                    assert.match(FormatAlias(), /^(First|Second)$/);
+                });
+                """);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await NodeModuleRunner.RunAsync(root, testPath, cancellationToken: timeout.Token);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     private static RuntimeClassFixture CompileModule(
         string source,
         string scenarioId,

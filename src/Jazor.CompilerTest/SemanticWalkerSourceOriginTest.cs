@@ -326,6 +326,22 @@ public sealed class SemanticWalkerSourceOriginTest
     }
 
     [TestMethod]
+    public void VisitInterpolation_EnumNameLookup_AttachesInterpolationOrigin()
+    {
+        var operation = GetFirstOperation<IInterpolationOperation>(
+            """
+            class TestClass
+            {
+                enum State { Ready }
+                string M(State state) { return $"state={state:G}"; }
+            }
+            """);
+
+        var node = new SemanticWalker(true).Visit(operation, new());
+        AssertHasSourceOrigin(node, operation);
+    }
+
+    [TestMethod]
     public void VisitWith_AttachesSourceOrigin()
     {
         var operation = GetFirstOperation<IWithOperation>(

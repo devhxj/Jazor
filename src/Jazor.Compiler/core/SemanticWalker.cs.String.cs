@@ -6,6 +6,7 @@ using Acornima.Ast;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 using System.Collections.Generic;
+using System.Globalization;
 
 namespace Jazor.Compiler;
 
@@ -49,7 +50,8 @@ public partial class SemanticWalker
 		var value = Translate<Expression>(operation.Expression, argument);
 		var valueType = GetInterpolationValueType(operation);
 		if (valueType is null)
-			return CreateStringLiteral("");
+			return operation.Alignment is null ? CreateStringLiteral("") :
+				BuildInterpolationAlignment(operation, CreateStringLiteral(""), argument);
 
 		// Nullable annotations are compile-time diagnostics, not a runtime non-null guarantee. Direct-value
 		// formatting can use `?? ""` with one evaluation; only a conversion call needs a cached receiver.
@@ -116,10 +118,8 @@ public partial class SemanticWalker
 		if (UsesDirectInterpolationValue(operation, valueType))
 			return value;
 
-		if (valueType.TypeKind == TypeKind.Enum)
-			return HandleTransformationFailure<Expression>(
-				operation,
-				$"Interpolated enum value '{valueType.ToDisplayString(Jazor.Common.Format.NameFormat)}' requires an enum text runtime contract.");
+		if (valueType is INamedTypeSymbol { TypeKind: TypeKind.Enum } enumType)
+			return BuildEnumInterpolation(operation, enumType, value, argument);
 
 		RejectUnsupportedInterpolationRuntimeType(operation, valueType);
 		var namedValueType = (INamedTypeSymbol)valueType;
@@ -157,6 +157,67 @@ public partial class SemanticWalker
 			argument,
 			hostType: valueType);
 	}
+
+	private Expression BuildEnumInterpolation(IInterpolationOperation operation, INamedTypeSymbol type,
+		Expression value, SenseArgument argument)
+	{
+		var format = (string?)operation.FormatString?.ConstantValue.Value ?? "G";
+		if (Util.IsStringEnumType(type))
+			return HandleTransformationFailure<Expression>(operation,
+				$"Format '{format}' is not supported for string enum '{type}'. Omit the format to use its wire value.");
+
+		var width = IntegralWidth(type);
+		var bits = width.Bits;
+		if (bits == 0)
+			return HandleTransformationFailure<Expression>(operation,
+				$"Enum interpolation requires a standard integral backing type for '{type}'.");
+
+		// JS bitwise operations can leave uint values signed or narrow enum values untruncated.
+		// Decimal output, including the fallback for unmatched flag bits, uses the backing type.
+		var scalar = NormalizeIntegral(value, width, isChecked: false);
+		if (format is "d" or "D")
+			return BuildInstanceMethodCall(scalar, "toString");
+
+		if (format is "x" or "X")
+		{
+			// Enum X and x both print uppercase, including the full two's-complement width.
+			var unsigned = NormalizeIntegral(value, (bits, Signed: false), isChecked: false);
+			var hex = BuildInstanceMethodCall(unsigned, "toString", new NumericLiteral(16, "16"));
+			var digits = bits / 4;
+			return BuildInstanceMethodCall(BuildInstanceMethodCall(hex, "toUpperCase"), "padStart",
+				new NumericLiteral(digits, digits.ToString(CultureInfo.InvariantCulture)), CreateStringLiteral("0"));
+		}
+
+		if (format is not ("G" or "g" or "F" or "f"))
+			return HandleTransformationFailure<Expression>(operation,
+				$"Enum interpolation format '{format}' for '{type}' must be G, F, D or X (case-insensitive).");
+
+		// The enum itself stays erased. Only name-bearing formats need member metadata.
+		// Stable unsigned ordering also lets the runtime prefer a named composite over its parts.
+		var members = type.GetMembers().OfType<IFieldSymbol>()
+			.Where(static field => field.HasConstantValue)
+			.Select(static field => (Bits: GetEnumConstantBits(field.ConstantValue!), field.Name))
+			.OrderBy(static member => member.Bits).ToArray();
+		var masks = members.Select(static member => new BigIntLiteral(member.Bits,
+			member.Bits.ToString(CultureInfo.InvariantCulture) + "n"));
+		var names = members.Select(static member => CreateStringLiteral(member.Name));
+		var flags = format is "F" or "f" || Util.HasAttribute(type, "System.FlagsAttribute");
+		var formatter = argument.BindProjectSourceImportSpecifier("clr/System/EnumText.js", "FormatNames");
+		var integer = bits == 64 ? scalar : new CallExpression(new Identifier("BigInt"), NodeList.From(scalar), false);
+		return new CallExpression(formatter, NodeList.From<Expression>(integer,
+			new NumericLiteral(bits, bits.ToString(CultureInfo.InvariantCulture)),
+			new ArrayExpression(NodeList.From<Expression?>(masks)), new ArrayExpression(NodeList.From<Expression?>(names)),
+			new BooleanLiteral(flags, flags ? "true" : "false")), optional: false);
+	}
+
+	private static ulong GetEnumConstantBits(object value) => value switch
+	{
+		sbyte number => unchecked((byte)number),
+		short number => unchecked((ushort)number),
+		int number => unchecked((uint)number),
+		long number => unchecked((ulong)number),
+		_ => Convert.ToUInt64(value, CultureInfo.InvariantCulture)
+	};
 
 	private bool TryBuildNumericHexInterpolation(
 		IInterpolationOperation operation,
