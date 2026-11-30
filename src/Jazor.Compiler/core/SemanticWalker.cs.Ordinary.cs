@@ -780,7 +780,11 @@ public partial class SemanticWalker
 		var whenNotNull = Translate<Expression>(operation.WhenNotNull, whenNotNullArg);
 		var assign = new AssignmentExpression(Operator.Assignment, tempId, operand);
 		var isNullish = new NonLogicalBinaryExpression(Operator.Equality, tempId, Null);
-		var guarded = new ConditionalExpression(isNullish, Undefined, whenNotNull);
+		// An empty multicast event has a null snapshot. Its conditional Invoke
+		// must produce C# null for value consumers, which compare with strict null.
+		Expression missing = operation.Type is { SpecialType: not SpecialType.System_Void } &&
+			TryGetEventReference(operation.Operation, out _) ? Null : Undefined;
+		var guarded = new ConditionalExpression(isNullish, missing, whenNotNull);
 		expression = new SequenceExpression(NodeList.From<Expression>(assign, guarded));
 		return true;
 	}

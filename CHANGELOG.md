@@ -21,6 +21,8 @@
 
 #### 问题修复
 
+- 字段式事件委托使用按引用参数或返回值时，编译错误现在标出事件名称，区分参数修饰符，并解释处理程序之间的共享位置或引用返回要求。by @codex
+- 没有订阅者时，取值表达式 `Changed?.Invoke(...)` 现在返回 C# 的 `null`，并跳过实参求值。by @codex
 - Wiki 的中文章节链接现在可以直接打开或从其他页面跳转到对应标题。by @codex
 - 修复 C# 指针运算可能生成错误 JavaScript 的问题。编译器现在会拒绝这些运算，构建诊断也会标出引发错误的指针或动态表达式，包括写在另一个文件里的 `partial` 类成员。by @codex
 - `stackalloc` 编译错误现在标出分配表达式，并根据目标是指针还是 `Span<T>` / `ReadOnlySpan<T>` 给出原因。by @codex
@@ -42,6 +44,8 @@ Improvements
 
 Bug Fixes
 
+- Field-like events with by-reference delegate signatures now report the event name and identify the parameter modifier or the reference returned by the last handler. by @codex
+- A value-returning `Changed?.Invoke(...)` now yields C# `null` when the event has no subscribers and skips argument evaluation. by @codex
 - Wiki links to Chinese headings now reach the intended section, both from a direct URL and from another page. by @codex
 - Fixed pointer operations that could compile to incorrect JavaScript. The compiler now rejects them, and build diagnostics point to the failing pointer or dynamic expression, including in a partial class member declared in another file. by @codex
 - `stackalloc` diagnostics now highlight the allocation and explain the constraint for pointer or `Span<T>` / `ReadOnlySpan<T>` targets. by @codex

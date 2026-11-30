@@ -1139,12 +1139,6 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
 
     private IEnumerable<Node> ConvertMemberEvent(IEventSymbol symbol)
     {
-        if (!EventLowering.IsSupportedFieldLikeInstanceEvent(symbol, out var reason))
-        {
-            throw new NotSupportedException(
-                $"Jazor member class event '{symbol.Name}' cannot lower: {reason}");
-        }
-
         var invokeMethod = EventLowering.GetInvokeMethod(symbol);
         yield return new PropertyDefinition(
             key: CreateSyntheticPrivateStorageKey(EventLowering.GetStorageName(symbol)),

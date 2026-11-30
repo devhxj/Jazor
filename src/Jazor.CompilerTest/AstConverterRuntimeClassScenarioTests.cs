@@ -3405,7 +3405,7 @@ public sealed class AstConverterRuntimeClassScenarioTests
             scenarioId);
         var converter = new AstConverter(fixture.Module, fixture.SemanticModel);
 
-        var exception = Assert.ThrowsExactly<NotSupportedException>(
+        var exception = Assert.ThrowsExactly<SymbolTransformationException>(
             () => converter.ConvertRuntimeClass(fixture.GetType("Widget")),
             scenarioId);
 
@@ -3510,11 +3510,12 @@ public sealed class AstConverterRuntimeClassScenarioTests
 
             Assert.IsFalse(EventLowering.IsSupportedFieldLikeInstanceEvent(@event, out var reason), testCase.Id);
             StringAssert.Contains(reason, testCase.Fragment, StringComparison.Ordinal, testCase.Id);
-            var exception = Assert.ThrowsExactly<NotSupportedException>(
+            var exception = Assert.ThrowsExactly<SymbolTransformationException>(
                 () => converter.ConvertRuntimeClass(type),
                 testCase.Id);
+            Assert.AreEqual(@event.Locations[0], exception.SourceLocation);
             StringAssert.Contains(exception.Message, testCase.Fragment, StringComparison.Ordinal, testCase.Id);
-            var invokeException = Assert.ThrowsExactly<NotSupportedException>(
+            var invokeException = Assert.ThrowsExactly<SymbolTransformationException>(
                 () => EventLowering.GetInvokeMethod(@event),
                 testCase.Id);
             StringAssert.Contains(invokeException.Message, testCase.Fragment, StringComparison.Ordinal, testCase.Id);

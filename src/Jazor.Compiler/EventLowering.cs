@@ -58,15 +58,23 @@ internal static class EventLowering
         // invariant here would add an unreachable fallback rather than a product boundary.
         var invokeMethod = ((INamedTypeSymbol)eventSymbol.Type).DelegateInvokeMethod!;
 
-        if (invokeMethod.Parameters.Any(static parameter => parameter.RefKind != RefKind.None))
+        if (invokeMethod.Parameters.FirstOrDefault(static parameter => parameter.RefKind != RefKind.None) is { } byRef)
         {
-            reason = "delegate Invoke signatures with by-reference parameters are not supported by the multicast snapshot protocol.";
+            var modifier = byRef.RefKind switch
+            {
+                RefKind.Out => "out",
+                RefKind.In => "in",
+                RefKind.RefReadOnlyParameter => "ref readonly",
+                _ => "ref"
+            };
+            reason = $"delegate Invoke signatures with by-reference parameters ('{modifier}' parameter '{byRef.Name}') require the same argument location across handlers, including when a handler throws. Use a shared state object if handlers need to exchange updates.";
             return false;
         }
 
         if (invokeMethod.ReturnsByRef || invokeMethod.ReturnsByRefReadonly)
         {
-            reason = "delegate Invoke signatures with by-reference returns are not supported by the multicast snapshot protocol.";
+            var modifier = invokeMethod.ReturnsByRefReadonly ? "ref readonly" : "ref";
+            reason = $"delegate Invoke signatures with by-reference returns ('{modifier}') must return the last handler's storage location. Use a delegate returning a value if the caller only reads the result.";
             return false;
         }
 
@@ -78,8 +86,9 @@ internal static class EventLowering
     {
         if (!IsSupportedFieldLikeInstanceEvent(eventSymbol, out var reason))
         {
-            throw new NotSupportedException(
-                $"Jazor member class event '{eventSymbol.Name}' cannot lower: {reason}");
+            throw new SymbolTransformationException(eventSymbol.Kind,
+                $"Jazor member class event '{eventSymbol.Name}' cannot lower: {reason}",
+                eventSymbol.Locations.FirstOrDefault(static location => location.IsInSource) ?? Location.None);
         }
 
         return ((INamedTypeSymbol)eventSymbol.Type).DelegateInvokeMethod!;

@@ -11,6 +11,120 @@ namespace Jazor.CompilerTest;
 public sealed class SyntaxAuditRegressionTests
 {
     [TestMethod]
+    [DataRow("void D(ref int value)", "'ref' parameter 'value'")]
+    [DataRow("void D(out int value)", "'out' parameter 'value'")]
+    [DataRow("void D(in int value)", "'in' parameter 'value'")]
+    [DataRow("void D(ref readonly int value)", "'ref readonly' parameter 'value'")]
+    [DataRow("ref int D()", "by-reference returns ('ref')")]
+    [DataRow("ref readonly int D()", "by-reference returns ('ref readonly')")]
+    public async Task ByReferenceEventSignature_ReportsEventIdentifier(string signature, string reason)
+    {
+        var error = await Assert.ThrowsExactlyAsync<SymbolTransformationException>(() => Compile($$"""
+            public delegate {{signature}};
+
+            public static class M
+            {
+                public class Publisher
+                {
+                    public event D? Changed;
+                }
+            }
+            """));
+
+        Assert.AreEqual(SymbolKind.Event, error.Kind);
+        Assert.AreEqual("syntax-audit.cs", error.SourceLocation.SourceTree!.FilePath);
+        Assert.AreEqual("Changed", error.SourceLocation.SourceTree.GetText().ToString(error.SourceLocation.SourceSpan));
+        Assert.Contains(reason, error.Message);
+    }
+
+    [TestMethod]
+    public void ByReferenceEvent_ClrSharesAliasedLocationsAndStopsAfterThrow()
+    {
+        var publisher = new RefEventPublisher();
+        int value = 3;
+        int observedBySecond = 0;
+        int thirdCalls = 0;
+        var failure = new InvalidOperationException("second handler failed");
+        publisher.Changed += (ref int left, ref int right) =>
+        {
+            left += 2;
+            right *= 3;
+        };
+        publisher.Changed += (ref int left, ref int right) =>
+        {
+            observedBySecond = left;
+            right += 4;
+            throw failure;
+        };
+        publisher.Changed += (ref int left, ref int right) => thirdCalls++;
+
+        var thrown = Assert.ThrowsExactly<InvalidOperationException>(() => publisher.RaiseAliased(ref value));
+
+        Assert.AreSame(failure, thrown);
+        Assert.AreEqual(15, observedBySecond);
+        Assert.AreEqual(19, value);
+        Assert.AreEqual(0, thirdCalls);
+    }
+
+    [TestMethod]
+    public Task ValueReturningEvent_ReturnsLastSnapshotResultAndEvaluatesArgumentOnce()
+        => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(71, """
+            public static class M
+            {
+                public class Publisher
+                {
+                    public event System.Func<int, int>? Requested;
+                    public int Trace;
+
+                    public int? Raise() => Requested?.Invoke(ReadArgument());
+
+                    public void Subscribe()
+                    {
+                        Requested += First;
+                        Requested += Last;
+                    }
+
+                    private int ReadArgument()
+                    {
+                        Trace = Trace * 10 + 1;
+                        return 7;
+                    }
+
+                    private int First(int value)
+                    {
+                        Trace = Trace * 10 + 2;
+                        Requested -= Last;
+                        return value + 1;
+                    }
+
+                    private int Last(int value)
+                    {
+                        Trace = Trace * 10 + 3;
+                        return value * 2;
+                    }
+                }
+
+                public static bool Run()
+                {
+                    var publisher = new Publisher();
+                    if (publisher.Raise() != null || publisher.Trace != 0) return false;
+                    publisher.Subscribe();
+                    if (publisher.Raise() != 14 || publisher.Trace != 123) return false;
+                    return publisher.Raise() == 8 && publisher.Trace == 12312;
+                }
+            }
+            """, null, Expected: "true"));
+
+    private sealed class RefEventPublisher
+    {
+        public delegate void Handler(ref int left, ref int right);
+
+        public event Handler? Changed;
+
+        public void RaiseAliased(ref int value) => Changed?.Invoke(ref value, ref value);
+    }
+
+    [TestMethod]
     [DataRow("Match(object value)", "(1, 2)")]
     [DataRow("Match(object value)", "()")]
     [DataRow("Match(System.Runtime.CompilerServices.ITuple value)", "(1, 2)")]
