@@ -8,8 +8,8 @@
 
 **编译器 · Compiler**
 
-- 支持块内 `goto`、常量 switch 跳转、类与无状态结构体插值 handler、枚举格式化、扩展块和自定义解构。支持普通类游标的同步枚举。源码运算符和移位保留数值语义，私有泛型加法和默认值可使用闭合调用点选定的实现。
-- Added block-local jumps, constant switch transfers, class and stateless struct interpolation handlers, enum formatting, extension blocks and deconstruction. Source class cursors support synchronous iteration. Operators and shifts preserve numeric semantics, and private generic helpers can obtain addition and default values from closed calls.
+- 支持块内 `goto`、常量 switch 跳转、类与无状态结构体插值 handler、枚举格式化、扩展块和自定义解构。支持普通类游标的同步和异步枚举。源码运算符和移位保留数值语义，私有泛型加法和默认值可使用闭合调用点选定的实现。
+- Added block-local jumps, constant switch transfers, class and stateless struct interpolation handlers, enum formatting, extension blocks and deconstruction. Source class cursors support synchronous and asynchronous iteration. Operators and shifts preserve numeric semantics, and private generic helpers can obtain addition and default values from closed calls.
 - 源码类支持嵌套类型、跨模块及宿主继承、延迟静态初始化和按符号绑定的构造器链。构造重载支持数组 `params` 和受支持位置的实时 `ref/out/in`，普通标量结构体支持零初始化和按值读取。
 - Added nested classes, generated-module and host inheritance, lazy static initialization and constructor chaining. Constructor overloads support array `params` and live `ref/out/in` locations. Scalar structs support zero initialization and by-value reads.
 - 事件支持静态、自定义、虚和抽象访问器。委托保留方法和接收者身份，同类型委托支持组合、移除和调用列表比较。结构化 record 支持直接绑定的访问器和方法、计算键，以及可证实类型的位置记录值比较。

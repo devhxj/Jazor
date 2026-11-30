@@ -29,7 +29,7 @@
 | [#52](https://github.com/devhxj/Jazor/issues/52) 显式静态构造器 | 受支持的模块和类首次使用时初始化，字段先取得默认值，再执行字段初始化器和构造器。初始化失败缓存重抛。泛型、模块可变字段的直接导出和部分宿主投影仍受限。 |
 | [#53](https://github.com/devhxj/Jazor/issues/53) 嵌套静态辅助类 | 模块可按符号发射嵌套源码辅助类，保留各类型的绑定和状态。 |
 | [#54](https://github.com/devhxj/Jazor/issues/54) 嵌套运行时类 | 支持稳定地发射源码嵌套类并绑定构造调用和基类，宿主可以另行决定投影位置。 |
-| [#55](https://github.com/devhxj/Jazor/issues/55) 普通 struct | 支持只含不可变标量状态的普通源码 `struct`，包括显式构造、零初始化、按值使用和实例解构。仅有标量字段的布局也可在构造器中写入、构造后读取。构造后的字段变更、装箱与一般嵌套可变布局仍受限。 |
+| [#55](https://github.com/devhxj/Jazor/issues/55) 普通 struct | 支持只含不可变标量状态的普通源码 `struct`，包括显式构造、零初始化、按值使用和实例解构。仅有标量字段的布局也可在构造器中写入、构造后读取。构造后的字段变更、装箱与一般嵌套可变布局仍受限。模块内闭合私有泛型调用（含同参数转发）和方法组绑定可诊断源码标量结构的装箱。公开擦除入口和闭包内的装箱仍可能共享同一对象身份。 |
 | [#56](https://github.com/devhxj/Jazor/issues/56) `ref struct` | 无 byref 字段的标量 `ref struct` 支持构造、`default` 和按值使用。不可变状态及只在构造器内写入的字段布局沿用普通 `struct` 的值语义，逃逸由 Roslyn 校验。byref 字段和持久引用在源码处诊断。 |
 
 相关回归见[构造器引用参数](../../src/Jazor.CompilerTest/AstConverterConstructorRefOutScenarioTests.cs)与[源码值类型](../../src/Jazor.CompilerTest/ReadonlySourceStructTests.cs)。
@@ -83,6 +83,7 @@
 | --- | --- |
 | [#79](https://github.com/devhxj/Jazor/issues/79) 异步释放 | `await using` 调用已绑定的显式 `IAsyncDisposable.DisposeAsync` 并等待清理。非泛型 `ValueTask` 的默认值表示已完成，多个资源按逆序释放。 |
 | [#104](https://github.com/devhxj/Jazor/issues/104) 同步枚举 | 同模块普通类的无参 `GetEnumerator`、`MoveNext` 和按值返回的 `Current` 可组成 `foreach`。提前退出和异常均按 `IDisposable` 协议清理。元素支持恒等转换和隐式引用转换。 |
+| [#105](https://github.com/devhxj/Jazor/issues/105) 异步枚举 | 同模块普通类可提供无参 `GetAsyncEnumerator`、返回 `Task<bool>` 或 `ValueTask<bool>` 的 `MoveNextAsync` 和按值返回的 `Current`。提前退出或循环体抛错时等待绑定的异步释放方法。需要取消令牌参数或自定义 awaiter 的模式在循环处诊断。 |
 
 ## 结构化 record
 
