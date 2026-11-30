@@ -1127,9 +1127,8 @@ public sealed class CompilerCoverage98BoundaryTests
         var disposeArguments = new object?[] { null, "System.IDisposable", "Dispose", null };
         Assert.IsFalse((bool)disposeByInterface.Invoke(null, disposeArguments)!);
 
-        var runtimeMarker = GetPrivateStatic(typeof(Util), "IsRuntimeMarkerType", typeof(ISymbol));
         var moduleMarker = GetPrivateStatic(typeof(Util), "IsECMAScriptModuleType", typeof(ITypeSymbol));
-        Assert.IsFalse((bool)runtimeMarker.Invoke(null, [null])!);
+        Assert.IsFalse(Util.IsECMAScriptHostType(null));
         Assert.IsFalse((bool)moduleMarker.Invoke(null, [null])!);
 
         var compilation = CreateCompilation(
@@ -2102,11 +2101,10 @@ public sealed class CompilerCoverage98BoundaryTests
         Assert.IsFalse((bool)inline.Invoke(null, [host.GetMembers("InlineBlank").OfType<IMethodSymbol>().Single()])!);
         Assert.IsFalse((bool)inline.Invoke(null, [host.GetMembers("Other").OfType<IMethodSymbol>().Single()])!);
 
-        var runtimeMarker = GetPrivateStatic(typeof(Util), "IsRuntimeMarkerType", typeof(ISymbol));
         var moduleType = GetPrivateStatic(typeof(Util), "IsECMAScriptModuleType", typeof(ITypeSymbol));
-        Assert.IsTrue((bool)runtimeMarker.Invoke(null, [host])!);
-        Assert.IsFalse((bool)runtimeMarker.Invoke(null, [moduleHost])!);
-        Assert.IsFalse((bool)runtimeMarker.Invoke(null, [null])!);
+        Assert.IsTrue(Util.IsECMAScriptHostType(host));
+        Assert.IsFalse(Util.IsECMAScriptHostType(moduleHost));
+        Assert.IsFalse(Util.IsECMAScriptHostType(null));
         Assert.IsTrue((bool)moduleType.Invoke(null, [moduleHost])!);
         Assert.IsFalse((bool)moduleType.Invoke(null, [host])!);
         Assert.IsFalse((bool)moduleType.Invoke(null, [null])!);
