@@ -484,6 +484,38 @@ public sealed class StructuralRecordBoundaryTests
     }
 
     [TestMethod]
+    public async Task Convert_CustomRecordAccessors_ReadAndWriteThroughSameProperty()
+    {
+        var converter = CreateConverter("""
+            public record Counter
+            {
+                public int Stored { get; set; } = 4;
+                public int Value
+                {
+                    get => Stored + 1;
+                    set => Stored = value * 2;
+                }
+            }
+
+            public static int Run()
+            {
+                var counter = new Counter();
+                var initial = counter.Value;
+                var assigned = counter.Value = 8;
+                return initial * 1000 + assigned * 100 + counter.Value;
+            }
+            """);
+        var script = (await converter.Convert())!.ToKnRECMAScript();
+        await RunScriptAsync(script, """
+            import { Run } from './app.mjs';
+            import assert from 'node:assert/strict';
+            globalThis.__jazorTest('custom record accessors on one property', () => {
+                assert.equal(Run(), 5817);
+            });
+            """);
+    }
+
+    [TestMethod]
     public async Task Convert_CustomRecordSetter_UpdatesStructuralStateAndReturnsAssignedValue()
     {
         var converter = CreateConverter("""

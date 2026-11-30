@@ -49,7 +49,7 @@ public static class StructuralRecordSupport
 				BaseType.SpecialType: SpecialType.System_Object, ContainingType: { IsStatic: true, ContainingType: null } } } method &&
 			(method.MethodKind == MethodKind.Ordinary ||
 			 method.AssociatedSymbol is IPropertySymbol { IsIndexer: false } property &&
-			 (method.MethodKind == MethodKind.PropertySet ? !method.IsInitOnly : property.SetMethod is null) &&
+			 !method.IsInitOnly &&
 			 !IsStructuralRecordProperty(property) &&
 			 !method.ContainingType.GetMembers().OfType<IFieldSymbol>().Any(field =>
 				 SymbolEqualityComparer.Default.Equals(field.AssociatedSymbol, property))) &&
