@@ -541,6 +541,82 @@ public sealed class AstConverterConstructorRefOutScenarioTests
     }
 
     [TestMethod]
+    [DataRow("Value = 4", false, true, 11, DisplayName = "Simple assignment invokes setter only")]
+    [DataRow("Observed = Value", true, false, 7, DisplayName = "Property read invokes getter only")]
+    [DataRow("Value += 4", false, true, 11, DisplayName = "Compound assignment invokes both accessors")]
+    [DataRow("Value++", true, false, 8, DisplayName = "Increment invokes both accessors")]
+    [DataRow("Value = 4", true, false, 4, DisplayName = "Simple assignment skips getter")]
+    public async Task ConvertModule_BaseConstructorPropertyAccess_ChecksDispatchedAccessors(
+        string expression, bool getterReadsField, bool setterReadsField, int expected)
+    {
+        var fixture = CompileModule($$"""
+            public static class TestModule
+            {
+                public static int Run() => new Derived().Observed;
+                public class Base
+                {
+                    public int Observed;
+                    public Base() { {{expression}}; }
+                    public virtual int Value { get => 7; set => Observed = value; }
+                }
+                public sealed class Derived : Base
+                {
+                    private int _storage = 7;
+                    public override int Value
+                    {
+                        get => {{(getterReadsField ? "_storage" : "7")}};
+                        set => Observed = {{(setterReadsField ? "_storage + 4" : "value")}};
+                    }
+                }
+            }
+            """, "ast-converter.base-property-access");
+
+        using var stream = new MemoryStream();
+        var emit = fixture.SemanticModel.Compilation.Emit(stream);
+        Assert.IsTrue(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics));
+        stream.Position = 0;
+        var context = new System.Runtime.Loader.AssemblyLoadContext(null, isCollectible: true);
+        try
+        {
+            var assembly = context.LoadFromStream(stream);
+            Assert.AreEqual(expected, assembly.GetType("TestModule")!.GetMethod("Run")!.Invoke(null, null));
+        }
+        finally
+        {
+            context.Unload();
+        }
+
+        var converter = new AstConverter(fixture.Module, fixture.SemanticModel);
+        if (expected != 4)
+        {
+            var failure = await Assert.ThrowsExactlyAsync<SyntaxNodeTransformationException>(converter.Convert);
+            Assert.Contains("requires pre-base instance initialization", failure.Message);
+            Assert.AreEqual("= 7", failure.SourceLocation.SourceTree!.GetText().ToString(failure.SourceLocation.SourceSpan));
+            return;
+        }
+
+        var module = await converter.Convert();
+        var root = Path.Combine(RepositoryTemp.Root, "jazor-base-property-access-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(root, "module.mjs"), module!.ToKnRECMAScript());
+            var testPath = Path.Combine(root, "module.test.mjs");
+            await File.WriteAllTextAsync(testPath, """
+                import assert from "node:assert/strict";
+                import { Run } from "./module.mjs";
+                globalThis.__jazorTest("setter does not call the overridden getter", () => assert.equal(Run(), 4));
+                """);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await NodeModuleRunner.RunAsync(root, testPath, cancellationToken: timeout.Token);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
     public async Task ConvertModule_ThisConstructorChainWithCycle_ReportsRoslynErrorAtInitializer()
     {
         var tree = CSharpSyntaxTree.ParseText(

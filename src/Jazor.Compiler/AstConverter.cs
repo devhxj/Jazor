@@ -2503,15 +2503,16 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                 {
                     var dispatched = operation switch
                     {
-                        IInvocationOperation { IsVirtual: true, Instance: IInstanceReferenceOperation } call => call.TargetMethod,
+                        IInvocationOperation { IsVirtual: true, Instance: IInstanceReferenceOperation } call => new[] { call.TargetMethod },
                         IPropertyReferenceOperation { Instance: IInstanceReferenceOperation { Syntax: not BaseExpressionSyntax } } property =>
-                            property.Property.GetMethod,
-                        _ => null
+                            GetDispatchedAccessors(property),
+                        _ => []
                     };
-                    if (dispatched is null)
+                    if (dispatched.Length == 0)
                         continue;
 
-                    var location = overriddenMethods.Where(method => Overrides(method!, dispatched))
+                    var location = overriddenMethods.Where(method =>
+                            dispatched.Any(accessor => accessor is not null && Overrides(method!, accessor)))
                         .SelectMany(method => method!.DeclaringSyntaxReferences)
                         .Select(reference => reference.GetSyntax(cancellationToken))
                         .Select(syntax => GetSemanticModel(syntax).GetOperation(syntax, cancellationToken))
@@ -2534,6 +2535,22 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                         location.GetLocation());
                 }
             }
+        }
+
+        static IMethodSymbol?[] GetDispatchedAccessors(IPropertyReferenceOperation property)
+        {
+            // Assignment calls the setter alone. Read-modify-write operations also
+            // dispatch the getter, while properties used in the RHS are reads.
+            return property.Parent switch
+            {
+                ISimpleAssignmentOperation assignment when ReferenceEquals(assignment.Target, property) =>
+                    [property.Property.SetMethod],
+                IAssignmentOperation assignment when ReferenceEquals(assignment.Target, property) =>
+                    [property.Property.GetMethod, property.Property.SetMethod],
+                IIncrementOrDecrementOperation update when ReferenceEquals(update.Target, property) =>
+                    [property.Property.GetMethod, property.Property.SetMethod],
+                _ => [property.Property.GetMethod]
+            };
         }
 
         static bool Overrides(IMethodSymbol method, IMethodSymbol candidate)
