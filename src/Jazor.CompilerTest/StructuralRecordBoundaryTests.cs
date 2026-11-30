@@ -73,7 +73,6 @@ public sealed class StructuralRecordBoundaryTests
     [DataRow("public sealed record Unsupported(int Value) { private int extra; }", "left == right")]
     [DataRow("public sealed record Unsupported(int Value) { public bool Equals(Unsupported? other) => false; }", "left == right")]
     [DataRow("public sealed record Unsupported(string toString);", "left == right")]
-    [DataRow("public sealed record Unsupported(int Value) { public bool Equals(Unsupported? other) => false; }", "left.Equals(right)")]
     public async Task Convert_RecordEquality_RejectsUnprovedValueSemantics(string declaration, string expression)
     {
         var converter = CreateConverter($$"""
@@ -83,6 +82,41 @@ public sealed class StructuralRecordBoundaryTests
         var failure = await Assert.ThrowsExactlyAsync<OperationTransformationException>(() => converter.Convert());
         var location = failure.SourceLocation;
         Assert.AreEqual(expression, location.SourceTree!.GetText().ToString(location.SourceSpan));
+    }
+
+    [TestMethod]
+    public async Task Convert_AuthoredRecordEquals_ExecutesBodyForDirectCallAndMethodGroup()
+    {
+        var converter = CreateConverter("""
+            private static int trace;
+            public sealed record Explicit(int Value)
+            {
+                public bool Equals(Explicit? other)
+                {
+                    trace = trace * 10 + Value;
+                    return other is not null && Value < other.Value;
+                }
+            }
+            public static bool Direct() => new Explicit(2).Equals(new Explicit(3));
+            public static bool Bound()
+            {
+                System.Func<Explicit?, bool> equals = new Explicit(3).Equals;
+                return equals(new Explicit(2));
+            }
+            public static int Trace() => trace;
+            """);
+        var module = await converter.Convert();
+        Assert.IsNotNull(module);
+        await RunScriptAsync(module.ToKnRECMAScript(), """
+            import { Direct, Bound, Trace } from './app.mjs';
+            import assert from 'node:assert/strict';
+            globalThis.__jazorTest('authored record equality', () => {
+                assert.equal(Direct(), true);
+                assert.equal(Trace(), 2);
+                assert.equal(Bound(), false);
+                assert.equal(Trace(), 23);
+            });
+            """);
     }
 
     [TestMethod]

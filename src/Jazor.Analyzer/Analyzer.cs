@@ -342,6 +342,14 @@ public partial class Analyzer : DiagnosticAnalyzer
 
 	private static bool ReportStructuralRecordRuntimeSemanticUse(OperationAnalysisContext context, IMethodSymbol method)
 	{
+		// Direct calls and method references to a source-owned helper use the authored
+		// body. The record equality guard still applies to synthesized or indirect calls.
+		if (StructuralRecordSupport.IsModuleLocalRecordInstanceHelper(method) &&
+			IsOwnedRecordModuleMember(context, method) &&
+			(context.Operation is IInvocationOperation ||
+			 context.Operation is IMethodReferenceOperation { Parent.Parent: not IEventAssignmentOperation }))
+			return false;
+
 		if (!StructuralRecordSupport.IsStructuralRecordRuntimeSemanticUse(context.Operation))
 			return false;
 
