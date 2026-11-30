@@ -233,6 +233,39 @@ public sealed class AstConverterSwitchTransferTests
         await AssertMatchesClr(compilation, [0, 1, 2], "Run");
     }
 
+    [TestMethod]
+    public async Task Convert_PatternSwitch_PreservesNestedBreakAndDeferredDefault()
+    {
+        var compilation = Compile("""
+            static int Mark(int value, ref int trace)
+            {
+                trace = trace * 10 + value;
+                return value;
+            }
+
+            public static int Run(int input)
+            {
+                int trace = 0;
+                switch (Mark(input, ref trace))
+                {
+                    default:
+                        trace = trace * 10 + 9;
+                        break;
+                    case int n when Mark(2, ref trace) == n:
+                        try
+                        {
+                            if (n == 2) break;
+                            trace = 999;
+                        }
+                        finally { trace = trace * 10 + 3; }
+                        break;
+                }
+                return trace;
+            }
+            """);
+        await AssertMatchesClr(compilation, [0, 1, 2], "Run");
+    }
+
     private static async Task AssertMatchesClr(CSharpCompilation compilation, int[] inputs, params string[] methodNames)
     {
         using var image = new MemoryStream();

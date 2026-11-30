@@ -68,7 +68,16 @@ public partial class SemanticWalker
 		{
 			// A synthetic function cannot carry return/await/yield/loop transfers across
 			// its boundary. Keep these statements in the authored function's control flow.
-			if (OperationTree.ContainsOperation(operation, static child => child is IReturnOperation or IAwaitOperation ||
+			// A nested switch-local break must retain a real switch target. JavaScript's
+			// default clause also defers fallback until all case tests have been tried.
+			if (operation.Cases.Take(operation.Cases.Length - 1).Any(section => section.Clauses.Any(clause => clause.CaseKind == CaseKind.Default)) ||
+				operation.Cases.Any(section => section.Clauses.Length > 1 &&
+					section.Clauses.Any(clause => clause.CaseKind == CaseKind.Default)) ||
+				OperationTree.ContainsOperation(operation, child =>
+					child is IBranchOperation { BranchKind: BranchKind.Break } @break &&
+					@break.Parent is not ISwitchCaseOperation &&
+					SymbolEqualityComparer.Default.Equals(@break.Target, operation.ExitLabel)) ||
+				OperationTree.ContainsOperation(operation, static child => child is IReturnOperation or IAwaitOperation ||
 				child is IBranchOperation { BranchKind: BranchKind.Continue or BranchKind.GoTo } ||
 				child.Syntax is Microsoft.CodeAnalysis.CSharp.Syntax.BreakStatementSyntax { Name: not null }))
 				return LabelDispatchTarget(operation, BuildStructuredPatternSwitch(operation, argument));
