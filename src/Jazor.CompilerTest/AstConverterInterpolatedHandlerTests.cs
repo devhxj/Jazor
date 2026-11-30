@@ -62,6 +62,41 @@ public sealed class AstConverterInterpolatedHandlerTests
                 public void AppendFormatted<T>(T value) { trace += "F"; }
             }
 
+            public sealed class Converted
+            {
+                public int Value { get; }
+                public Converted(int value) { Value = value; }
+                public static implicit operator Converted(int value)
+                {
+                    trace += "I";
+                    return new Converted(value);
+                }
+            }
+
+            [InterpolatedStringHandler]
+            public sealed class ConvertedHandler
+            {
+                public ConvertedHandler(int literalLength, int formattedCount, Converted input)
+                {
+                    trace += $"C{input.Value}";
+                }
+
+                public bool AppendLiteral(string value) { trace += value; return true; }
+                public bool AppendFormatted(Converted input) { trace += $"F{input.Value}"; return true; }
+            }
+
+            private static void WriteConverted(Converted input, [InterpolatedStringHandlerArgument(nameof(input))] ConvertedHandler handler, int end)
+            {
+                trace += $"W{input.Value}{end}";
+            }
+
+            public static string RunConverted()
+            {
+                trace = "";
+                WriteConverted(end: Mark(9), input: Mark(2), handler: $"a{Mark(4)}");
+                return trace;
+            }
+
             private static void WriteVoid(VoidHandler handler) { trace += "W"; }
 
             public static string Run(int mode)
@@ -147,7 +182,7 @@ public sealed class AstConverterInterpolatedHandlerTests
         {
             var type = context.LoadFromStream(image).GetType("Fixture")!;
             var cases = new[] { ("Run", (int?)0), ("Run", 1), ("Run", 2), ("Run", 3), ("RunNamed", null), ("RunVoid", null), ("RunOrdinary", 55),
-                ("RunTopLevel", 6), ("RunStateless", 0), ("RunStateless", 1), ("RunStateless", 2) };
+                ("RunConverted", null), ("RunTopLevel", 6), ("RunStateless", 0), ("RunStateless", 1), ("RunStateless", 2) };
             var assertions = new List<string>();
             foreach (var (name, value) in cases)
             {
@@ -164,7 +199,7 @@ public sealed class AstConverterInterpolatedHandlerTests
                 await File.WriteAllTextAsync(Path.Combine(root, "app.mjs"), script);
                 var testPath = Path.Combine(root, "test.mjs");
                 await File.WriteAllTextAsync(testPath, """
-                    import { Run, RunNamed, RunVoid, RunOrdinary, RunTopLevel, RunStateless } from './app.mjs';
+                    import { Run, RunNamed, RunVoid, RunOrdinary, RunConverted, RunTopLevel, RunStateless } from './app.mjs';
                     import assert from 'node:assert/strict';
                     globalThis.__jazorTest('CLR interpolated string handlers', () => {
                     """ + Environment.NewLine + string.Join(Environment.NewLine, assertions) + Environment.NewLine + "});");
