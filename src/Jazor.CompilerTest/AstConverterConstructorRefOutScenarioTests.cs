@@ -338,28 +338,70 @@ public sealed class AstConverterConstructorRefOutScenarioTests
     }
 
     [TestMethod]
-    public async Task ConvertModule_ThisConstructorChainWithDerivedInitializer_DiagnosesAuthoredInitializer()
+    public async Task ConvertModule_ThisConstructorChainWithDerivedInitializer_DiagnosesBeforeLosingPreBaseOrdering()
     {
         var fixture = CompileModule(
             """
             public static class TestModule
             {
-                public class Base { }
+                private static string trace = "";
+                private static int Mark(string step, int value)
+                {
+                    trace += step;
+                    return value;
+                }
+
+                public static string Run()
+                {
+                    trace = "";
+                    var instance = new Derived();
+                    return trace + ":" + instance.Observed;
+                }
+
+                public class Base
+                {
+                    public int Observed;
+                    public Base(int value)
+                    {
+                        Mark("B", value);
+                        Observed = Read();
+                    }
+                    public virtual int Read() => 0;
+                }
+
                 public sealed class Derived : Base
                 {
-                    public int Value = 1;
-                    public Derived() : this(2) { }
-                    public Derived(int value) { Value += value; }
+                    private int field = Mark("F", 3);
+                    public int Property { get; } = Mark("P", 4);
+                    public Derived() : this(Mark("T", 2)) { Mark("O", 0); }
+                    public Derived(int value) : base(Mark("S", value)) { Mark("D", 0); }
+                    public override int Read() => field + Property;
                 }
             }
             """,
             "ast-converter.this-chain-derived-initializer");
 
+        using var assemblyStream = new MemoryStream();
+        var result = fixture.SemanticModel.Compilation.Emit(assemblyStream);
+        Assert.IsTrue(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        assemblyStream.Position = 0;
+        var context = new System.Runtime.Loader.AssemblyLoadContext(name: null, isCollectible: true);
+        try
+        {
+            var assembly = context.LoadFromStream(assemblyStream);
+            var run = assembly.GetType("TestModule")!.GetMethod("Run")!;
+            Assert.AreEqual("TFPSBDO:7", run.Invoke(null, null));
+        }
+        finally
+        {
+            context.Unload();
+        }
+
         var exception = await Assert.ThrowsExactlyAsync<OperationTransformationException>(
             new AstConverter(fixture.Module, fixture.SemanticModel).Convert);
 
         StringAssert.Contains(exception.Message, "requires pre-base instance initialization", StringComparison.Ordinal);
-        Assert.AreEqual(": this(2)", exception.SourceLocation.SourceTree!.GetText().ToString(exception.SourceLocation.SourceSpan));
+        Assert.AreEqual(": this(Mark(\"T\", 2))", exception.SourceLocation.SourceTree!.GetText().ToString(exception.SourceLocation.SourceSpan));
     }
 
     [TestMethod]
