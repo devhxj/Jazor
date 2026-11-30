@@ -34,8 +34,12 @@ public partial class SemanticWalker
 	/// <returns>Acornima的ESTree的Node</returns>
 	public override Node? VisitForEachLoop(IForEachLoopOperation operation, SenseArgument argument)
 	{
-		var left = BuildForEachLoopBinding(operation, argument, out var bindings);
 		var sourcePattern = IsSourceForEachCollection(operation);
+		if (sourcePattern && operation.Syntax is ForEachStatementSyntax { Type: RefTypeSyntax })
+			return HandleTransformationFailure<Statement>(operation,
+				"Source enumerator patterns require by-value Current and iteration variables.");
+
+		var left = BuildForEachLoopBinding(operation, argument, out var bindings);
 		var right = sourcePattern ? null : BuildForEachLoopCollection(operation, argument);
 		var body = Translate<Statement>(operation.Body, argument);
 		if (bindings is not null)
@@ -70,9 +74,9 @@ public partial class SemanticWalker
 			info.CurrentProperty is not { ReturnsByRef: false, ReturnsByRefReadonly: false } current ||
 			!IsSourceCursorMember(getEnumerator) || !IsSourceCursorMember(moveNext) || !IsSourceCursorMember(current) ||
 			!info.CurrentConversion.IsIdentity ||
-			!(info.ElementConversion.IsIdentity || info.ElementConversion.IsReference || info.ElementConversion.IsBoxing))
+			!(info.ElementConversion.IsIdentity || info.ElementConversion is { IsImplicit: true, IsReference: true }))
 			return HandleTransformationFailure<Statement>(operation,
-				"Source enumerator patterns require synchronous GetEnumerator/MoveNext/Current on emitted classes, with by-value Current and an identity, reference, or boxing element conversion.");
+				"Source enumerator patterns require synchronous GetEnumerator/MoveNext/Current on emitted classes, with by-value Current and an identity or implicit reference element conversion.");
 
 		var collection = Translate<Expression>(UnwrapImplicitConversions(operation.Collection), argument);
 		var cursor = new Identifier(AllocateUniqueName(operation, argument, LoweringSite.UsingResourceTemp("enumerator")));

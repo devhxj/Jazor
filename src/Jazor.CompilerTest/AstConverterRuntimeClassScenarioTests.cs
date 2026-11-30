@@ -3080,6 +3080,8 @@ public sealed class AstConverterRuntimeClassScenarioTests
     [TestMethod]
     [DataRow("public sealed class Collection { public Cursor GetEnumerator() => new Cursor(); } public struct Cursor { public int Current => 1; public bool MoveNext() => false; }", "var")]
     [DataRow("public sealed class Collection { public Cursor GetEnumerator() => new Cursor(); } public sealed class Cursor { public int Current => 1; public bool MoveNext() => false; }", "long")]
+    [DataRow("public class Base { } public class Derived : Base { } public sealed class Collection { public Cursor GetEnumerator() => new Cursor(); } public sealed class Cursor { public Base Current => new Base(); public bool MoveNext() => true; }", "Derived")]
+    [DataRow("public sealed class Collection { public Cursor GetEnumerator() => new Cursor(); } public sealed class Cursor { public int Current => 1; public bool MoveNext() => true; }", "object")]
     public async Task ConvertModule_SourceForEach_RejectsUnmodeledCursorSemantics(string declarations, string variableType)
     {
         var fixture = CompileModule($$"""
@@ -3097,6 +3099,29 @@ public sealed class AstConverterRuntimeClassScenarioTests
     }
 
     [TestMethod]
+    public async Task ConvertModule_RefSourceForEach_RejectsAuthoredRefReturn()
+    {
+        var fixture = CompileModule("""
+            public static class TestModule
+            {
+                public static void Run() { foreach (ref int item in new Collection()) { } }
+                public sealed class Collection { public Cursor GetEnumerator() => new Cursor(); }
+                public sealed class Cursor
+                {
+                    private int _value;
+                    public ref int Current => ref _value;
+                    public bool MoveNext() => false;
+                }
+            }
+            """, nameof(ConvertModule_RefSourceForEach_RejectsAuthoredRefReturn));
+        var converter = new AstConverter(fixture.Module, fixture.SemanticModel);
+        var error = await Assert.ThrowsExactlyAsync<OperationTransformationException>(async () => await converter.Convert());
+        StringAssert.Contains(error.Message, "by-value Current");
+        StringAssert.Contains(fixture.SemanticModel.SyntaxTree.GetText().ToString(error.SourceLocation.SourceSpan),
+            "foreach (ref int item in new Collection())");
+    }
+
+    [TestMethod]
     public async Task ConvertModule_SourceForEach_MatchesClrCursorAndDisposalOrder()
     {
         const string scenario = "source-foreach";
@@ -3111,6 +3136,11 @@ public sealed class AstConverterRuntimeClassScenarioTests
                     public Collection Acquire() { Log += "A"; return new Collection(this); }
                     public void Iterate()
                     {
+                        if (Mode == 11)
+                        {
+                            foreach (object? value in new References()) { if (value == null) Log += "U"; }
+                            return;
+                        }
                         foreach (var value in Acquire())
                         {
                             Log += "B" + value;
@@ -3124,6 +3154,21 @@ public sealed class AstConverterRuntimeClassScenarioTests
                             continue;
                         }
                         Log += "Z";
+                    }
+                }
+                public class References
+                {
+                    public ReferenceCursor GetEnumerator() => new ReferenceCursor();
+                }
+                public sealed class ReferenceCursor
+                {
+                    private bool _started;
+                    public string? Current => null;
+                    public bool MoveNext()
+                    {
+                        if (_started) return false;
+                        _started = true;
+                        return true;
                     }
                 }
                 public class Collection
@@ -3186,7 +3231,7 @@ public sealed class AstConverterRuntimeClassScenarioTests
         {
             var run = context.LoadFromStream(assembly).GetType("TestModule")!
                 .GetMethod("Run")!.CreateDelegate<Func<int, string>>();
-            var expected = Enumerable.Range(0, 11).Select(run).ToArray();
+            var expected = Enumerable.Range(0, 12).Select(run).ToArray();
             var module = await new AstConverter(fixture.Module, fixture.SemanticModel).Convert();
             Assert.IsNotNull(module);
             var script = module.ToKnRECMAScript();
