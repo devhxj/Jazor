@@ -218,6 +218,20 @@ public sealed class OrdinaryLibraryImportPlan
             {
                 case IInvocationOperation invocation: Add(invocation.TargetMethod.ReducedFrom ?? invocation.TargetMethod); break;
                 case IObjectCreationOperation creation: Add(creation.Constructor); break;
+                case IBinaryOperation binary:
+                    Add(binary.OperatorMethod);
+                    if (binary.OperatorMethod is { } binaryMethod &&
+                        binary.OperatorKind is BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.ConditionalOr)
+                        Add(Util.GetConditionalTruthOperator(binaryMethod, binary.OperatorKind == BinaryOperatorKind.ConditionalAnd));
+                    break;
+                case IUnaryOperation unary: Add(unary.OperatorMethod); break;
+                case IConversionOperation conversion: Add(conversion.OperatorMethod); break;
+                case IIncrementOrDecrementOperation update: Add(update.OperatorMethod); break;
+                case ICompoundAssignmentOperation compound:
+                    Add(compound.OperatorMethod);
+                    Add(compound.InConversion.MethodSymbol);
+                    Add(compound.OutConversion.MethodSymbol);
+                    break;
                 case IMethodReferenceOperation method: Add(method.Method); break;
                 case IPropertyReferenceOperation property:
                     Add(property.Property);

@@ -379,9 +379,9 @@ public partial class Analyzer : DiagnosticAnalyzer
 			(!(writeOnly || readWrite) || property.SetMethod is not null && IsWhiteListedMember(property.SetMethod));
 	}
 
-    private static void CheckOperator(Action<Diagnostic> report, IMethodSymbol? method, Location location)
+    private void CheckOperator(Action<Diagnostic> report, IMethodSymbol? method, Location location)
     {
-        if (method is null || Util.IsSourceRuntimeOperator(method))
+        if (method is null || Util.IsSourceRuntimeOperator(method) || ImportedLibraries?.ContainsMember(method) == true)
             return;
 
         if (StructuralRecordSupport.IsNonStructuralRecordRuntimeMember(method) ||

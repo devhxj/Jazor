@@ -14,6 +14,30 @@ namespace Jazor.CompilerTest;
 public sealed class OrdinaryLibraryImportTests
 {
     [TestMethod]
+    public async Task Import_BoundOperators_RecoverExactMethodsAndStaticOwner()
+    {
+        using var fixture = new Fixture("""
+            namespace Ordinary;
+            public sealed class Number
+            {
+                public int Value;
+                public static Number operator +(Number left, Number right)
+                    => new Number { Value = left.Value + right.Value };
+                public static explicit operator int(Number number) => number.Value;
+            }
+            """);
+        await fixture.Compile("""
+            public static int Run()
+            {
+                var first = new Ordinary.Number { Value = 6 };
+                var second = new Ordinary.Number { Value = 9 };
+                return (int)(first + second);
+            }
+            """);
+        await fixture.AssertRun(15);
+    }
+
+    [TestMethod]
     public void Import_NameofMetadata_DoesNotRecoverExternalComponentBaseProperties()
     {
         using var fixture = new Fixture("""

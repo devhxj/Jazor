@@ -18,6 +18,10 @@ public partial class SemanticWalker
         if (GetWhiteListExpression(method, argument, operands, out _, operation) is { } mapped)
             return mapped;
 
+        if (LibraryImports?.ContainsMember(method) == true &&
+            TryBuildImportedModuleMember(method.ContainingType, Util.GetConfigOrSymbolName(method), argument, out var imported, method))
+            return new CallExpression(imported!, NodeList.From(operands), optional: false);
+
         // Source syntax alone does not guarantee that the class will have a runtime artifact.
         if (!Util.IsSourceRuntimeOperator(method) || !TryGetCurrentModuleDeclaredName(method.ContainingType, out var name))
             return null;
@@ -28,7 +32,8 @@ public partial class SemanticWalker
     }
 
     private bool HasEmittedSourceOperator(IMethodSymbol method)
-        => Util.IsSourceRuntimeOperator(method) && TryGetCurrentModuleDeclaredName(method.ContainingType, out _);
+        => LibraryImports?.ContainsMember(method) == true ||
+            Util.IsSourceRuntimeOperator(method) && TryGetCurrentModuleDeclaredName(method.ContainingType, out _);
 
     private Expression? TryBuildLiftedOperatorCall(
         IMethodSymbol method,
@@ -78,13 +83,7 @@ public partial class SemanticWalker
         Expression right)
     {
         var method = operation.OperatorMethod!;
-        var truthName = operation.OperatorKind == BinaryOperatorKind.ConditionalAnd ? "op_False" : "op_True";
-        var operandType = method.Parameters[0].Type;
-        // C# pairs the bound binary operator with the truth operator for the same
-        // operand type. The truth call determines whether the right side runs at all.
-        var truth = method.ContainingType.GetMembers(truthName).OfType<IMethodSymbol>()
-            .FirstOrDefault(candidate => candidate.IsStatic && candidate.Parameters.Length == 1 &&
-                SymbolEqualityComparer.Default.Equals(candidate.Parameters[0].Type, operandType));
+        var truth = Util.GetConditionalTruthOperator(method, operation.OperatorKind == BinaryOperatorKind.ConditionalAnd);
         if (truth is null)
             return HandleTransformationFailure<Expression>(operation, "The selected conditional operator requires a matching true/false operator.");
 

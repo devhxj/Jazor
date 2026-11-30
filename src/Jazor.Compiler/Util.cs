@@ -343,6 +343,17 @@ public static class Util
             method.Locations.Any(static location => location.IsInSource) &&
             !IsRuntimeMarkerType(method.ContainingType);
 
+    internal static IMethodSymbol? GetConditionalTruthOperator(IMethodSymbol method, bool isAnd)
+    {
+        // C# pairs the selected conditional binary operator with the truth operator
+        // on the same operand type. Match the exact CLR signature.
+        var truthName = isAnd ? "op_False" : "op_True";
+        var operandType = method.Parameters[0].Type;
+        return method.ContainingType.GetMembers(truthName).OfType<IMethodSymbol>()
+            .FirstOrDefault(candidate => candidate.IsStatic && candidate.Parameters.Length == 1 &&
+                SymbolEqualityComparer.Default.Equals(candidate.Parameters[0].Type, operandType));
+    }
+
     /// <summary>
     /// 获取最终用于输出的符号名。
     ///
