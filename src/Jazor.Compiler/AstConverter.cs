@@ -1931,22 +1931,40 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        var lowerings = symbol.InstanceConstructors
+        var constructors = symbol.InstanceConstructors
             .Where(static ctor => !ctor.IsImplicitlyDeclared)
             .Where(constructor => _options.RuntimeMemberFilter?.Invoke(constructor) ?? true)
             .OrderBy(static ctor => ctor.DeclaringSyntaxReferences[0].Span.Start)
+            .ToArray();
+
+        if (constructors.Length > 1)
+        {
+            // The selector identifies a constructor but carries no reference or variadic protocol.
+            // 在构造函数体 lowering 前检查形参，以便将协议诊断定位到声明。
+            foreach (var parameter in constructors.SelectMany(static constructor => constructor.Parameters))
+            {
+                var modifier = parameter.IsParams ? "params" : parameter.RefKind switch
+                {
+                    RefKind.Ref => "ref",
+                    RefKind.Out => "out",
+                    RefKind.In => "in",
+                    RefKind.RefReadOnlyParameter => "ref readonly",
+                    _ => null
+                };
+                if (modifier is null)
+                    continue;
+
+                var declaration = parameter.DeclaringSyntaxReferences[0].GetSyntax(cancellationToken);
+                throw new SyntaxNodeTransformationException(
+                    declaration.Kind(),
+                    $"Constructor overload dispatch for '{symbol.Name}' does not support {modifier} parameter '{parameter.Name}'.",
+                    declaration.GetLocation());
+            }
+        }
+
+        return constructors
             .Select(constructor => PrepareMemberConstructorLowering(constructor, baseType, cancellationToken))
             .ToList();
-
-        if (lowerings.Count <= 1)
-            return lowerings;
-
-        if (lowerings.Any(static lowering =>
-                lowering.Symbol.Parameters.Any(parameter =>
-                    parameter.RefKind is RefKind.Ref or RefKind.Out or RefKind.In || parameter.IsParams)))
-            throw new NotSupportedException($"Jazor member class does not support constructor overload dispatch with ref/out/in/params parameters {symbol.Name}.");
-
-        return lowerings;
     }
 
     private MemberConstructorLowering PrepareMemberConstructorLowering(
@@ -1964,10 +1982,23 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             {
                 case ConstructorDeclarationSyntax ctorDecl:
                     constructorSyntax = ctorDecl;
-                    if (ctorDecl.Initializer is not null &&
-                        (baseType is null || !ctorDecl.Initializer.ThisOrBaseKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.BaseKeyword)))
+                    if (ctorDecl.Initializer is { } initializer)
                     {
-                        throw new NotSupportedException($"Jazor member class does not support constructor initializer on {symbol.Name}.");
+                        if (initializer.IsKind(SyntaxKind.ThisConstructorInitializer))
+                        {
+                            throw new SyntaxNodeTransformationException(
+                                initializer.Kind(),
+                                $"Jazor member class '{symbol.ContainingType.Name}' does not support this(...) constructor chaining.",
+                                initializer.GetLocation());
+                        }
+
+                        if (baseType is null)
+                        {
+                            throw new SyntaxNodeTransformationException(
+                                initializer.Kind(),
+                                $"Jazor member class '{symbol.ContainingType.Name}' does not support an explicit initializer for the external base constructor.",
+                                initializer.GetLocation());
+                        }
                     }
 
                     if (baseType is not null)

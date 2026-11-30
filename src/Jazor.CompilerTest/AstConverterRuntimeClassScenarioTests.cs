@@ -4472,13 +4472,18 @@ public sealed class AstConverterRuntimeClassScenarioTests
     }
 
     [TestMethod]
-    [DataRow("ref int value", "ref")]
-    [DataRow("params int[] values", "params")]
-    public void ConvertRuntimeClass_OverloadedConstructorWithUnsupportedDispatchParameter_Rejects(
+    [DataRow("ref int value", "ref", "value", "value++;")]
+    [DataRow("out int value", "out", "value", "value = 1;")]
+    [DataRow("in int value", "in", "value", "")]
+    [DataRow("ref readonly int value", "ref readonly", "value", "")]
+    [DataRow("params int[] values", "params", "values", "")]
+    public void ConvertRuntimeClass_OverloadedConstructorWithUnsupportedDispatchParameter_DiagnosesAuthoredParameter(
         string parameter,
-        string expectedParameterKind)
+        string parameterKind,
+        string parameterName,
+        string body)
     {
-        var scenarioId = $"ast-converter-runtime-class.overload-{expectedParameterKind}-rejected";
+        var scenarioId = $"ast-converter-runtime-class.overload-{parameterName}-rejected";
         var fixture = CompileModule(
             $$"""
             public static class TestModule
@@ -4491,6 +4496,7 @@ public sealed class AstConverterRuntimeClassScenarioTests
 
                     public Widget({{parameter}})
                     {
+                        {{body}}
                     }
                 }
             }
@@ -4498,11 +4504,14 @@ public sealed class AstConverterRuntimeClassScenarioTests
             scenarioId);
         var converter = new AstConverter(fixture.Module, fixture.SemanticModel);
 
-        var exception = Assert.ThrowsExactly<NotSupportedException>(
+        var exception = Assert.ThrowsExactly<SyntaxNodeTransformationException>(
             () => converter.ConvertRuntimeClass(fixture.GetType("Widget")),
             scenarioId);
 
-        StringAssert.Contains(exception.Message, "constructor overload dispatch with ref/out/in/params parameters", StringComparison.Ordinal, scenarioId);
+        Assert.AreEqual(SyntaxKind.Parameter, exception.Kind, scenarioId);
+        StringAssert.Contains(exception.Message, "Constructor overload dispatch for 'Widget'", StringComparison.Ordinal, scenarioId);
+        StringAssert.Contains(exception.Message, $"{parameterKind} parameter '{parameterName}'", StringComparison.Ordinal, scenarioId);
+        Assert.AreEqual(parameter, exception.SourceLocation.SourceTree!.GetText().ToString(exception.SourceLocation.SourceSpan), scenarioId);
     }
 
     [TestMethod]

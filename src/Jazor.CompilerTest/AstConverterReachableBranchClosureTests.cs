@@ -652,20 +652,23 @@ public sealed class AstConverterReachableBranchClosureTests
     }
 
     [TestMethod]
-    public void ConvertRuntimeClass_RefBaseConstructorInitializer_RejectsUnsupportedArgumentProtocol()
+    [DataRow("ref", "value++")]
+    [DataRow("out", "value = 1")]
+    public void ConvertRuntimeClass_ByRefBaseConstructorInitializer_DiagnosesAuthoredArgument(
+        string modifier, string body)
     {
         var fixture = CompileModule(
-            """
+            $$"""
             public static class TestModule
             {
                 public class Base
                 {
-                    public Base(ref int value) => value++;
+                    public Base({{modifier}} int value) => {{body}};
                 }
 
                 public sealed class Derived : Base
                 {
-                    public Derived(ref int value) : base(ref value) { }
+                    public Derived({{modifier}} int value) : base({{modifier}} value) { }
                 }
             }
             """);
@@ -675,7 +678,7 @@ public sealed class AstConverterReachableBranchClosureTests
             converter.ConvertRuntimeClass(fixture.GetType("Derived")));
 
         StringAssert.Contains(exception.Message, "ref/out constructor initializer arguments", StringComparison.Ordinal);
-        Assert.AreEqual("ref value", exception.SourceLocation.SourceTree!.GetText().ToString(exception.SourceLocation.SourceSpan));
+        Assert.AreEqual($"{modifier} value", exception.SourceLocation.SourceTree!.GetText().ToString(exception.SourceLocation.SourceSpan));
     }
 
     [TestMethod]

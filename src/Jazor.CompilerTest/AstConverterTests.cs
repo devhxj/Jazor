@@ -921,18 +921,22 @@ Assert.AreEqual(
     }
 
     [TestMethod]
-    public async Task Convert_ClassWithNestedClassConstructorInitializer_ThrowsNotSupportedException()
+    [DataRow("")]
+    [DataRow(": Base")]
+    public async Task Convert_ClassWithThisConstructorInitializer_DiagnosesAuthoredInitializer(string baseClause)
     {
-        var code = """
+        var code = $$"""
             public static class TestClass
             {
-                public class NestedClass
+                public class Base { }
+
+                public class NestedClass {{baseClause}}
                 {
-                    public NestedClass() : this(1)
+                    public NestedClass() : this(value: 1)
                     {
                     }
 
-                    public NestedClass(int value)
+                    public NestedClass(int value = 2)
                     {
                     }
                 }
@@ -942,9 +946,12 @@ Assert.AreEqual(
         var (classSymbol, semanticModel) = CompileAndGetSymbol(code);
         var converter = new AstConverter(classSymbol, semanticModel);
 
-        var exception = await Assert.ThrowsAsync<NotSupportedException>(converter.Convert);
+        var exception = await Assert.ThrowsExactlyAsync<SyntaxNodeTransformationException>(converter.Convert);
 
-        Assert.AreEqual("Jazor member class does not support constructor initializer on .ctor.", exception.Message);
+        Assert.AreEqual(SyntaxKind.ThisConstructorInitializer, exception.Kind);
+        StringAssert.Contains(exception.Message, "NestedClass", StringComparison.Ordinal);
+        StringAssert.Contains(exception.Message, "this(...) constructor chaining", StringComparison.Ordinal);
+        Assert.AreEqual(": this(value: 1)", exception.SourceLocation.SourceTree!.GetText().ToString(exception.SourceLocation.SourceSpan));
     }
 
     [TestMethod]
