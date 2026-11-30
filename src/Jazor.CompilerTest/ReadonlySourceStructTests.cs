@@ -117,19 +117,23 @@ public sealed class ReadonlySourceStructTests
     }
 
     [TestMethod]
-    public async Task ConvertModule_ReadonlyStructBoxing_ReportsIdentityBoundary()
+    [DataRow("public static object Run() => new Value();", "requires an independent CLR object identity")]
+    [DataRow("public static object Run() { return new Value(); }", "requires an independent CLR object identity")]
+    [DataRow("public static int Run() { var value = new Value() with { }; return value.Number; }", "requires a carrier-preserving copy")]
+    [DataRow("public static System.Type Run() => typeof(Value);", "does not expose a stable runtime type token")]
+    public async Task ConvertModule_ReadonlyStructUnsupportedRuntimeUse_ReportsBoundary(string member, string message)
     {
-        var converter = Compile("""
+        var converter = Compile($$"""
             public static class App
             {
                 private readonly struct Value { public readonly int Number; }
-                public static object Run() => new Value();
+                {{member}}
             }
             """);
 
         var error = await Assert.ThrowsExactlyAsync<OperationTransformationException>(converter.Convert);
 
-        StringAssert.Contains(error.Message, "requires an independent CLR object identity", StringComparison.Ordinal);
+        StringAssert.Contains(error.Message, message, StringComparison.Ordinal);
     }
 
     private static AstConverter Compile(string source)

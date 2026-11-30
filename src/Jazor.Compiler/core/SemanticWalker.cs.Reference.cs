@@ -393,7 +393,7 @@ public partial class SemanticWalker
 
 		// These shapes erase to existing values or module members; there is no declaration
 		// whose constructor could act as a public token.
-		if (typeSymbol.IsTupleType || typeSymbol.IsAnonymousType ||
+		if (IsLoweredReadonlyStruct(typeSymbol) || typeSymbol.IsTupleType || typeSymbol.IsAnonymousType ||
 			typeSymbol.TypeKind is TypeKind.Interface or TypeKind.Enum ||
 			typeSymbol.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T ||
 			typeSymbol is INamedTypeSymbol erasedUnion && Util.IsHostErasedUnionType(erasedUnion) ||
