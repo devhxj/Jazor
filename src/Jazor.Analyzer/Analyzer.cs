@@ -280,11 +280,8 @@ public partial class Analyzer : DiagnosticAnalyzer
 		CheckTypeParameterConstraints(ctx.ReportDiagnostic, symbol.TypeParameters);
 	}
 
-	private static bool IsOwnedRecordStaticMember(OperationAnalysisContext context, ISymbol member)
+	private static bool IsOwnedRecordModuleMember(OperationAnalysisContext context, ISymbol member)
 	{
-		if (!StructuralRecordSupport.IsModuleLocalRecordStaticMember(member))
-			return false;
-
 		var owner = member.ContainingType.ContainingType;
 		for (var current = context.ContainingSymbol.ContainingType; current is not null; current = current.ContainingType)
 			if (SymbolEqualityComparer.Default.Equals(current.OriginalDefinition, owner.OriginalDefinition))
@@ -805,8 +802,11 @@ public partial class Analyzer : DiagnosticAnalyzer
 					CheckTypeArguments(ctx.ReportDiagnostic, invocation.TargetMethod.TypeArguments, invocation.Syntax.GetLocation());
 
 					var key = invocation.TargetMethod.OriginalDefinition.ToDisplayString(Format.NameFormat);
+					if (StructuralRecordSupport.IsModuleLocalRecordInstanceHelper(invocation.TargetMethod) &&
+						IsOwnedRecordModuleMember(ctx, invocation.TargetMethod))
+						return;
 					if (Util.IsObjectLiteralAddInitializer(invocation) || ReportErasedRecordInstanceMethod(ctx) ||
-						IsOwnedRecordStaticMember(ctx, invocation.TargetMethod))
+						(StructuralRecordSupport.IsModuleLocalRecordStaticMember(invocation.TargetMethod) && IsOwnedRecordModuleMember(ctx, invocation.TargetMethod)))
 						return;
 
 					if (!Util.IsECMAScriptRecordProxyMember(
@@ -869,7 +869,7 @@ public partial class Analyzer : DiagnosticAnalyzer
                     CheckType(ctx.ReportDiagnostic, operation.Field.ContainingType, operation.Syntax.GetLocation());
                     CheckType(ctx.ReportDiagnostic, operation.Field.Type, operation.Syntax.GetLocation());
 					if (StructuralRecordSupport.IsRecordConstant(operation.Field) ||
-						IsOwnedRecordStaticMember(ctx, operation.Field))
+						(StructuralRecordSupport.IsModuleLocalRecordStaticMember(operation.Field) && IsOwnedRecordModuleMember(ctx, operation.Field)))
 						return;
 					if (!Util.IsECMAScriptRecordProxyMember(
 							operation.Field,
@@ -912,6 +912,12 @@ public partial class Analyzer : DiagnosticAnalyzer
 						return;
 					}
 
+					if (operation.Property.GetMethod is { } getter &&
+						StructuralRecordSupport.IsModuleLocalRecordInstanceHelper(getter) &&
+						IsOwnedRecordModuleMember(ctx, getter) &&
+						operation.Parent is not IMemberInitializerOperation)
+						return;
+
 					if (StructuralRecordSupport.IsNonStructuralRecordRuntimeMember(
 						operation.Property,
 						hostType))
@@ -948,7 +954,11 @@ public partial class Analyzer : DiagnosticAnalyzer
 					var key = operation.Method.OriginalDefinition.ToDisplayString(Format.NameFormat);
                     CheckType(ctx.ReportDiagnostic, operation.Method.ContainingType, operation.Syntax.GetLocation());
 					CheckTypeArguments(ctx.ReportDiagnostic, operation.Method.TypeArguments, operation.Syntax.GetLocation());
-					if (ReportErasedRecordInstanceMethod(ctx) || IsOwnedRecordStaticMember(ctx, operation.Method))
+					if (StructuralRecordSupport.IsModuleLocalRecordInstanceHelper(operation.Method) &&
+						IsOwnedRecordModuleMember(ctx, operation.Method) &&
+						operation.Parent?.Parent is not IEventAssignmentOperation)
+						return;
+					if (ReportErasedRecordInstanceMethod(ctx) || (StructuralRecordSupport.IsModuleLocalRecordStaticMember(operation.Method) && IsOwnedRecordModuleMember(ctx, operation.Method)))
 						return;
 					if (!Util.IsECMAScriptRecordProxyMember(
 							operation.Method,

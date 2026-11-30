@@ -42,6 +42,21 @@ public static class StructuralRecordSupport
 				reference.GetSyntax() is PropertyDeclarationSyntax { Initializer: not null }) == true));
 	}
 
+	internal static bool IsModuleLocalRecordInstanceHelper(ISymbol symbol)
+		=> symbol is IMethodSymbol { IsStatic: false, IsImplicitlyDeclared: false, IsGenericMethod: false,
+			IsExtern: false, IsOverride: false, MethodKind: MethodKind.Ordinary or MethodKind.PropertyGet,
+			ContainingType: { IsRecord: true, IsSealed: true, IsValueType: false, IsGenericType: false,
+				BaseType.SpecialType: SpecialType.System_Object, ContainingType: { IsStatic: true, ContainingType: null } } } method &&
+			(method.MethodKind == MethodKind.Ordinary ||
+			 method.AssociatedSymbol is IPropertySymbol { IsIndexer: false, SetMethod: null } property &&
+			 !IsStructuralRecordProperty(property) &&
+			 !method.ContainingType.GetMembers().OfType<IFieldSymbol>().Any(field =>
+				 SymbolEqualityComparer.Default.Equals(field.AssociatedSymbol, property))) &&
+			method.DeclaringSyntaxReferences.Any(reference => reference.GetSyntax() is
+				MethodDeclarationSyntax { Body: not null } or MethodDeclarationSyntax { ExpressionBody: not null } or
+				AccessorDeclarationSyntax { Body: not null } or AccessorDeclarationSyntax { ExpressionBody: not null } or
+				ArrowExpressionClauseSyntax);
+
 	public static bool IsStructuralRecordMember(ISymbol? symbol)
 		=> symbol switch
 		{

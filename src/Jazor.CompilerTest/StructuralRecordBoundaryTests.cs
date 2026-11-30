@@ -211,8 +211,56 @@ public sealed class StructuralRecordBoundaryTests
     }
 
     [TestMethod]
-    [DataRow("return new Counter(2).Read();", "new Counter(2).Read()", DisplayName = "Call on a new record")]
-    [DataRow("System.Func<int> read = row.Read; return read();", "row.Read", DisplayName = "Bound method group")]
+    public async Task Convert_RecordInstanceHelpers_BindReceiverAndPreserveEvaluation()
+    {
+        var converter = CreateConverter("""
+            private static int trace;
+            public sealed record Counter(int Value)
+            {
+                public int Twice => this.Value * 2;
+                public int Computed { get { trace = trace * 10 + 4; return Twice + Value; } }
+                public int Read(int add) { trace = trace * 10 + 3; return Computed + add; }
+                public int NoReceiver() => 9;
+            }
+            private static Counter Make(int digit, int value)
+            {
+                trace = trace * 10 + digit;
+                return new Counter(value);
+            }
+            private static int Argument() { trace = trace * 10 + 2; return 7; }
+            public static Counter Data() => new Counter(11);
+            public static int Direct() => Make(1, 5).Read(Argument());
+            public static System.Func<int, int> Bind() => Make(5, 7).Read;
+            public static int? Maybe(Counter? row) => row?.Computed;
+            public static int? MaybeCall(Counter? row) => row?.Read(Argument());
+            public static int NullCall(Counter row) => row.NoReceiver();
+            public static System.Func<int> NullBind(Counter row) => row.NoReceiver;
+            public static int Trace() => trace;
+            """);
+        var script = (await converter.Convert())!.ToKnRECMAScript();
+        await RunScriptAsync(script, """
+            import * as module from './app.mjs';
+            import assert from 'node:assert/strict';
+            globalThis.__jazorTest('record instance helpers', () => {
+                assert.equal(module.Direct(), 22);
+                assert.equal(module.Trace(), 1234);
+                const read = module.Bind();
+                assert.equal(module.Trace(), 12345);
+                assert.equal(module.Maybe(null), null);
+                assert.equal(module.MaybeCall(null), null);
+                assert.equal(module.Trace(), 12345);
+                assert.equal(read(2), 23);
+                assert.equal(module.Trace(), 1234534);
+                assert.equal(module.Maybe({ Value: 5 }), 15);
+                assert.equal(module.Trace(), 12345344);
+                assert.throws(() => module.NullCall(null), TypeError);
+                assert.throws(() => module.NullBind(null), TypeError);
+                assert.deepEqual(module.Data(), { Value: 11 });
+            });
+            """);
+    }
+
+    [TestMethod]
     [DataRow("return ((IReader)row).Read();", "((IReader)row).Read()", DisplayName = "Call through an interface cast")]
     [DataRow("System.Func<int> read = ((IReader)row).Read; return read();", "((IReader)row).Read", DisplayName = "Interface method group")]
     [DataRow("return ((IReader)row)?.Read() ?? 0;", ".Read()", DisplayName = "Conditional interface call")]

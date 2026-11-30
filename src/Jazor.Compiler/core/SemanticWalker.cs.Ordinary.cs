@@ -788,8 +788,8 @@ public partial class SemanticWalker
 			(EventLowering.IsEventReference(operation.Operation) ||
 			 operation.WhenNotNull is IEventReferenceOperation ||
 			 operation.WhenNotNull is IPropertyReferenceOperation property &&
-				(IsCurrentModuleRuntimeIndexer(property.Property) || TryBuildSourceExtensionCallee(property.Property.GetMethod!) is not null) ||
-			 operation.WhenNotNull is IInvocationOperation invocation && TryBuildSourceExtensionCallee(invocation.TargetMethod) is not null)
+				(IsCurrentModuleRuntimeIndexer(property.Property) || TryBuildSourceExtensionCallee(property.Property.GetMethod!) is not null || TryGetRecordInstanceHelper(property.Property.GetMethod!, out _)) ||
+			 operation.WhenNotNull is IInvocationOperation invocation && (TryBuildSourceExtensionCallee(invocation.TargetMethod) is not null || TryGetRecordInstanceHelper(invocation.TargetMethod, out _)))
 			? Null : Undefined;
 		var guarded = new ConditionalExpression(isNullish, missing, whenNotNull);
 		expression = new SequenceExpression(NodeList.From<Expression>(assign, guarded));
@@ -809,6 +809,7 @@ public partial class SemanticWalker
 			case IPropertyReferenceOperation property:
 				var getter = property.Property.GetMethod!;
 				if (IsCurrentModuleRuntimeIndexer(property.Property) || TryBuildSourceExtensionCallee(getter) is not null ||
+					TryGetRecordInstanceHelper(getter, out _) ||
 					Util.HasRequiredRead(property.Property) || TryGetEcmascriptInlineTemplate(getter, out _) ||
 					TryGetWhiteListValue(_whiteListCompiles, getter, out _, out _) ||
 					(TryGetWhiteListValue(WhiteList.Members, getter, out _, out var entry) &&

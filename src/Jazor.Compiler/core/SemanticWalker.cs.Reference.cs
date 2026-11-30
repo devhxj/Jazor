@@ -2393,6 +2393,9 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 
 		RejectUnboundRangeIndexer(operation);
 
+		if (instance is not null && TryGetRecordInstanceHelper(operation.Property.GetMethod!, out var getterHelper))
+			return WithOriginIfMissing(BuildRecordInstanceHelperCall(getterHelper, instance, []), operation);
+
 		if (string.IsNullOrEmpty(alias) && IsStructuralMember(operation.Property))
 		{
 			alias = GetCurrentModuleDeclaredOrConfigName(operation.Property);
@@ -2519,6 +2522,24 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 
 		if (Host?.RewriteMethodReferencePreorder(operation, argument) is Expression preorderHostExpression)
 			return WithOriginIfMissing(preorderHostExpression, operation);
+
+		if (operation.Instance is not null && TryGetRecordInstanceHelper(operation.Method, out var recordMethod))
+		{
+			var receiver = Translate<Expression>(operation.Instance, argument);
+			// Binding evaluates the receiver at delegate creation. Dereference it here
+			// as a CLR method group does even if the delegate is never invoked.
+			var target = new Identifier("__jz_recordReceiver");
+			var requireReceiver = new IfStatement(
+				new NonLogicalBinaryExpression(Operator.Equality, target, Null),
+				new ThrowStatement(new NewExpression(new Identifier("TypeError"),
+					NodeList.From<Expression>(CreateStringLiteral("Record receiver is null.")))), null);
+			var bind = new CallExpression(new MemberExpression(recordMethod, new Identifier("bind"), false, false),
+				NodeList.From<Expression>(target), optional: false);
+			var capture = new ArrowFunctionExpression(NodeList.From<Node>(target),
+				new FunctionBody(NodeList.From<Statement>(requireReceiver, new ReturnStatement(bind)), strict: true),
+				expression: false, async: false);
+			return WithOriginIfMissing(new CallExpression(capture, NodeList.From(receiver), optional: false), operation);
+		}
 
 		RejectErasedRecordInstanceMethod(operation);
 		var runtimeHostType = GetRuntimeMemberHostType(operation, operation.Method, operation.Instance?.Type);
@@ -2715,6 +2736,26 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 		// Roslyn's bound method-reference operation is authoritative: a reduced extension method
 		// carries its captured receiver in Instance, whereas an explicit static method group does not.
 		return operation.Instance;
+	}
+
+	private bool TryGetRecordInstanceHelper(IMethodSymbol method, out Identifier helper)
+	{
+		if (StructuralRecordSupport.IsModuleLocalRecordInstanceHelper(method) &&
+			TryGetCurrentModuleDeclaredName(method, out var name))
+		{
+			helper = new Identifier(name);
+			return true;
+		}
+
+		helper = null!;
+		return false;
+	}
+
+	private static CallExpression BuildRecordInstanceHelperCall(Identifier helper, Expression receiver, List<Expression> arguments)
+	{
+		arguments.Insert(0, receiver);
+		return new CallExpression(new MemberExpression(helper, new Identifier("call"), false, false),
+			NodeList.From(arguments), optional: false);
 	}
 
 	private Expression BuildStaticMethodReferenceCallee(
@@ -3106,11 +3147,15 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 
 		// CLR mappings own supported member semantics. Compiler intrinsics are only a fallback for
 		// members without Compile/Alias/Inline/Import mappings.
-		if (invocationOperation is not null)
-			RejectErasedRecordInstanceMethod(invocationOperation);
 		var mapperExpr = GetWhiteListExpression(targetMethod, argument, arguments, instance, out var alias, ownerOperation);
 		if (mapperExpr is not null)
 			return mapperExpr;
+
+		if (instance is not null && TryGetRecordInstanceHelper(targetMethod, out var recordMethod))
+			return BuildRecordInstanceHelperCall(recordMethod, instance, arguments);
+
+		if (invocationOperation is not null)
+			RejectErasedRecordInstanceMethod(invocationOperation);
 
 		if (allowIntrinsic &&
 			invocationOperation is not null &&

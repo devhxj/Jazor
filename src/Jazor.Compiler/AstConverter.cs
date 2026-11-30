@@ -144,7 +144,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         // Host overrides can deliberately omit instance fields projected to state/DI. Only
         // merge newly owned source types; merging ordinary root fields changes that protocol.
         foreach (var pair in _moduleNamePlan.DeclaredNames)
-            if (StructuralRecordSupport.IsModuleLocalRecordStaticMember(pair.Key) ||
+            if (IsRecordModuleHelper(pair.Key) ||
                 pair.Key is INamedTypeSymbol type && _moduleNamePlan.SourceTypes.Contains(type, SymbolEqualityComparer.Default))
                 names[pair.Key] = pair.Value;
         return names;
@@ -701,6 +701,18 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         }
         if (body is null)
             throw new NotSupportedException($"Jazor cannot convert method {symbol.Name}: no function body could be generated from its operation.");
+
+        if (StructuralRecordSupport.IsModuleLocalRecordInstanceHelper(symbol))
+        {
+            // .call evaluates all C# arguments before the receiver is dereferenced.
+            // Even an instance body that does not touch this must throw on a null receiver.
+            var guard = new IfStatement(
+                new NonLogicalBinaryExpression(Operator.Equality, new ThisExpression(), new NullLiteral("null")),
+                new ThrowStatement(new NewExpression(new Identifier("TypeError"),
+                    NodeList.From<Expression>(JavaScriptAstFactory.CreateStringLiteral("Record receiver is null.")))),
+                null);
+            body = new FunctionBody(NodeList.From<Statement>(new[] { guard }.Cast<Statement>().Concat(body.Body)), strict: true);
+        }
 
         if (refParas.Count > 0)
             body = RefOutReturnProtocol.Apply(body, refParas, hasReturn);
@@ -2651,7 +2663,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             .EnumerateModuleTypes(classSymbol)
             .SelectMany(EnumerateExtensionAwareMembers)
             .SelectMany(static member => member is INamedTypeSymbol { IsRecord: true } record
-                ? new[] { member }.Concat(record.GetMembers().Where(StructuralRecordSupport.IsModuleLocalRecordStaticMember))
+                ? new[] { member }.Concat(record.GetMembers().Where(IsRecordModuleHelper))
                 : new[] { member });
 
     private static IEnumerable<ISymbol> EnumerateExtensionAwareMembers(INamedTypeSymbol type)
@@ -3147,7 +3159,11 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
     private bool ShouldBePrivate(Accessibility accessibility)
         => accessibility != Accessibility.Public && accessibility != Accessibility.Internal;
 
+    private static bool IsRecordModuleHelper(ISymbol symbol) =>
+        StructuralRecordSupport.IsModuleLocalRecordStaticMember(symbol) ||
+        StructuralRecordSupport.IsModuleLocalRecordInstanceHelper(symbol);
+
     private bool ShouldExportModuleMember(ISymbol symbol)
-        => !StructuralRecordSupport.IsModuleLocalRecordStaticMember(symbol) &&
+        => !IsRecordModuleHelper(symbol) &&
             _modulePolicy.ShouldExportModuleMember(_classSymbol, symbol);
 }
