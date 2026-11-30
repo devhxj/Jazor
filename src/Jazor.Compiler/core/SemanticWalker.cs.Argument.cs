@@ -90,6 +90,12 @@ public partial class SemanticWalker
             return new LoweredBoundArgument(operation, CreateUndefined(), null);
         }
 
+        // The handler's compiler-generated out bool has a synthetic local writeback target.
+        if (operation.Value is IInterpolatedStringHandlerArgumentPlaceholderOperation
+            { PlaceholderKind: InterpolatedStringArgumentPlaceholderKind.TrailingValidityArgument } validity &&
+            _handlerBody is { Validity: { } result } handler && BelongsToHandler(validity, handler.Operation))
+            return new LoweredBoundArgument(operation, CreateUndefined(), result);
+
         // The caller writes each ref/out result back after the invocation.
         var target = UnwrapImplicitConversions(operation.Value);
         RejectImportedFieldWrite(target, argument);

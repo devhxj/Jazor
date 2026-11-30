@@ -34,7 +34,8 @@ internal enum LoweringSiteKind
     TupleBinaryOperandCache,
     BoundArgumentTemp,
     InterpolationValue,
-    SwitchDispatch
+    SwitchDispatch,
+    InterpolatedHandler
 }
 
 /// <summary>
@@ -72,6 +73,7 @@ internal readonly record struct LoweringSite(LoweringSiteKind Kind, string Slot 
             LoweringSiteKind.BoundArgumentTemp => "arg",
             LoweringSiteKind.InterpolationValue => "interp",
             LoweringSiteKind.SwitchDispatch => "swdispatch",
+            LoweringSiteKind.InterpolatedHandler => "handler",
             _ => "temp"
         };
 
@@ -146,6 +148,9 @@ internal readonly record struct LoweringSite(LoweringSiteKind Kind, string Slot 
             LoweringSiteKind.BoundArgumentTemp,
             parameterOrdinal.ToString(System.Globalization.CultureInfo.InvariantCulture) + "-" +
             sourceIndex.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
+    public static LoweringSite InterpolatedHandler(string slot)
+        => new(LoweringSiteKind.InterpolatedHandler, slot);
 
     public static LoweringSite SwitchDispatch(string slot)
         => new(LoweringSiteKind.SwitchDispatch, slot);

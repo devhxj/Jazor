@@ -1,0 +1,188 @@
+using System.Runtime.Loader;
+using System.Text.Json;
+using Jazor.Compiler;
+using Jazor.ComplierTest;
+using Jazor.NodeHost;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+
+namespace Jazor.CompilerTest;
+
+[TestClass]
+public sealed class AstConverterInterpolatedHandlerTests
+{
+    [TestMethod]
+    public async Task Convert_ClassHandler_MatchesClrConstructorAppendAndCallOrder()
+    {
+        var compilation = Compile("""
+            static string trace = "";
+            static int Mark(int value) { trace += $"({value})"; return value; }
+            static Sink GetSink(int id) { Mark(7); return new Sink(id); }
+
+            public sealed class Sink
+            {
+                public int Id { get; }
+                public Sink(int id) { Id = id; }
+
+                public void Write(int mode, [InterpolatedStringHandlerArgument("", nameof(mode))] Handler handler, int end)
+                {
+                    trace += $"W{Id}{mode}{end}";
+                }
+            }
+
+            [InterpolatedStringHandler]
+            public sealed class Handler
+            {
+                private int mode;
+                public Handler(int literalLength, int formattedCount, Sink sink, int mode, out bool enabled)
+                {
+                    trace += $"C{literalLength}{formattedCount}{sink.Id}{mode}";
+                    enabled = mode != 0;
+                    this.mode = mode;
+                }
+
+                public bool AppendLiteral(string value)
+                {
+                    trace += value;
+                    return mode != 1;
+                }
+
+                public bool AppendFormatted<T>(T value, int alignment = 0, string format = "")
+                {
+                    trace += $"F{alignment}{format}";
+                    return mode != 2;
+                }
+            }
+
+            [InterpolatedStringHandler]
+            public sealed class VoidHandler
+            {
+                public VoidHandler(int literalLength, int formattedCount) { trace += $"V{literalLength}{formattedCount}"; }
+                public void AppendLiteral(string value) { trace += value; }
+                public void AppendFormatted<T>(T value) { trace += "F"; }
+            }
+
+            private static void WriteVoid(VoidHandler handler) { trace += "W"; }
+
+            public static string Run(int mode)
+            {
+                trace = "";
+                GetSink(6).Write(mode: Mark(mode), handler: $"a{Mark(4),5:X}" + $"b{Mark(5)}", end: Mark(9));
+                return trace;
+            }
+
+            public static string RunNamed()
+            {
+                trace = "";
+                GetSink(6).Write(end: Mark(9), mode: Mark(3), handler: $"a{Mark(4),5:X}");
+                return trace;
+            }
+
+            public static string RunVoid()
+            {
+                trace = "";
+                WriteVoid($"a{Mark(4)}" + $"b{Mark(5)}");
+                return trace;
+            }
+
+            public static string RunOrdinary(int value) => $"ordinary {value}";
+            """);
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.IsTrue(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        image.Position = 0;
+        var context = new AssemblyLoadContext("interpolated-handler", isCollectible: true);
+        try
+        {
+            var type = context.LoadFromStream(image).GetType("Fixture")!;
+            var cases = new[] { ("Run", (int?)0), ("Run", 1), ("Run", 2), ("Run", 3), ("RunNamed", null), ("RunVoid", null), ("RunOrdinary", 55) };
+            var assertions = new List<string>();
+            foreach (var (name, value) in cases)
+            {
+                var expected = (string)type.GetMethod(name)!.Invoke(null, value is int n ? [n] : null)!;
+                assertions.Add(FormattableString.Invariant($"assert.equal({name}({value}), {JsonSerializer.Serialize(expected)});"));
+            }
+
+            var script = (await Convert(compilation))!.ToKnRECMAScript();
+            Assert.AreEqual(script, (await Convert(compilation))!.ToKnRECMAScript());
+            var root = Path.Combine(RepositoryTemp.Root, "interpolated-handler-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                await File.WriteAllTextAsync(Path.Combine(root, "app.mjs"), script);
+                var testPath = Path.Combine(root, "test.mjs");
+                await File.WriteAllTextAsync(testPath, """
+                    import { Run, RunNamed, RunVoid, RunOrdinary } from './app.mjs';
+                    import assert from 'node:assert/strict';
+                    globalThis.__jazorTest('CLR interpolated string handlers', () => {
+                    """ + Environment.NewLine + string.Join(Environment.NewLine, assertions) + Environment.NewLine + "});");
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                await NodeModuleRunner.RunAsync(root, testPath, cancellationToken: timeout.Token);
+            }
+            finally
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+        finally
+        {
+            context.Unload();
+        }
+    }
+
+    [TestMethod]
+    public async Task Convert_ExternalStructHandler_ReportsTheAuthoredInterpolation()
+    {
+        var compilation = Compile("""
+            static void Write(ExternalHandler handler) { }
+            public static void Run(int value) => Write($"{value}");
+            """, """
+            [InterpolatedStringHandler]
+            public struct ExternalHandler
+            {
+                public ExternalHandler(int literalLength, int formattedCount) { }
+                public void AppendFormatted(int value) { }
+            }
+            """);
+        var failure = await Assert.ThrowsExactlyAsync<OperationTransformationException>(() => Convert(compilation));
+        Assert.Contains("class declared in the same Jazor module", failure.Message);
+        var location = failure.SourceLocation;
+        Assert.AreEqual("interpolated-handler.cs", location.SourceTree!.FilePath);
+        Assert.AreEqual("$\"{value}\"", location.SourceTree.GetText().ToString(location.SourceSpan));
+    }
+
+    [TestMethod]
+    public async Task Convert_NestedStructHandler_ReportsTheAuthoredDeclaration()
+    {
+        var compilation = Compile("""
+            [InterpolatedStringHandler]
+            public struct Handler
+            {
+                public Handler(int literalLength, int formattedCount) { }
+                public void AppendFormatted(int value) { }
+            }
+            static void Write(Handler handler) { }
+            public static void Run(int value) => Write($"{value}");
+            """);
+        var failure = await Assert.ThrowsExactlyAsync<SymbolTransformationException>(() => Convert(compilation));
+        Assert.Contains("must be a class", failure.Message);
+        var location = failure.SourceLocation;
+        Assert.AreEqual("interpolated-handler.cs", location.SourceTree!.FilePath);
+        Assert.AreEqual("Handler", location.SourceTree.GetText().ToString(location.SourceSpan));
+    }
+
+    private static CSharpCompilation Compile(string body, string additionalTypes = "")
+    {
+        var tree = CSharpSyntaxTree.ParseText($"using System.Runtime.CompilerServices; public static class Fixture {{ {body} }} {additionalTypes}",
+            TestMetadataReferences.PreviewParseOptions, "interpolated-handler.cs");
+        var compilation = CSharpCompilation.Create("InterpolatedHandler", [tree], TestMetadataReferences.Net11,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var errors = compilation.GetDiagnostics().Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ToArray();
+        Assert.IsEmpty(errors, string.Join(Environment.NewLine, errors.Select(error => error.ToString())));
+        return compilation;
+    }
+
+    private static Task<Acornima.Ast.Module?> Convert(CSharpCompilation compilation)
+        => new AstConverter(compilation.GetTypeByMetadataName("Fixture")!,
+            compilation.GetSemanticModel(compilation.SyntaxTrees.Single())).Convert();
+}

@@ -2853,6 +2853,10 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 		if (operation.ReferenceKind == InstanceReferenceKind.ContainingTypeInstance)
 			return new ThisExpression();
 
+		if (operation.ReferenceKind == InstanceReferenceKind.InterpolatedStringHandler &&
+			_handlerBody is { } handler && BelongsToHandler(operation, handler.Operation))
+			return handler.Instance;
+
 		return null;
 	}
 
@@ -2882,8 +2886,28 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 		if (Host?.RewriteInvocationPreorder(operation, argument) is Expression preorderHostExpression)
 			return WithOriginIfMissing(preorderHostExpression, operation);
 
+		var dependencies = CreateHandlerDependencies(operation, argument);
+		if (dependencies is null)
+			return LowerInvocation(operation, argument, null);
+
+		var previous = _handlerDependencies;
+		_handlerDependencies = dependencies;
+		try
+		{
+			return LowerInvocation(operation, argument, dependencies);
+		}
+		finally
+		{
+			_handlerDependencies = previous;
+		}
+	}
+
+	private Node LowerInvocation(IInvocationOperation operation, SenseArgument argument, HandlerDependencies? dependencies)
+	{
 		// 处理方法调用的实例对象
 		var instance = Translate<Expression>(operation.Instance, argument, null);
+		if (instance is not null && dependencies?.Receiver is { } receiver)
+			instance = new AssignmentExpression(Operator.Assignment, receiver, instance);
 		var runtimeHostType = GetRuntimeMemberHostType(operation, operation.TargetMethod, operation.Instance?.Type);
 		var refParas = new List<Expression?>();
 		var hasReturn = !operation.TargetMethod.ReturnsVoid;
@@ -2908,7 +2932,7 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 					? argument.With(Sense.OutParameter)
 					: argument;
 				var hostArgument = LowerOmittedHostArgument(arg) ?? Host?.RewriteInvocationArgumentPreorder(operation, arg, index, argContext);
-				loweredArguments.Add(LowerBoundArgument(operation, arg, argument, hostArgument));
+				loweredArguments.Add(CaptureHandlerArgument(dependencies, index, LowerBoundArgument(operation, arg, argument, hostArgument)));
 			}
 
 			var orderedArguments = CanonicalizeBoundArguments(operation, loweredArguments, argument);
@@ -2944,7 +2968,7 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 
 				if ((LowerOmittedHostArgument(arg) ?? Host?.RewriteInvocationArgumentPreorder(operation, arg, index, argContext)) is Expression hostArgument)
 				{
-					var hostLoweredArgument = LowerBoundArgument(operation, arg, argument, hostArgument);
+					var hostLoweredArgument = CaptureHandlerArgument(dependencies, index, LowerBoundArgument(operation, arg, argument, hostArgument));
 					if (arg.Parameter!.RefKind is RefKind.Out or RefKind.Ref)
 						refParas.Add(hostLoweredArgument.WriteBackTarget);
 					arguments.Add(hostLoweredArgument.Value);
@@ -2954,7 +2978,7 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 				if (TryExpandEcmascriptParamsArgument(operation.TargetMethod, arg, argContext, arguments))
 					continue;
 
-				var loweredArgument = LowerBoundArgument(operation, arg, argument);
+				var loweredArgument = CaptureHandlerArgument(dependencies, index, LowerBoundArgument(operation, arg, argument));
 				// ref 引用 或 out 变量引用，记住回写位置。
 				if (arg.Parameter!.RefKind is RefKind.Out or RefKind.Ref)
 					refParas.Add(loweredArgument.WriteBackTarget);

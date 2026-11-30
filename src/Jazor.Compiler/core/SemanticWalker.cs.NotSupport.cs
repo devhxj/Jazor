@@ -269,21 +269,6 @@ public partial class SemanticWalker
 		=> HandleTransformationFailure<Node>(operation, "ReDim clause operations are not supported in JavaScript conversion.");
 
 	/// <summary>
-	/// 处理插值字符串处理器创建操作
-	/// C# 示例：
-	/// public void WriteInterpolated([InterpolatedStringHandler] ref CustomHandler handler) { ... }
-	/// WriteInterpolated($"Hello {name}!"); // 触发处理器创建
-	/// 转换结果：不支持
-	/// 原因：插值字符串处理器的自定义 AppendLiteral/AppendFormatted 调用链无法在 JavaScript 端重现
-	/// 替代方案：在 JavaScript 中使用模板字符串：`Hello ${name}!`
-	/// </summary>
-	/// <param name="operation">当前访问的operation</param>
-	/// <param name="argument">用于存放当前operation内部需要的全局变量定义</param>
-	/// <returns>Acornima的ESTree的Node</returns>
-	public override Node? VisitInterpolatedStringHandlerCreation(IInterpolatedStringHandlerCreationOperation operation, SenseArgument argument)
-		=> HandleTransformationFailure<Node>(operation, "Interpolated string handler creation operations are not supported in JavaScript conversion.");
-
-	/// <summary>
 	/// 处理多个插值字符串转换到自定义 handler 时产生的拼接操作。
 	/// 该 operation 是 handler conversion 协议的一部分，不能按普通字符串拼接处理。
 	/// </summary>
@@ -306,19 +291,6 @@ public partial class SemanticWalker
 	/// <returns>Acornima的ESTree的Node</returns>
 	public override Node? VisitInterpolatedStringAppend(IInterpolatedStringAppendOperation operation, SenseArgument argument)
 		=> HandleTransformationFailure<Node>(operation, "Interpolated string append operations are not supported in JavaScript conversion.");
-
-	/// <summary>
-	/// 处理插值字符串处理器参数占位符操作
-	/// C# 示例：
-	/// 插值字符串处理器中的参数占位符（编译器内部）
-	/// 转换结果：不支持
-	/// 原因：插值字符串处理器参数占位符是编译器内部操作，无法转换
-	/// </summary>
-	/// <param name="operation">当前访问的operation</param>
-	/// <param name="argument">用于存放当前operation内部需要的全局变量定义</param>
-	/// <returns>Acornima的ESTree的Node</returns>
-	public override Node? VisitInterpolatedStringHandlerArgumentPlaceholder(IInterpolatedStringHandlerArgumentPlaceholderOperation operation, SenseArgument argument)
-		=> HandleTransformationFailure<Node>(operation, "Interpolated string handler argument placeholder operations are not supported in JavaScript conversion.");
 
 	/// <summary>
 	/// 处理集合表达式元素占位符操作
