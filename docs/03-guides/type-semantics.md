@@ -15,12 +15,14 @@
 
 从另一个生成模块读取公开静态字段时，每次读取都能看到声明模块最近写入的值。导入的字段绑定只读。需要更新时，在声明模块提供可写静态属性或方法，例如让消费者调用 `Counter.Add(2)`。直接赋值、复合赋值、递增递减、解构写入，以及把字段作为 `ref` 或 `out` 实参传递，都会在字段引用处收到诊断。
 
-## class 与 record
+## class、struct 与 record
 
 | 声明 | 运行时表示与边界 |
 | --- | --- |
 | 普通源码 class | 保留受支持的构造、字段初始化、实例成员和原型分派 |
 | 数据 record | 创建为结构化对象，`with` 使用对象复制；使用位置参数或受支持的属性初始化 |
+| 普通源码 struct | 模块内的 readonly 标量字段和只读自动属性支持按值使用、零初始化和绑定的实例解构 |
+| readonly ref struct | 标量不可变状态使用相同值表示，Roslyn 继续检查逃逸，byref 字段和持久引用位置仍受限 |
 | readonly record struct | 使用已支持的结构化表示；不保留完整 CLR runtime identity |
 | 可变 record struct | 缺少隐式值复制协议，明确拒绝 |
 | 带可执行自定义构造函数的 record | 明确拒绝丢弃构造行为；改用位置参数数据初始化，或使用 class 承载行为 |
@@ -39,11 +41,9 @@ var options = new JsOptions("release");
 
 需要 Vue 深层响应式跟踪的数据仍可保留可写属性。这不扩展为任意 CLR 结构体复制或 record 构造协议。
 
-结构化 record 的位置属性和自动属性可以读写。带访问器方法体的属性（例如 `get => ++field` 或 `set => field = value * 2`）需要执行 C# 代码，编译器会在使用处报告该属性。对象初始化器、`with` 和位置解构同样遵循这条边界，即使赋值为 `null` 或解构到弃元。可以把派生值的计算移到接收 record 的辅助方法中；需要在每次读写时执行逻辑时，使用普通源码 class。
+结构化 record 的位置属性和自动属性可以读写。模块根直接包含的非泛型 record class 可使用非虚实例方法、绑定方法组、无合成 backing field 的只读计算 getter，以及直接赋值用的自定义 setter。实例仍是对象字面量。接口或虚分派、事件订阅、合成 backing field 和通过模式、对象初始化器或 `with` 执行自定义访问器仍受限。
 
-结构化 record 生成 JavaScript 对象字面量。对于声明在 record 上的普通实例方法 `Read`，调用 `row.Read()`、取得方法组 `row.Read` 或用它订阅事件都会在使用处报告诊断。写成 `((IReader)row).Read()` 同样需要执行 record 的方法体。可以将计算放在模块中的静态方法或扩展方法，例如 `public static int Read(this Row row) => row.Value + 1;`。需要通过接口分派实例行为时，使用普通源码 class。
-
-源码 record class 和 record struct 可以声明 `const`。例如 `Limits.Step` 会直接使用编译期常量值，读取时不会触发类型的静态构造函数。引用程序集中的 record class 常量也可这样使用。需要共享的可变字段、`static readonly` 字段、静态属性或递归静态方法时，把它们放在生成模块中，供各调用方使用。
+上述模块内非泛型 record 也可以使用静态辅助方法、方法组和零初始化字段。需要从另一模块调用时，由拥有状态的模块导出包装方法。record 上的静态构造器、字段初始化器和静态属性仍受限。record class 和 record struct 的 `const` 读用编译期值，包括引用程序集中的 record class 常量。
 
 源码 positional record class 的 `==`、`!=` 和强类型 `Equals` 在比较双方静态可知为同一确切类型时按位置属性比较。支持 sealed record 的值与空值，以及同一类型的直接 `new`。位置属性必须为布尔、字符、字符串、整数、浮点或枚举，且没有可选默认值、自定义相等性、额外实例字段或 record 基类。其他比较形式和 `GetHashCode` 在使用处报错。这也适用于接收 record 的比较器方法组，以及可空 record struct 的默认比较。判断空值用 `row is null`，判断两个 record class 是否为同一实例用 `object.ReferenceEquals(a, b)`。比较内容时显式比较所需字段。对于字典和集合，选用能标识该数据的标量键，例如 `row.Id`。单独的哈希值可能碰撞，不能充当唯一键。
 
@@ -53,13 +53,15 @@ var options = new JsOptions("release");
 
 在同一生成模块内，源码抽象类可以声明实例方法和属性。通过基类变量调用方法、绑定方法组或读写属性时，执行具体派生类的重写。重写沿用基类成员的 JavaScript 名称。如果基类使用了 `[ECMAScriptName]`，派生类可以省略该标注。直接在 C# 中构造抽象类会收到 Roslyn 的 `CS0144` 诊断。
 
+构造链、引用参数和跨模块继承见[受限的 C# 写法](../04-roadmap/csharp-syntax-gap-audit.md)。相关回归见[源码 struct](../../src/Jazor.CompilerTest/ReadonlySourceStructTests.cs)与[结构化 record](../../src/Jazor.CompilerTest/StructuralRecordBoundaryTests.cs)。
+
 ## 事件处理程序的参数和返回值
 
 普通源码类的字段式实例事件支持传值参数和返回值。一次触发会按订阅顺序调用当时的处理程序，并返回最后一个处理程序的值。处理程序在调用中取消订阅，从下一次触发起生效。
 
 直接映射为 JavaScript 函数的 `[ECMAScript]` 宿主 `extern` 方法可写成 `Changed += host.Record` 和 `Changed -= host.Record`。退订时按函数和接收者匹配，共享同一原型方法的两个对象可以分别退订。此写法也支持静态宿主方法和 ESM 具名导出。需要内联模板、固定实参或展开 `params` 的方法，请保存转发委托，例如 `Action<int> handler = value => Host.Adapt(value);`，订阅和退订时使用同一个 `handler`。
 
-可用 `Changed == null`、`default(Action) != Changed` 或值为 `null` 的常量检查订阅状态，事件接收者只求值一次。`other?.Changed` 在接收者为空时也得到 `null`。事件快照存入局部变量或传给带委托约束的泛型方法后，仍可判空。两个委托的 `==` 或 `!=` 需要按调用顺序比较每一项的方法和接收者。即使两个快照来自同一事件，编译器和分析器也会在比较表达式处报告这一限制。
+可用 `Changed == null`、`default(Action) != Changed` 或值为 `null` 的常量检查订阅状态，事件接收者只求值一次。`other?.Changed` 在接收者为空时也得到 `null`。事件快照存入局部变量或传给带委托约束的泛型方法后，仍可判空。同一具体委托类型的 `==` 和 `!=` 按调用顺序比较每一项的方法和接收者。具体类型被擦除时，仍可与编译期空值比较。
 
 如果委托有 `ref`、`out`、`in` 或 `ref readonly` 参数，多播调用需要让每个处理程序看到同一存储位置。用 `ref` 或 `ref readonly` 返回时，调用方拿到的是最后一个处理程序返回的位置。Jazor 会在事件声明处指出这两类签名的限制。需要在处理程序之间共享更新时，可以传入同一个可变对象；只需读取最后一个结果时，可使用传值返回。
 

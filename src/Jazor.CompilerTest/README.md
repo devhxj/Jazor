@@ -41,4 +41,6 @@ dotnet run --file scripts/csharp/verify-compiler-coverage.cs
 
 - [Jazor.Compiler](../Jazor.Compiler/README.md)
 - [编译器实现原则](../Jazor.Compiler/ImplementationPrinciples.md)
+- [类型语义](../../docs/03-guides/type-semantics.md)
+- [受限的 C# 写法](../../docs/04-roadmap/csharp-syntax-gap-audit.md)
 - [开发与测试](../../docs/03-guides/development-and-testing.md)
