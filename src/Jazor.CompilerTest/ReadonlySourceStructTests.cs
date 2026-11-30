@@ -9,6 +9,58 @@ namespace Jazor.ComplierTest;
 public sealed class ReadonlySourceStructTests
 {
     [TestMethod]
+    public async Task ConvertModule_ReadonlyRefStruct_PreservesDefaultsAndByValueBoundaries()
+    {
+        var converter = Compile("""
+            public static class App
+            {
+                public readonly ref struct Measurement
+                {
+                    public readonly int Value;
+                    public Measurement(int value) { Value = value; }
+                    public int Get() => Value;
+                }
+
+                private static Measurement Reset(Measurement value)
+                {
+                    value = default;
+                    return value;
+                }
+
+                public static int Run()
+                {
+                    Measurement original = new(7);
+                    Measurement copy = original;
+                    Measurement reset = Reset(copy);
+                    return original.Get() * 100 + copy.Get() * 10 + reset.Get();
+                }
+            }
+            """);
+
+        await RunOnNode(converter, 770);
+    }
+
+    [TestMethod]
+    public async Task ConvertModule_ReadonlyRefStructByRefField_ReportsDeclaration()
+    {
+        var converter = Compile("""
+            public static class App
+            {
+                public readonly ref struct Measurement
+                {
+                    public readonly ref int Value;
+                    public Measurement(ref int value) { Value = ref value; }
+                }
+            }
+            """);
+
+        var error = await Assert.ThrowsExactlyAsync<SymbolTransformationException>(converter.Convert);
+
+        StringAssert.Contains(error.Message, "by-reference storage-location protocol", StringComparison.Ordinal);
+        Assert.AreEqual("Measurement", error.SourceLocation.SourceTree!.GetText().ToString(error.SourceLocation.SourceSpan));
+    }
+
+    [TestMethod]
     public async Task ConvertModule_ReadonlyStruct_PreservesDefaultsAndByValueCalls()
     {
         var converter = Compile("""
