@@ -383,7 +383,7 @@ public partial class SemanticWalker
 		// AssignmentExpressionSyntax Roslyn used to compute DeconstructionInfo.
 		var deconstructionInfo = operation.SemanticModel!
 			.GetDeconstructionInfo((AssignmentExpressionSyntax)operation.Syntax);
-		var callsExtension = SourceTypeClosure.EnumerateDeconstructMethods(deconstructionInfo).Any(static method => method.IsExtensionMethod);
+		var callsExtension = SourceTypeClosure.EnumerateDeconstructMethods(deconstructionInfo).Any(SourceExtensionMember.IsInstanceExtension);
 		if (callsExtension)
 			ValidateExtensionDeconstructionConversions(operation.Target, deconstructionInfo);
 		var resultSlots = callsExtension && operation.Parent is not IExpressionStatementOperation
@@ -643,6 +643,14 @@ public partial class SemanticWalker
 					return;
 				}
 
+				case IArrayElementReferenceOperation arrayReference when callsExtension:
+				{
+					var left = BuildArrayElementMutationTarget(arrayReference, argument, targetEvaluations,
+						cacheForRepeatedReadWrite: true, snapshotLocals: true);
+					exprs.Add(new AssignmentExpression(Operator.Assignment, left, right));
+					return;
+				}
+
 				case IPropertyReferenceOperation propertyReference:
 				{
 					var instance = TranslateWriteOperand(propertyReference.Instance, "instance");
@@ -757,7 +765,7 @@ public partial class SemanticWalker
 			}
 			else if (valueType is INamedTypeSymbol recordType &&
 					 ShouldLowerStructurally(recordType) &&
-					 bindingInfo?.Method is { IsExtensionMethod: false } structuralDeconstructMethod)
+					 bindingInfo?.Method is { } structuralDeconstructMethod && !SourceExtensionMember.IsInstanceExtension(structuralDeconstructMethod))
 			{
 				ValidateStructuralPositionalMembers(target, recordType, structuralDeconstructMethod);
 				var isDeclarationExpressionTarget = target is IDeclarationExpressionOperation;
@@ -820,7 +828,7 @@ public partial class SemanticWalker
 			}
 			else if (bindingInfo?.Method is IMethodSymbol method)
 			{
-				if (!method.IsExtensionMethod && valueType.TypeKind == TypeKind.Struct)
+				if (!SourceExtensionMember.IsInstanceExtension(method) && valueType.TypeKind == TypeKind.Struct)
 				{
 					HandleTransformationFailure<Node>(
 						target,
@@ -898,7 +906,7 @@ public partial class SemanticWalker
 					? Translate<Expression>(valueOperation, argument)
 					: value.AstExpression!;
 				Expression call;
-				if (method.IsExtensionMethod)
+				if (SourceExtensionMember.IsInstanceExtension(method))
 					call = BuildExtensionDeconstructCall(target, method, obj, args, argument);
 				else if (TryBuildEcmascriptInlineExpression(method, obj, args, argument, out var inline))
 					call = inline!;
@@ -967,6 +975,10 @@ public partial class SemanticWalker
 	private Expression BuildExtensionDeconstructCall(IOperation target, IMethodSymbol method, Expression receiver,
 		List<Expression> outputs, SenseArgument argument)
 	{
+		if (method.ContainingType.IsExtension &&
+			TryBuildSourceExtensionCall(method, receiver, outputs) is { } helperCall)
+			return WithOrigin(helperCall, target);
+
 		var definition = method.ReducedFrom ?? method;
 		var arguments = new List<Expression>(outputs.Count + 1) { receiver };
 		arguments.AddRange(outputs);

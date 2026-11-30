@@ -114,7 +114,7 @@ public partial class SemanticWalker
 
 	private static bool HasForEachDeconstructCall(DeconstructionInfo info)
 	{
-		if (info.Method is { } method && (method.IsExtensionMethod ||
+		if (info.Method is { } method && (SourceExtensionMember.IsInstanceExtension(method) ||
 			(!method.ContainingType.IsRecord && !IsKeyValuePairType(method.ContainingType))))
 			return true;
 		return !info.Nested.IsDefaultOrEmpty && info.Nested.Any(HasForEachDeconstructCall);
@@ -129,16 +129,16 @@ public partial class SemanticWalker
 	{
 		var namedType = sourceType as INamedTypeSymbol;
 		var method = info.Method;
-		var extension = method is { IsExtensionMethod: true };
+		var extension = method is not null && SourceExtensionMember.IsInstanceExtension(method);
 		var isPair = !extension && namedType is not null && IsKeyValuePairType(namedType);
 		var useProperties = !extension && (sourceType.IsTupleType || ShouldLowerStructurally(namedType));
-		if (namedType is { IsRecord: true } && method is { IsExtensionMethod: false, IsImplicitlyDeclared: false } &&
+		if (namedType is { IsRecord: true } && !extension && method is { IsImplicitlyDeclared: false } &&
 			!method.GetAttributes().Any(attribute => attribute.AttributeClass?.ToDisplayString() ==
 				"System.Runtime.CompilerServices.CompilerGeneratedAttribute"))
 			return HandleTransformationFailure<Node>(targetTuple,
 				$"Authored Deconstruct method on structural record '{sourceType}' requires a runtime method body. Use a positional record or an ordinary class.");
 
-		if (namedType is { IsRecord: true } && method is { IsExtensionMethod: false })
+		if (namedType is { IsRecord: true } && method is not null && !extension)
 			ValidateStructuralPositionalMembers(targetTuple, namedType, method);
 
 		var requiresCall = !isPair && !useProperties;

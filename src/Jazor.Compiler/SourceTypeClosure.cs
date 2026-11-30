@@ -51,7 +51,8 @@ internal static class SourceTypeClosure
                     switch (node)
                     {
                         case SimpleNameSyntax name when model.GetSymbolInfo(name, cancellationToken).Symbol is { } symbol:
-                            Add(symbol as INamedTypeSymbol ?? symbol.ContainingType);
+                            var owner = symbol as INamedTypeSymbol ?? symbol.ContainingType;
+                            Add(owner is { IsExtension: true } ? owner.ContainingType : owner);
                             break;
                         case AssignmentExpressionSyntax { Left: TupleExpressionSyntax or DeclarationExpressionSyntax } assignment
                             when assignment.IsKind(SyntaxKind.SimpleAssignmentExpression):
@@ -82,8 +83,8 @@ internal static class SourceTypeClosure
         {
             // 隐式扩展调用的静态声明类型不会出现在源码的名称引用中。
             foreach (var method in EnumerateDeconstructMethods(deconstruction))
-                if (method.IsExtensionMethod)
-                    Add(method.ContainingType);
+                if (SourceExtensionMember.IsInstanceExtension(method))
+                    Add(method.ContainingType.IsExtension ? method.ContainingType.ContainingType : method.ContainingType);
         }
 
         void Add(INamedTypeSymbol? type, bool isRoot = false)

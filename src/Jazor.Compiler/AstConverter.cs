@@ -597,6 +597,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             return;
 
         var parameters = new List<Node>();
+        AddExtensionReceiverParameter(symbol, parameters);
 		var refParas = new List<Expression>();
 		var hasReturn = !symbol.ReturnsVoid;
         foreach (var item in symbol.Parameters)
@@ -714,7 +715,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             generator: functionOperation is not null && OperationTree.ContainsYieldOperation(functionOperation),
             async: symbol.IsAsync);
 
-        if (ShouldBePrivate(symbol.DeclaredAccessibility) ||
+        if (symbol.ContainingType.IsExtension || ShouldBePrivate(symbol.DeclaredAccessibility) ||
             !ShouldExportModuleMember(symbol))
             AddModuleMethodDeclaration(statements, declaration, symbol);
         else if (string.Equals(localName, GetModuleNamedExportName(symbol), System.StringComparison.Ordinal))
@@ -981,6 +982,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             }
         }
 
+        var isExtension = symbol.ContainingType.IsExtension;
         var isProperty = symbol.AssociatedSymbol?.Kind == SymbolKind.Property;
         var isGenerator = operation is not null && OperationTree.ContainsYieldOperation(operation);
         FunctionBody body;
@@ -1035,6 +1037,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             throw new NotSupportedException($"Jazor member class method {symbol.Name} requires a body.");
 
         var parameters = new List<Node>();
+        AddExtensionReceiverParameter(symbol, parameters);
         if (symbol.Parameters.Length > 0)
         {
             foreach (var p in symbol.Parameters)
@@ -1066,12 +1069,12 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                     """), NodeList.From<Expression>(value, receiver), optional: false));
             body = new FunctionBody(NodeList.From(new[] { (Statement)new NonSpecialExpressionStatement(restoreDelegate) }.Concat(body.Body)), strict: true);
         }
-        var name = eventAccessorName ?? (isIndexerAccessor
+        var name = eventAccessorName ?? (isExtension ? SourceExtensionMember.GetHelperName(symbol) : isIndexerAccessor
             ? Util.GetMemberIndexerAccessorHelperName(symbol)
             : GetSymbolName(symbol));
         var key = new Identifier(name);
 
-        var propertyKind = isProperty && !isIndexerAccessor
+        var propertyKind = isProperty && !isIndexerAccessor && !isExtension
             ? (symbol.MethodKind == MethodKind.PropertyGet ? PropertyKind.Get : PropertyKind.Set)
             : PropertyKind.Method;
 
@@ -1085,11 +1088,25 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                 generator: isGenerator,
                 async: symbol.IsAsync),
             computed: false,
-            isStatic: symbol.IsStatic,
+            isStatic: isExtension || symbol.IsStatic,
             decorators: NodeList.Empty<Decorator>()
         );
     }
 
+    private void AddExtensionReceiverParameter(IMethodSymbol symbol, List<Node> parameters)
+    {
+        if (symbol.ContainingType is not { IsExtension: true } block || symbol.IsStatic)
+            return;
+
+        // Roslyn binds the authored receiver as a parameter in the block body. The
+        // static helper uses that binding so lambdas capture the same lexical value.
+        var receiver = block.ExtensionParameter!;
+        if (receiver.RefKind != RefKind.None)
+            throw new SymbolTransformationException(symbol.Kind,
+                "Extension block receivers passed by reference require a storage-location protocol.",
+                receiver.Locations[0]);
+        parameters.Add(ConvertParameter(receiver));
+    }
 
     private List<ClassProperty> ConvertMemberProperty(
         IPropertySymbol symbol,
@@ -1580,7 +1597,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             : new HashSet<IFieldSymbol>(SymbolEqualityComparer.Default);
         var constructorsEmitted = false;
 
-        foreach (var member in symbol.GetMembers())
+        foreach (var member in EnumerateExtensionAwareMembers(symbol))
         {
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -1604,6 +1621,9 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                         suppressInitializer: needsStaticInitializationBlock && prop.IsStatic || HasPrimaryConstructorInitializer(
                             prop,
                             primaryConstructorInitializerFields)));
+                    break;
+                case IMethodSymbol extensionMethod when extensionMethod.ContainingType.IsExtension:
+                    nodes.Add(ConvertMemberMethod(extensionMethod, cancellationToken));
                     break;
                 case IMethodSymbol accessor when accessor.AssociatedSymbol is IPropertySymbol:
                     break;
@@ -1797,7 +1817,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         foreach (var (contract, _) in GetImplicitDisposeBindings(runtimeType))
             AddRuntimeClassJavaScriptName(instanceNames, contract, Util.GetDisposeInterfaceSlot(contract)!, runtimeType);
 
-        foreach (var member in runtimeType.GetMembers())
+        foreach (var member in EnumerateExtensionAwareMembers(runtimeType))
         {
             // Auto-property backing fields are emitted from the property branch instead of the
             // normal field branch. They still become ordinary `$jazor$private$...` properties
@@ -1825,6 +1845,12 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
 
             if (!ShouldIncludeMemberClassMember(member))
                 continue;
+
+            if (member is IMethodSymbol extensionMethod && extensionMethod.ContainingType.IsExtension)
+            {
+                AddRuntimeClassJavaScriptName(staticNames, member, SourceExtensionMember.GetHelperName(extensionMethod), runtimeType);
+                continue;
+            }
 
             Util.ValidateRuntimeClassOverrideName(member);
 
@@ -2655,10 +2681,33 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         AstConverterModulePolicy modulePolicy)
         => modulePolicy
             .EnumerateModuleTypes(classSymbol)
-            .SelectMany(static type => type.GetMembers())
+            .SelectMany(EnumerateExtensionAwareMembers)
             .SelectMany(static member => member is INamedTypeSymbol { IsRecord: true } record
                 ? new[] { member }.Concat(record.GetMembers().Where(StructuralRecordSupport.IsModuleLocalRecordStaticMember))
                 : new[] { member });
+
+    private static IEnumerable<ISymbol> EnumerateExtensionAwareMembers(INamedTypeSymbol type)
+    {
+        // Roslyn exposes both authored members and synthesized static implementations.
+        // Use the authored symbols for body/source ownership and make each helper once.
+        var members = type.GetMembers();
+        var implementations = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
+        foreach (var block in members.OfType<INamedTypeSymbol>().Where(static member => member.IsExtension))
+            foreach (var method in SourceExtensionMember.GetMethods(block))
+                if (method.AssociatedExtensionImplementation is { } implementation)
+                    implementations.Add(implementation);
+
+        foreach (var member in members)
+        {
+            if (member is INamedTypeSymbol { IsExtension: true } block)
+            {
+                foreach (var method in SourceExtensionMember.GetMethods(block))
+                    yield return method;
+            }
+            else if (!implementations.Contains(member))
+                yield return member;
+        }
+    }
 
     private static ModuleNamePlan BuildModuleNamePlan(
         INamedTypeSymbol classSymbol,
@@ -2770,8 +2819,8 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         ISymbol symbol,
         Dictionary<string, ISymbol> exportedNames)
     {
-        if (ShouldBePrivate(symbol.DeclaredAccessibility) ||
-            !ShouldExportModuleMember(symbol))
+        if (symbol is IMethodSymbol { ContainingType.IsExtension: true } ||
+            ShouldBePrivate(symbol.DeclaredAccessibility) || !ShouldExportModuleMember(symbol))
             return;
 
         var exportName = GetModuleNamedExportName(symbol);
@@ -2893,6 +2942,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         return modulePolicy.GetPreferredModuleDeclaredName(symbol) ?? symbol switch
         {
             IFieldSymbol field => GetPreferredModuleFieldDeclaredName(field),
+            IMethodSymbol { ContainingType.IsExtension: true } extensionMethod => SourceExtensionMember.GetHelperName(extensionMethod),
             IMethodSymbol method => Util.GetConfigOrSymbolName(method),
             INamedTypeSymbol type => Util.GetConfigOrSymbolName(type),
             _ => Util.GetConfigOrSymbolName(symbol)

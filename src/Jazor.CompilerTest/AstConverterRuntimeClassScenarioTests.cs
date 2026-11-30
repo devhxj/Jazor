@@ -4842,6 +4842,340 @@ public sealed class AstConverterRuntimeClassScenarioTests
         }
     }
 
+    [TestMethod]
+    public async Task ConvertModule_ExtensionBlockMethods_BindOverloadsAndCaptureReceiver()
+    {
+        var fixture = CompileModule(
+            """
+            using System;
+            using Helpers;
+
+            public sealed class Box<T>
+            {
+                public int Data;
+            }
+
+            public static class TestModule
+            {
+                private static int trace;
+                private static Box<int> Receiver() { trace = trace * 10 + 1; return new Box<int> { Data = 5 }; }
+                private static int Arg(int digit) { trace = trace * 10 + digit; return digit; }
+
+                public static int[] Run()
+                {
+                    trace = 0;
+                    int ordered = Receiver().Read(second: Arg(2), first: Arg(3));
+                    Box<int> box = new() { Data = 8 };
+                    return [ordered, trace, box.Read(""), BoxExtensions.Read(box, ""), box.Capture()(), box.Classic(), box.UseGeneric(10)];
+                }
+            }
+
+            namespace Helpers
+            {
+                public static class BoxExtensions
+                {
+                    extension<T>(Box<T> box)
+                    {
+                        public int Read(int first, int second) => first * 10 + second;
+                        public int Read(string unused) => box.Data;
+                        public TResult UseGeneric<TResult>(TResult value) => value;
+                        public Func<int> Capture() => () => box.Data;
+                    }
+
+                    public static int Classic(this Box<int> box) => box.Data + 1;
+                }
+            }
+            """,
+            "extension-block-methods");
+        await VerifyIntegerArrayRuntimeAsync(fixture, [32, 123, 8, 8, 8, 9, 10]);
+    }
+
+    [TestMethod]
+    public async Task ConvertModule_ExtensionBlockProperties_PreserveReadWriteOrderAndResults()
+    {
+        var fixture = CompileModule(
+            """
+            public sealed class Box<T>
+            {
+                public int Data;
+                public int Trace;
+            }
+
+            public static class TestModule
+            {
+                private static Box<int> box = new();
+                private static Box<int> Receiver() { box.Trace = box.Trace * 10 + 1; return box; }
+                private static int Value() { box.Trace = box.Trace * 10 + 3; return 6; }
+
+                public static int[] Run()
+                {
+                    box = new() { Data = 7 };
+                    int assigned = Receiver().Projected = Value();
+                    int updated = Receiver().Projected += Value();
+                    int old = Receiver().Projected++;
+                    int current = box.Projected;
+                    Box<int> missing = null;
+                    int? absent = missing?.Projected;
+                    return [assigned, updated, old, current, box.Trace, absent ?? -1];
+                }
+            }
+
+            public static class BoxExtensions
+            {
+                extension<T>(Box<T> box)
+                {
+                    public int Projected
+                    {
+                        get { box.Trace = box.Trace * 10 + 2; return box.Data; }
+                        set { box.Trace = box.Trace * 10 + 4; box.Data = value; }
+                    }
+                }
+            }
+            """,
+            "extension-block-properties");
+        await VerifyIntegerArrayRuntimeAsync(fixture, [6, 12, 12, 13, 527439354, -1]);
+    }
+
+    [TestMethod]
+    public async Task ConvertModule_ExtensionBlockByReferenceReceiver_ReportsAuthoredParameter()
+    {
+        var fixture = CompileModule(
+            """
+            public static class TestModule
+            {
+                public static int Run(int value) => value.Change();
+            }
+
+            public static class Extensions
+            {
+                extension(ref int value)
+                {
+                    public int Change() => ++value;
+                }
+            }
+            """,
+            "extension-block-ref-receiver");
+        var exception = await Assert.ThrowsExactlyAsync<SymbolTransformationException>(
+            () => new AstConverter(fixture.Module, fixture.SemanticModel).Convert());
+
+        Assert.Contains("storage-location protocol", exception.Message, StringComparison.Ordinal);
+        Assert.AreEqual("value", fixture.SemanticModel.SyntaxTree.GetText().ToString(exception.SourceLocation.SourceSpan));
+        Assert.AreEqual(
+            fixture.SemanticModel.SyntaxTree.GetRoot().DescendantNodes().OfType<ExtensionBlockDeclarationSyntax>()
+                .Single().GetLocation().GetLineSpan().StartLinePosition.Line,
+            exception.SourceLocation.GetLineSpan().StartLinePosition.Line);
+    }
+
+    [TestMethod]
+    public async Task ConvertModule_ExtensionDeconstruction_BindsOverloadAndEvaluatesTargetsBeforeReceiver()
+    {
+        var fixture = CompileModule(
+            """
+            using Helpers;
+
+            public sealed class Pair
+            {
+                public int Value;
+            }
+
+            public static class TestModule
+            {
+                private static int trace;
+                private static Pair Receiver()
+                {
+                    trace = trace * 10 + 2;
+                    return new Pair { Value = 6 };
+                }
+
+                private static int Index()
+                {
+                    trace = trace * 10 + 1;
+                    return 0;
+                }
+
+                public static int[] Run()
+                {
+                    trace = 0;
+                    var ((x, y), z) = Receiver();
+                    int[] values = [0];
+                    int target;
+                    ((values[Index()], target), _) = Receiver();
+                    return [x, y, z, values[0], target, trace];
+                }
+            }
+
+            namespace Helpers
+            {
+                public static class Deconstructors
+                {
+                    public static void Deconstruct(this Pair pair, out (int, int) xy, out int z)
+                    {
+                        xy = (pair.Value, 7);
+                        z = 8;
+                    }
+
+                    public static void Deconstruct(this Pair pair, out int x, out int y, out int z)
+                    {
+                        x = -1;
+                        y = -1;
+                        z = -1;
+                    }
+                }
+            }
+            """,
+            "extension-deconstruction-assignment");
+        await VerifyIntegerArrayRuntimeAsync(fixture, [6, 7, 8, 6, 7, 212]);
+    }
+
+    [TestMethod]
+    public async Task ConvertModule_ExtensionBlockDeconstruct_BindsImplicitCallsInAssignmentAndForeach()
+    {
+        var fixture = CompileModule(
+            """
+            using Helpers;
+
+            public sealed class Pair
+            {
+                public int Value;
+            }
+
+            public static class TestModule
+            {
+                public static int[] Run()
+                {
+                    Pair pair = new() { Value = 6 };
+                    var (x, y) = pair;
+                    int total = 0;
+                    foreach (var (a, b) in new[] { pair, pair })
+                        total += a + b;
+                    return [x, y, total];
+                }
+            }
+
+            namespace Helpers
+            {
+                public static class Deconstructors
+                {
+                    extension(Pair pair)
+                    {
+                        public void Deconstruct(out int x, out int y)
+                        {
+                            x = pair.Value;
+                            y = 8;
+                        }
+                    }
+                }
+            }
+            """,
+            "extension-block-deconstruction");
+        await VerifyIntegerArrayRuntimeAsync(fixture, [6, 8, 28]);
+    }
+
+    [TestMethod]
+    public async Task ConvertModule_CustomForeachDeconstruction_PreservesClosuresDiscardsAndExceptions()
+    {
+        var fixture = CompileModule(
+            """
+            using System;
+
+            public static class TestModule
+            {
+                public sealed class Inner
+                {
+                    public int Value;
+                    public void Deconstruct(out int first, out int second)
+                    {
+                        first = Value;
+                        second = Value + 1;
+                    }
+                }
+
+                public sealed class Outer
+                {
+                    public int Value;
+                    public int Calls;
+                    public void Deconstruct(out Inner inner, out int last)
+                    {
+                        Calls++;
+                        if (Value < 0)
+                            throw new Exception("deconstruct");
+                        inner = new Inner { Value = Value };
+                        last = Value + 2;
+                    }
+                }
+
+                public static int[] Run()
+                {
+                    Outer first = new() { Value = 2 };
+                    Outer second = new() { Value = 5 };
+                    Outer failing = new() { Value = -1 };
+                    Func<int>[] read = [() => 0, () => 0];
+                    int index = 0;
+                    foreach (var ((value, _), tail) in new[] { first, second })
+                        read[index++] = () => value + tail;
+
+                    foreach (Outer item in new[] { first, second })
+                    {
+                        var ((value, _), tail) = item;
+                        if (value + tail != read[index - 2]())
+                            return [-1];
+                        index++;
+                    }
+
+                    int body = 0;
+                    try
+                    {
+                        foreach (var (_, _) in new[] { first, failing, second })
+                            body++;
+                    }
+                    catch
+                    {
+                        body += 10;
+                    }
+
+                    return [read[0](), read[1](), first.Calls, second.Calls, failing.Calls, body];
+                }
+            }
+            """,
+            "custom-foreach-deconstruction");
+        await VerifyIntegerArrayRuntimeAsync(fixture, [6, 12, 3, 2, 1, 11]);
+    }
+
+    private static async Task VerifyIntegerArrayRuntimeAsync(RuntimeClassFixture fixture, int[] expected)
+    {
+        var converter = new AstConverter(fixture.Module, fixture.SemanticModel);
+        var module = await converter.Convert();
+        Assert.IsNotNull(module);
+        var script = module.ToKnRECMAScript();
+        Assert.AreEqual(script, (await new AstConverter(fixture.Module, fixture.SemanticModel).Convert())?.ToKnRECMAScript());
+        _ = new Parser().ParseModule(script);
+
+        var root = RepositoryTemp.CreateDirectory("jazor-source-extension-");
+        try
+        {
+            var modulePath = Path.Combine(root, "compiled.mjs");
+            var testPath = Path.Combine(root, "runtime.test.mjs");
+            await File.WriteAllTextAsync(modulePath, script);
+            await File.WriteAllTextAsync(testPath,
+                $$"""
+                import { Run } from "./compiled.mjs";
+                globalThis.__jazorTest("source extension behavior", () => {
+                    const actual = Run();
+                    const expected = {{System.Text.Json.JsonSerializer.Serialize(expected)}};
+                    if (JSON.stringify(actual) !== JSON.stringify(expected))
+                        throw new Error(`expected ${expected}, received ${actual}`);
+                });
+                """);
+
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await NodeModuleRunner.RunAsync(root, testPath, cancellationToken: timeout.Token);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     private static RuntimeClassFixture CompileModule(
         string source,
         string scenarioId,

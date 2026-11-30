@@ -787,7 +787,9 @@ public partial class SemanticWalker
 		Expression missing = operation.Type is { SpecialType: not SpecialType.System_Void } &&
 			(EventLowering.IsEventReference(operation.Operation) ||
 			 operation.WhenNotNull is IEventReferenceOperation ||
-			 operation.WhenNotNull is IPropertyReferenceOperation indexed && IsCurrentModuleRuntimeIndexer(indexed.Property))
+			 operation.WhenNotNull is IPropertyReferenceOperation property &&
+				(IsCurrentModuleRuntimeIndexer(property.Property) || TryBuildSourceExtensionCallee(property.Property.GetMethod!) is not null) ||
+			 operation.WhenNotNull is IInvocationOperation invocation && TryBuildSourceExtensionCallee(invocation.TargetMethod) is not null)
 			? Null : Undefined;
 		var guarded = new ConditionalExpression(isNullish, missing, whenNotNull);
 		expression = new SequenceExpression(NodeList.From<Expression>(assign, guarded));
@@ -806,7 +808,7 @@ public partial class SemanticWalker
 				return true;
 			case IPropertyReferenceOperation property:
 				var getter = property.Property.GetMethod!;
-				if (IsCurrentModuleRuntimeIndexer(property.Property) ||
+				if (IsCurrentModuleRuntimeIndexer(property.Property) || TryBuildSourceExtensionCallee(getter) is not null ||
 					Util.HasRequiredRead(property.Property) || TryGetEcmascriptInlineTemplate(getter, out _) ||
 					TryGetWhiteListValue(_whiteListCompiles, getter, out _, out _) ||
 					(TryGetWhiteListValue(WhiteList.Members, getter, out _, out var entry) &&
@@ -1278,7 +1280,8 @@ public partial class SemanticWalker
 
 			// The setter returns void. Capture the RHS in its argument slot so the receiver
 			// and index still run first, even if the setter assigns to its value parameter.
-			var assigned = operation.Parent is not IExpressionStatementOperation && IsCurrentModuleRuntimeIndexer(propertyReference.Property)
+			var assigned = operation.Parent is not IExpressionStatementOperation && (IsCurrentModuleRuntimeIndexer(propertyReference.Property) ||
+				TryBuildSourceExtensionCallee(propertyReference.Property.SetMethod) is not null)
 				? CreatePropertyMutationTemp(operation, argument, "assigned") : null;
 			var setterValue = assigned is null ? value : new AssignmentExpression(Operator.Assignment, assigned, value);
 			var write = BuildPropertySetterAssignment(propertyReference, argument, instance, propertyArguments, setterValue);
@@ -2093,7 +2096,8 @@ public partial class SemanticWalker
 			return false;
 
 		// A source accessor or the RHS can rebind a captured local between the read and the write.
-		var snapshotLocals = IsCurrentModuleRuntimeIndexer(propertyReference.Property);
+		var snapshotLocals = IsCurrentModuleRuntimeIndexer(propertyReference.Property) ||
+			TryBuildSourceExtensionCallee(propertyReference.Property.GetMethod!) is not null;
 		instance = MaterializePropertyMutationOperand(
 			Translate<Expression>(propertyReference.Instance, argument, null),
 			ownerOperation,
@@ -2121,6 +2125,12 @@ public partial class SemanticWalker
 			return true;
 		}
 
+		if (TryBuildSourceExtensionCall(propertyReference.Property.GetMethod!, instance, arguments) is { } extensionGetter)
+		{
+			readExpression = extensionGetter;
+			return true;
+		}
+
 		if (TryBuildCurrentModuleIndexerGetterCall(propertyReference.Property, instance, arguments, out var indexerGetterCall) &&
 			indexerGetterCall is not null)
 		{
@@ -2140,7 +2150,8 @@ public partial class SemanticWalker
 		if (TryGetWhiteListValue(_whiteListCompiles, propertyReference.Property.GetMethod!, out _, out _))
 			return true;
 
-		if (IsCurrentModuleRuntimeIndexer(propertyReference.Property))
+		if (IsCurrentModuleRuntimeIndexer(propertyReference.Property) ||
+			TryBuildSourceExtensionCallee(propertyReference.Property.GetMethod!) is not null)
 			return true;
 
 		if (!TryGetWhiteListValue(WhiteList.Members, propertyReference.Property.GetMethod!, out _, out var entry))
@@ -2267,6 +2278,10 @@ public partial class SemanticWalker
 		var mapperExpr = GetWhiteListExpression(setter, argument, setterArguments, instance, out var setterAlias, propertyReference);
 		if (mapperExpr is not null)
 			return mapperExpr;
+
+		if (string.IsNullOrEmpty(setterAlias) &&
+			TryBuildSourceExtensionCall(setter, instance, setterArguments) is { } extensionSetter)
+			return extensionSetter;
 
 		if (TryBuildCurrentModuleIndexerSetterCall(propertyReference.Property, instance, arguments, value, out var indexerSetterCall) &&
 			indexerSetterCall is not null)

@@ -704,6 +704,34 @@ public partial class SemanticWalker
 		return TryBuildRuntimeHostExpression(method.ReceiverType, context);
 	}
 
+	// The extension block is a Roslyn declaration container. At runtime its
+	// authored functions live on the enclosing class or as private module bindings.
+	private Expression? TryBuildSourceExtensionCallee(IMethodSymbol method)
+	{
+		if (SourceExtensionMember.GetAuthoredMethod(method) is not { } authoredMethod)
+			return null;
+		var block = authoredMethod.ContainingType;
+		if (TryGetCurrentModuleDeclaredName(authoredMethod, out var helper))
+			return new Identifier(helper);
+		if (!TryGetCurrentModuleDeclaredName(block.ContainingType, out var owner))
+			return null;
+		return BuildAliasedPropertyAccess(new Identifier(owner), SourceExtensionMember.GetHelperName(authoredMethod), optional: false);
+	}
+
+	private Expression? TryBuildSourceExtensionCall(IMethodSymbol method, Expression? instance, List<Expression> arguments)
+	{
+		var callee = TryBuildSourceExtensionCallee(method);
+		if (callee is null)
+			return null;
+
+		// The receiver precedes the source-order argument evaluation sequence.
+		var operands = new List<Expression>(arguments.Count + (instance is null ? 0 : 1));
+		if (instance is not null)
+			operands.Add(instance);
+		operands.AddRange(arguments);
+		return new CallExpression(callee, NodeList.From(operands), optional: false);
+	}
+
 	private bool TryBuildImportedModulePropertyAccess(IPropertySymbol property, SenseArgument context, out Expression? expression)
 	{
 		expression = null;
@@ -2337,6 +2365,10 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 			inlineGetter is not null)
 			return WithOriginIfMissing(inlineGetter, operation);
 
+		if (string.IsNullOrEmpty(alias) &&
+			TryBuildSourceExtensionCall(operation.Property.GetMethod!, instance, arguments) is { } extensionGetter)
+			return WithOriginIfMissing(extensionGetter, operation);
+
 		// Explicit host/whitelist mappings own their semantics. Type-derived union
 		// projections are the ordinary path after those mappings, including Inline.
 		if (instance is not null && string.IsNullOrEmpty(alias) && IsErasedUnionProjectionProperty(operation.Property))
@@ -2566,6 +2598,10 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 			boundExtensionInitializations.Add(forward);
 			return WithOriginIfMissing(new SequenceExpression(NodeList.From(boundExtensionInitializations)), operation);
 		}
+
+		if (string.IsNullOrEmpty(alias) && TryBuildSourceExtensionCallee(operation.Method) is not null)
+			return HandleTransformationFailure<Node>(operation,
+				"Extension block method groups are not supported. Use an explicit lambda to invoke the extension member.");
 
 		if (string.IsNullOrEmpty(alias))
 			RejectUnsupportedRuntimeFallback(operation, operation.Method, "method reference", runtimeHostType);
@@ -3071,6 +3107,10 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 			TryBuildIntrinsicMethodInvocation(invocationOperation, targetMethod, instance, arguments, argument, out var intrinsicExpr) &&
 			intrinsicExpr is not null)
 			return intrinsicExpr;
+
+		if (string.IsNullOrEmpty(alias) &&
+			TryBuildSourceExtensionCall(targetMethod, instance, arguments) is { } extensionCall)
+			return extensionCall;
 
 		if (string.IsNullOrEmpty(alias))
 			RejectUnsupportedRuntimeFallback(ownerOperation, targetMethod, "method invocation", hostType);

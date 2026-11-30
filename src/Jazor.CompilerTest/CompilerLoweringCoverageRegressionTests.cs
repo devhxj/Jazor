@@ -1193,11 +1193,13 @@ public sealed class CompilerLoweringCoverageRegressionTests
     }
 
     [TestMethod]
-    public void Visit_StructDeconstruction_ReportsTheNoRuntimeClassContract()
+    [DataRow("struct")]
+    [DataRow("readonly struct")]
+    public void Visit_StructDeconstruction_ReportsTheNoRuntimeClassContract(string declarationKind)
     {
         var block = CreateBlock(
-            """
-            public struct Pair
+            $$"""
+            public {{declarationKind}} Pair
             {
                 public void Deconstruct(out int left, out int right)
                 {
@@ -1218,7 +1220,9 @@ public sealed class CompilerLoweringCoverageRegressionTests
         var exception = Assert.Throws<OperationTransformationException>(
             () => new SemanticWalker(true).Visit(block, new SenseArgument()));
 
-        StringAssert.Contains(exception.Message, "Custom Deconstruct on struct type", StringComparison.Ordinal);
+        Assert.Contains("Custom Deconstruct on struct type 'Pair'", exception.Message, StringComparison.Ordinal);
+        Assert.AreSame(block.Syntax.SyntaxTree, exception.SourceLocation.SourceTree);
+        Assert.Contains("(left, right)", block.Syntax.SyntaxTree.GetText().ToString(exception.SourceLocation.SourceSpan), StringComparison.Ordinal);
     }
 
     [TestMethod]
