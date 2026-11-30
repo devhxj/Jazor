@@ -4834,8 +4834,7 @@ public sealed class AstConverterRuntimeClassScenarioTests
         }
     }
 
-    [TestMethod]
-    public async Task ConvertModule_ExtensionBlockMethods_BindOverloadsAndCaptureReceiver()
+    private static (RuntimeClassFixture Fixture, int[] Expected) ExtensionBlockMethods_BindOverloadsAndCaptureReceiver()
     {
         var fixture = CompileModule(
             """
@@ -4879,11 +4878,10 @@ public sealed class AstConverterRuntimeClassScenarioTests
             }
             """,
             "extension-block-methods");
-        await VerifyIntegerArrayRuntimeAsync(fixture, [32, 123, 8, 8, 8, 9, 10]);
+        return (fixture, [32, 123, 8, 8, 8, 9, 10]);
     }
 
-    [TestMethod]
-    public async Task ConvertModule_ExtensionBlockProperties_PreserveReadWriteOrderAndResults()
+    private static (RuntimeClassFixture Fixture, int[] Expected) ExtensionBlockProperties_PreserveReadWriteOrderAndResults()
     {
         var fixture = CompileModule(
             """
@@ -4925,7 +4923,7 @@ public sealed class AstConverterRuntimeClassScenarioTests
             }
             """,
             "extension-block-properties");
-        await VerifyIntegerArrayRuntimeAsync(fixture, [6, 12, 12, 13, 527439354, -1]);
+        return (fixture, [6, 12, 12, 13, 527439354, -1]);
     }
 
     [TestMethod]
@@ -4958,8 +4956,7 @@ public sealed class AstConverterRuntimeClassScenarioTests
             exception.SourceLocation.GetLineSpan().StartLinePosition.Line);
     }
 
-    [TestMethod]
-    public async Task ConvertModule_ExtensionDeconstruction_BindsOverloadAndEvaluatesTargetsBeforeReceiver()
+    private static (RuntimeClassFixture Fixture, int[] Expected) ExtensionDeconstruction_BindsOverloadAndEvaluatesTargetsBeforeReceiver()
     {
         var fixture = CompileModule(
             """
@@ -5016,11 +5013,10 @@ public sealed class AstConverterRuntimeClassScenarioTests
             }
             """,
             "extension-deconstruction-assignment");
-        await VerifyIntegerArrayRuntimeAsync(fixture, [6, 7, 8, 6, 7, 212]);
+        return (fixture, [6, 7, 8, 6, 7, 212]);
     }
 
-    [TestMethod]
-    public async Task ConvertModule_ExtensionBlockDeconstruct_BindsImplicitCallsInAssignmentAndForeach()
+    private static (RuntimeClassFixture Fixture, int[] Expected) ExtensionBlockDeconstruct_BindsImplicitCallsInAssignmentAndForeach()
     {
         var fixture = CompileModule(
             """
@@ -5060,11 +5056,10 @@ public sealed class AstConverterRuntimeClassScenarioTests
             }
             """,
             "extension-block-deconstruction");
-        await VerifyIntegerArrayRuntimeAsync(fixture, [6, 8, 28]);
+        return (fixture, [6, 8, 28]);
     }
 
-    [TestMethod]
-    public async Task ConvertModule_CustomForeachDeconstruction_PreservesClosuresDiscardsAndExceptions()
+    private static (RuntimeClassFixture Fixture, int[] Expected) CustomForeachDeconstruction_PreservesClosuresDiscardsAndExceptions()
     {
         var fixture = CompileModule(
             """
@@ -5130,34 +5125,61 @@ public sealed class AstConverterRuntimeClassScenarioTests
             }
             """,
             "custom-foreach-deconstruction");
-        await VerifyIntegerArrayRuntimeAsync(fixture, [6, 12, 3, 2, 1, 11]);
+        return (fixture, [6, 12, 3, 2, 1, 11]);
     }
 
-    private static async Task VerifyIntegerArrayRuntimeAsync(RuntimeClassFixture fixture, int[] expected)
+    [TestMethod]
+    public async Task ConvertModule_SourceExtensionAndDeconstruction_ExecuteBoundProtocols()
     {
-        var converter = new AstConverter(fixture.Module, fixture.SemanticModel);
-        var module = await converter.Convert();
-        Assert.IsNotNull(module);
-        var script = module.ToKnRECMAScript();
-        Assert.AreEqual(script, (await new AstConverter(fixture.Module, fixture.SemanticModel).Convert())?.ToKnRECMAScript());
-        _ = new Parser().ParseModule(script);
+        var scenarios = new (string Name, (RuntimeClassFixture Fixture, int[] Expected) Data)[]
+        {
+            (nameof(ExtensionBlockMethods_BindOverloadsAndCaptureReceiver), ExtensionBlockMethods_BindOverloadsAndCaptureReceiver()),
+            (nameof(ExtensionBlockProperties_PreserveReadWriteOrderAndResults), ExtensionBlockProperties_PreserveReadWriteOrderAndResults()),
+            (nameof(ExtensionDeconstruction_BindsOverloadAndEvaluatesTargetsBeforeReceiver), ExtensionDeconstruction_BindsOverloadAndEvaluatesTargetsBeforeReceiver()),
+            (nameof(ExtensionBlockDeconstruct_BindsImplicitCallsInAssignmentAndForeach), ExtensionBlockDeconstruct_BindsImplicitCallsInAssignmentAndForeach()),
+            (nameof(CustomForeachDeconstruction_PreservesClosuresDiscardsAndExceptions), CustomForeachDeconstruction_PreservesClosuresDiscardsAndExceptions()),
+        };
 
         var root = RepositoryTemp.CreateDirectory("jazor-source-extension-");
         try
         {
-            var modulePath = Path.Combine(root, "compiled.mjs");
             var testPath = Path.Combine(root, "runtime.test.mjs");
-            await File.WriteAllTextAsync(modulePath, script);
-            await File.WriteAllTextAsync(testPath,
-                $$"""
-                import { Run } from "./compiled.mjs";
-                globalThis.__jazorTest("source extension behavior", () => {
-                    const actual = Run();
-                    const expected = {{System.Text.Json.JsonSerializer.Serialize(expected)}};
-                    if (JSON.stringify(actual) !== JSON.stringify(expected))
-                        throw new Error(`expected ${expected}, received ${actual}`);
-                });
-                """);
+            var tests = new List<string>();
+            foreach (var (name, (fixture, expected)) in scenarios)
+            {
+                var converter = new AstConverter(fixture.Module, fixture.SemanticModel);
+                var module = await converter.Convert();
+                Assert.IsNotNull(module, name);
+                var script = module.ToKnRECMAScript();
+                Assert.AreEqual(script, (await new AstConverter(fixture.Module, fixture.SemanticModel).Convert())?.ToKnRECMAScript(), name);
+                _ = new Parser().ParseModule(script);
+                if (name == nameof(ExtensionBlockMethods_BindOverloadsAndCaptureReceiver))
+                {
+                    var artifact = module.ToKnRECMAScriptWithSourceMap("extensions.mjs", includeSourcesContent: false);
+                    using var sourceMap = System.Text.Json.JsonDocument.Parse(artifact.SourceMapContent!);
+                    var source = fixture.SemanticModel.SyntaxTree.GetText();
+                    var segments = SourceMapTestHelpers.DecodeSegments(sourceMap.RootElement);
+                    foreach (var snippet in new[] { "Receiver().Read(second:", "first * 10 + second", "() => box.Data" })
+                    {
+                        var start = source.ToString().IndexOf(snippet, StringComparison.Ordinal);
+                        var sourceLine = source.Lines.GetLineFromPosition(start).LineNumber;
+                        Assert.IsTrue(segments.Any(segment => segment.SourceLine == sourceLine), snippet);
+                    }
+                }
+                await File.WriteAllTextAsync(Path.Combine(root, name + ".mjs"), script);
+
+                tests.Add(
+                    $$"""
+                    import { Run as {{name}} } from "./{{name}}.mjs";
+                    globalThis.__jazorTest("{{name}}", () => {
+                        const actual = {{name}}();
+                        const expected = {{System.Text.Json.JsonSerializer.Serialize(expected)}};
+                        if (JSON.stringify(actual) !== JSON.stringify(expected))
+                            throw new Error(`expected ${expected}, received ${actual}`);
+                    });
+                    """);
+            }
+            await File.WriteAllLinesAsync(testPath, tests);
 
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             await NodeModuleRunner.RunAsync(root, testPath, cancellationToken: timeout.Token);

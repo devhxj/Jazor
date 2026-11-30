@@ -1261,7 +1261,8 @@ public partial class Analyzer : DiagnosticAnalyzer
 			IFieldSymbol => true,
 			IPropertySymbol property => !property.IsIndexer,
 			IMethodSymbol method => method.MethodKind == MethodKind.Ordinary &&
-				method.AssociatedSymbol is not IEventSymbol,
+				method.AssociatedSymbol is not IEventSymbol &&
+				SourceExtensionMember.GetAuthoredMethod(method) is null,
 			INamedTypeSymbol type => type.TypeKind == TypeKind.Class && !type.IsRecord,
 			_ => false
 		};
@@ -1308,7 +1309,8 @@ public partial class Analyzer : DiagnosticAnalyzer
 
 			if (member is IMethodSymbol method &&
 				method.MethodKind == MethodKind.Ordinary &&
-				method.AssociatedSymbol is not IEventSymbol)
+				method.AssociatedSymbol is not IEventSymbol &&
+				SourceExtensionMember.GetAuthoredMethod(method) is null)
 			{
 				CheckJavaScriptNameCollision(
 					report,
