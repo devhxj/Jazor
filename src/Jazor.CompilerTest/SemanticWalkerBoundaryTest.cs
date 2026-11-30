@@ -198,9 +198,9 @@ public sealed class SemanticWalkerBoundaryTest
 
 		AssertScriptEqual(@"{
   let x = 5;
-  let leftShift = x << 0;
-  let rightShift = x >> 0;
-  let unsignedRightShift = x >>> 0;
+  let leftShift = x << 0 | 0;
+  let rightShift = x >> 0 | 0;
+  let unsignedRightShift = x >>> 0 | 0;
 }", script);
 	}
 
@@ -230,8 +230,8 @@ public sealed class SemanticWalkerBoundaryTest
 
 		AssertScriptEqual(@"{
   let x = 1;
-  let leftShift = x << 31;
-  let rightShift = x >> 31;
+  let leftShift = x << 31 | 0;
+  let rightShift = x >> 31 | 0;
 }", script);
 	}
 

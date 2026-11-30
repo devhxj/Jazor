@@ -283,7 +283,7 @@ public sealed class SemanticWalkerCoreProtocolCoverageTests
             }
             """);
 
-        foreach (var @operator in new[] { "total = total + 3 | 0", "total = total - 2 | 0", "Math.imul(total, 4)", "Math.trunc($dividend / $divisor)", "$dividend % $divisor", "&=", "|=", "^=", "<<=", ">>=", ">>>=" })
+        foreach (var @operator in new[] { "total = total + 3 | 0", "total = total - 2 | 0", "Math.imul(total, 4)", "Math.trunc($dividend / $divisor)", "$dividend % $divisor", "&=", "|=", "^=", "flags = flags << 1 | 0", "flags = flags >> 2 | 0", "cursor = cursor >>> 1 >>> 0" })
             StringAssert.Contains(script, @operator, StringComparison.Ordinal);
         _ = new Parser().ParseScript(script);
     }

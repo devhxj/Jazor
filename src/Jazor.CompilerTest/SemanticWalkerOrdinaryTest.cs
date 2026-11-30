@@ -4745,9 +4745,9 @@ public sealed class SemanticWalkerOrdinaryTest
 
     Assert.AreEqual(@"{
   let a = 5;
-  let leftShift = a << 2;
-  let rightShift = a >> 1;
-  let unsignedRightShift = a >>> 1;
+  let leftShift = a << 2 | 0;
+  let rightShift = a >> 1 | 0;
+  let unsignedRightShift = a >>> 1 | 0;
 }", script);
   }
 
@@ -4816,9 +4816,9 @@ public sealed class SemanticWalkerOrdinaryTest
   a &= b;
   a |= b;
   a ^= b;
-  a <<= 2;
-  a >>= 1;
-  a >>>= 1;
+  a = a << 2 | 0;
+  a = a >> 1 | 0;
+  a = a >>> 1 | 0;
 }", script);
   }
 
@@ -5178,8 +5178,8 @@ public sealed class SemanticWalkerOrdinaryTest
     var script = node?.ToKnRECMAScript();
 
     Assert.AreEqual(@"{
-  let left = 1 << 4;
-  let right = 16 >> 2;
+  let left = 1 << 4 | 0;
+  let right = 16 >> 2 | 0;
 }", script);
   }
 
@@ -5558,7 +5558,7 @@ public sealed class SemanticWalkerOrdinaryTest
 
     Assert.AreEqual(@"{
   let x = 1;
-  x <<= 4;
+  x = x << 4 | 0;
 }", script);
   }
 
@@ -5585,7 +5585,7 @@ public sealed class SemanticWalkerOrdinaryTest
 
     Assert.AreEqual(@"{
   let x = 16;
-  x >>= 2;
+  x = x >> 2 | 0;
 }", script);
   }
 

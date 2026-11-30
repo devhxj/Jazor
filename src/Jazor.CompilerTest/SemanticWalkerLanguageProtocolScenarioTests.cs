@@ -43,8 +43,10 @@ public sealed class SemanticWalkerLanguageProtocolScenarioTests
         StringAssert.Contains(script, "&=", StringComparison.Ordinal);
         StringAssert.Contains(script, "|=", StringComparison.Ordinal);
         StringAssert.Contains(script, "^=", StringComparison.Ordinal);
-        StringAssert.Contains(script, "<<=", StringComparison.Ordinal);
-        StringAssert.Contains(script, ">>>=", StringComparison.Ordinal);
+        StringAssert.Contains(script, "flags = flags << shift | 0", StringComparison.Ordinal);
+        StringAssert.Contains(script, "flags = flags >> shift | 0", StringComparison.Ordinal);
+        StringAssert.Contains(script, "flags = flags >>> shift | 0", StringComparison.Ordinal);
+        StringAssert.Contains(script, "unsignedFlags = unsignedFlags >>> shift >>> 0", StringComparison.Ordinal);
         _ = new Parser().ParseScript("function verify(flags, count, shift, enabled) " + script);
     }
 
