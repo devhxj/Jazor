@@ -1294,7 +1294,7 @@ public partial class SemanticWalker
 			// The setter returns void. Capture the RHS in its argument slot so the receiver
 			// and index still run first, even if the setter assigns to its value parameter.
 			var assigned = operation.Parent is not IExpressionStatementOperation && (IsCurrentModuleRuntimeIndexer(propertyReference.Property) ||
-				TryBuildSourceExtensionCallee(propertyReference.Property.SetMethod) is not null)
+				TryBuildSourceExtensionCallee(propertyReference.Property.SetMethod) is not null || TryGetRecordInstanceHelper(propertyReference.Property.SetMethod, out _))
 				? CreatePropertyMutationTemp(operation, argument, "assigned") : null;
 			var setterValue = assigned is null ? value : new AssignmentExpression(Operator.Assignment, assigned, value);
 			var write = BuildPropertySetterAssignment(propertyReference, argument, instance, propertyArguments, setterValue);
@@ -2309,6 +2309,8 @@ public partial class SemanticWalker
 		if (string.IsNullOrEmpty(setterAlias) &&
 			TryBuildSourceExtensionCall(setter, instance, setterArguments) is { } extensionSetter)
 			return extensionSetter;
+		if (instance is not null && TryGetRecordInstanceHelper(setter, out var setterHelper))
+			return BuildRecordInstanceHelperCall(setterHelper, instance, setterArguments);
 
 		if (TryBuildCurrentModuleIndexerSetterCall(propertyReference.Property, instance, arguments, value, out var indexerSetterCall) &&
 			indexerSetterCall is not null)

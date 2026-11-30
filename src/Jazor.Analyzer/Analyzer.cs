@@ -912,9 +912,13 @@ public partial class Analyzer : DiagnosticAnalyzer
 						return;
 					}
 
-					if (operation.Property.GetMethod is { } getter &&
-						StructuralRecordSupport.IsModuleLocalRecordInstanceHelper(getter) &&
-						IsOwnedRecordModuleMember(ctx, getter) &&
+					var recordAccessor = operation.Parent is ISimpleAssignmentOperation assignment &&
+						ReferenceEquals(assignment.Target, operation) &&
+						assignment.Parent is not IObjectOrCollectionInitializerOperation
+						? operation.Property.SetMethod : operation.Property.GetMethod;
+					if (recordAccessor is not null &&
+						StructuralRecordSupport.IsModuleLocalRecordInstanceHelper(recordAccessor) &&
+						IsOwnedRecordModuleMember(ctx, recordAccessor) &&
 						operation.Parent is not IMemberInitializerOperation)
 						return;
 

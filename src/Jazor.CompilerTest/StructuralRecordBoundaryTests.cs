@@ -329,6 +329,46 @@ public sealed class StructuralRecordBoundaryTests
     }
 
     [TestMethod]
+    public async Task Convert_CustomRecordSetter_UpdatesStructuralStateAndReturnsAssignedValue()
+    {
+        var converter = CreateConverter("""
+            private static int trace;
+            public record Counter
+            {
+                public int Stored { get; set; } = 0;
+                public int Value
+                {
+                    set
+                    {
+                        Stored = value * 2;
+                        trace = trace * 10 + 3;
+                        value = 99;
+                    }
+                }
+            }
+            private static Counter Receiver(Counter row) { trace = trace * 10 + 1; return row; }
+            private static int Assigned() { trace = trace * 10 + 2; return 5; }
+            public static Counter Make() => new Counter();
+            public static int Assign(Counter row) => Receiver(row).Value = Assigned();
+            public static int Trace() => trace;
+            """);
+        var script = (await converter.Convert())!.ToKnRECMAScript();
+        await RunScriptAsync(script, """
+            import { Assign, Make, Trace } from './app.mjs';
+            import assert from 'node:assert/strict';
+            globalThis.__jazorTest('custom record setter', () => {
+                const row = Make();
+                assert.deepEqual(row, { Stored: 0 });
+                assert.equal(Assign(row), 5);
+                assert.deepEqual(row, { Stored: 10 });
+                assert.equal(Trace(), 123);
+                assert.throws(() => Assign(null), TypeError);
+                assert.equal(Trace(), 12312);
+            });
+            """);
+    }
+
+    [TestMethod]
     [DataRow("row.Next", "Next", "row.Next", DisplayName = "Getter mutates synthesized backing field")]
     [DataRow("row.Size = 3", "Size", "row.Size", DisplayName = "Setter transforms stored value")]
     [DataRow("new Options { Text = null }", "Text", "Text = null", DisplayName = "Null initializer calls setter")]
