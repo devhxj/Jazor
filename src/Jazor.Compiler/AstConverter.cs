@@ -2036,7 +2036,6 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                 {
                     RefKind.Ref => "ref",
                     RefKind.Out => "out",
-                    RefKind.In => "in",
                     RefKind.RefReadOnlyParameter => "ref readonly",
                     _ => null
                 };

@@ -407,6 +407,65 @@ public sealed class AstConverterConstructorRefOutScenarioTests
         }
     }
 
+    [TestMethod]
+    public async Task ConvertModule_InConstructorOverload_TemporaryUsesBoundSelectorForNewAndBase()
+    {
+        var fixture = CompileModule(
+            """
+            public static class TestModule
+            {
+                public static Probe Run(int value) => new Probe(value + 1);
+                public class Probe
+                {
+                    public int Value;
+                    public Probe(string value) => Value = -1;
+                    public Probe(in int value) => Value = value;
+                }
+                public sealed class Derived : Probe
+                {
+                    public Derived() : base(7) { }
+                }
+            }
+            """,
+            "ast-converter.in-constructor-overload");
+        var module = await new AstConverter(fixture.Module, fixture.SemanticModel).Convert();
+        Assert.IsNotNull(module);
+        var probe = fixture.Module.GetTypeMembers("Probe").Single();
+        var constructor = probe.InstanceConstructors.Single(static candidate =>
+            candidate.Parameters[0].RefKind == RefKind.In);
+        var selector = Util.GetMemberConstructorHelperName(constructor);
+        var script = module.ToKnRECMAScript();
+
+        StringAssert.Contains(script, $"new Probe(\"{selector}\", value + 1 | 0)", StringComparison.Ordinal);
+        StringAssert.Contains(script, $"super(\"{selector}\", 7)", StringComparison.Ordinal);
+        _ = new Parser().ParseModule(script);
+    }
+
+    [TestMethod]
+    [DataRow("in value")]
+    [DataRow("value")]
+    public async Task ConvertModule_InConstructorOverload_StorageArgumentHasSourceDiagnostic(string argument)
+    {
+        var fixture = CompileModule(
+            $$"""
+            public static class TestModule
+            {
+                public static Probe Run(int value) => new Probe({{argument}});
+                public class Probe
+                {
+                    public Probe() { }
+                    public Probe(in int value) { }
+                }
+            }
+            """,
+            "ast-converter.in-constructor-overload-storage");
+        var exception = await Assert.ThrowsExactlyAsync<OperationTransformationException>(
+            new AstConverter(fixture.Module, fixture.SemanticModel).Convert);
+
+        StringAssert.Contains(exception.Message, "requires a live readonly location", StringComparison.Ordinal);
+        Assert.AreEqual(argument, exception.SourceLocation.SourceTree!.GetText().ToString(exception.SourceLocation.SourceSpan));
+    }
+
     private static ConstructorFixture CompileModule(string source, string scenarioId)
     {
         var sourceTree = CSharpSyntaxTree.ParseText(

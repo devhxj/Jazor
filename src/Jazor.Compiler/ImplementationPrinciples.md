@@ -498,6 +498,7 @@ JavaScript 原生支持 `class extends`、`super(...)` 和 prototype dispatch。
 - 真实 `constructor` 只按 selector 分派，不保留 `arguments.length` fallback；
 - optional parameter 的省略值在命中分支后按该 overload 自身的默认值补齐；
 - `this(...)` 按 Roslyn 选定的构造函数和源码实参顺序逐段求值，到达链末端后只执行一次基类调用或字段初始化，再逆序运行各构造函数体；
+- `in` 重载参数允许传递临时值，实参引用现有存储时须报错；
 - 数组 `params` 使用 Roslyn 已绑定的单个参数槽，保留显式数组、展开和空数组形式；
 - 对派生类，每个分支各自先执行对应的 `super(...)`，再进入 helper body；
 - helper / dispatcher 的插入位置保持稳定，跟随源码中第一处显式构造函数的位置，不额外把构造函数重排到 class 顶部。
@@ -510,7 +511,7 @@ JavaScript 原生支持 `class extends`、`super(...)` 和 prototype dispatch。
 
 当前必须继续显式拒绝的路径是：
 
-- `ref`、`out`、`in`、`ref readonly` 或非数组 `params` 参与的构造函数重载分派，诊断定位到具体形参；
+- `ref`、`out`、`ref readonly` 或非数组 `params` 参与的构造函数重载分派，诊断定位到具体形参。引用现有存储的 `in` 实参诊断定位到调用位置；
 - 外部基类上的构造函数协议模拟。
 
 这条设计的重点不是“尽量像手写 JS”，而是：

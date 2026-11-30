@@ -47,13 +47,52 @@ public partial class SemanticWalker
     {
         var lowered = new List<LoweredBoundArgument>(arguments.Count);
         var lastSupplied = GetLastSuppliedParameterOrdinal(arguments);
+        var constructor = owner is IInvocationOperation initializer
+            ? initializer.TargetMethod
+            : ((IObjectCreationOperation)owner).Constructor!;
+        var usesSelector = ShouldEmitMemberConstructorSelector(constructor);
         foreach (var argument in arguments)
         {
+            if (usesSelector && argument.Parameter!.RefKind == RefKind.In && IsReadonlyConstructorLocation(argument))
+                throw new OperationTransformationException(argument,
+                    "An in constructor overload argument referring to storage requires a live readonly location. Pass a value expression to create a temporary.");
+
             if (argument.ArgumentKind == ArgumentKind.DefaultValue && argument.Parameter!.Ordinal > lastSupplied)
                 continue;
             lowered.Add(LowerBoundArgument(owner, argument, context, LowerOmittedHostArgument(argument)));
         }
         return CanonicalizeBoundArguments(owner, lowered, context);
+    }
+
+    private static bool IsReadonlyConstructorLocation(IArgumentOperation argument)
+    {
+        if (argument.Syntax is Microsoft.CodeAnalysis.CSharp.Syntax.ArgumentSyntax syntax &&
+            syntax.RefKindKeyword.IsKind(SyntaxKind.InKeyword))
+            return true;
+
+        // Omitted in syntax can still refer to existing storage. A non-identity
+        // conversion creates a temporary, while parentheses preserve the location.
+        var value = argument.Value;
+        while (true)
+        {
+            switch (value)
+            {
+                case IParenthesizedOperation parenthesized:
+                    value = parenthesized.Operand;
+                    continue;
+                case IConversionOperation conversion when conversion.Conversion.IsIdentity:
+                    value = conversion.Operand;
+                    continue;
+                default:
+                    return value is ILocalReferenceOperation { Local.IsConst: false } or
+                        IParameterReferenceOperation or IFieldReferenceOperation { Field.IsConst: false } or
+                        IArrayElementReferenceOperation or IInstanceReferenceOperation or
+                        IPropertyReferenceOperation { Property.ReturnsByRef: true } or
+                        IPropertyReferenceOperation { Property.ReturnsByRefReadonly: true } or
+                        IInvocationOperation { TargetMethod.ReturnsByRef: true } or
+                        IInvocationOperation { TargetMethod.ReturnsByRefReadonly: true };
+            }
+        }
     }
 
     private LoweredBoundArgument LowerBoundArgument(
