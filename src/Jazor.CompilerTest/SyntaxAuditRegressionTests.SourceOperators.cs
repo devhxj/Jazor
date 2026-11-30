@@ -195,4 +195,35 @@ public sealed partial class SyntaxAuditRegressionTests
                 }
             }
             """, null, Expected: "\"rgv+csriGv+c0riGv+bad\""));
+
+    [TestMethod]
+    public Task SourceTruthOperators_GuardConditionsAndShortCircuitOppositeBranches()
+        => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(65, """
+            public static class M
+            {
+                public sealed class Gate
+                {
+                    public int Value;
+                    public static bool operator true(Gate gate) { trace += "t"; return gate.Value == 1; }
+                    public static bool operator false(Gate gate) { trace += "f"; return gate.Value == 2; }
+                    public static Gate operator &(Gate left, Gate right) { trace += "&"; return right; }
+                    public static Gate operator |(Gate left, Gate right) { trace += "|"; return right; }
+                }
+
+                private static string trace = "";
+                private static Gate Read(int value) { trace += value.ToString(); return new Gate { Value = value }; }
+
+                public static string Run()
+                {
+                    if (Read(0)) return "";
+                    var n = Read(1) ? 7 : 0;
+                    var shortAnd = Read(2) && Read(8);
+                    var longAnd = Read(0) && Read(3);
+                    var shortOr = Read(1) || Read(8);
+                    var longOr = Read(0) || Read(4);
+                    return n == 7 && shortAnd.Value == 2 && longAnd.Value == 3 &&
+                        shortOr.Value == 1 && longOr.Value == 4 ? trace : "";
+                }
+            }
+            """, null, Expected: "\"0t1t2f0f3&1t0t4|\""));
 }

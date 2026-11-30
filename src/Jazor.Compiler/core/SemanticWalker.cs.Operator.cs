@@ -1,5 +1,7 @@
+using Acornima;
 using System.Collections.Generic;
 using Acornima.Ast;
+using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -27,6 +29,33 @@ public partial class SemanticWalker
 
     private bool HasEmittedSourceOperator(IMethodSymbol method)
         => Util.IsSourceRuntimeOperator(method) && TryGetCurrentModuleDeclaredName(method.ContainingType, out _);
+
+    private Expression BuildSourceConditionalOperator(
+        IBinaryOperation operation,
+        SenseArgument argument,
+        Expression left,
+        Expression right)
+    {
+        var method = operation.OperatorMethod!;
+        var truthName = operation.OperatorKind == BinaryOperatorKind.ConditionalAnd ? "op_False" : "op_True";
+        var operandType = method.Parameters[0].Type;
+        // C# pairs the bound binary operator with the truth operator for the same
+        // operand type. The truth call determines whether the right side runs at all.
+        var truth = method.ContainingType.GetMembers(truthName).OfType<IMethodSymbol>()
+            .FirstOrDefault(candidate => candidate.IsStatic && candidate.Parameters.Length == 1 &&
+                SymbolEqualityComparer.Default.Equals(candidate.Parameters[0].Type, operandType));
+        if (truth is null)
+            return HandleTransformationFailure<Expression>(operation, "The selected conditional operator requires a matching true/false operator.");
+
+        var temp = CreatePropertyMutationTemp(operation, argument, "conditionalLeft");
+        var test = TryBuildBoundOperatorCall(truth, operation, argument, [temp]);
+        if (test is null)
+            return HandleTransformationFailure<Expression>(operation, "The conditional truth operator requires an emitted implementation.");
+        var combined = TryBuildBoundOperatorCall(method, operation, argument, [temp, right])!;
+        return new SequenceExpression(NodeList.From<Expression>(
+            new AssignmentExpression(Operator.Assignment, temp, left),
+            new ConditionalExpression(test, temp, combined)));
+    }
 
     private Expression? TryBuildUpdateOperatorCall(
         IIncrementOrDecrementOperation operation,

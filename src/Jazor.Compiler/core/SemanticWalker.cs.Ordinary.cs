@@ -943,6 +943,10 @@ public partial class SemanticWalker
 
 		if (operation.OperatorMethod is not null)
 		{
+			if (operation.OperatorKind is BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.ConditionalOr &&
+				HasEmittedSourceOperator(operation.OperatorMethod))
+				return BuildSourceConditionalOperator(operation, argument, left, right);
+
 			var mapped = TryBuildBoundOperatorCall(operation.OperatorMethod, operation, argument, [left, right]);
 			if (mapped is not null)
 				return mapped;
