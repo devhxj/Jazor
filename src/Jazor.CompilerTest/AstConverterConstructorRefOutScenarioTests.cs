@@ -405,6 +405,72 @@ public sealed class AstConverterConstructorRefOutScenarioTests
     }
 
     [TestMethod]
+    public async Task ConvertModule_DerivedInitializer_EvaluatesBeforeBaseArguments()
+    {
+        var fixture = CompileModule(
+            """
+            public static class TestModule
+            {
+                private static int trace;
+                private static int Mark(int digit) => trace = trace * 10 + digit;
+                public static int Run()
+                {
+                    trace = 0;
+                    var instance = new Derived();
+                    return trace + instance.Value;
+                }
+
+                public class Base
+                {
+                    public Base(int ignored) { Mark(3); }
+                }
+
+                public sealed class Derived : Base
+                {
+                    public int Value { get; } = Mark(1);
+                    public Derived() : base(Mark(2)) { Mark(4); }
+                }
+            }
+            """,
+            "ast-converter.derived-initializer-order");
+
+        using var stream = new MemoryStream();
+        var result = fixture.SemanticModel.Compilation.Emit(stream);
+        Assert.IsTrue(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        stream.Position = 0;
+        var context = new System.Runtime.Loader.AssemblyLoadContext(name: null, isCollectible: true);
+        try
+        {
+            var assembly = context.LoadFromStream(stream);
+            Assert.AreEqual(1235, assembly.GetType("TestModule")!.GetMethod("Run")!.Invoke(null, null));
+        }
+        finally
+        {
+            context.Unload();
+        }
+
+        var module = await new AstConverter(fixture.Module, fixture.SemanticModel).Convert();
+        var root = Path.Combine(RepositoryTemp.Root, "jazor-derived-initializer-order-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(root, "module.mjs"), module!.ToKnRECMAScript());
+            var testPath = Path.Combine(root, "module.test.mjs");
+            await File.WriteAllTextAsync(testPath, """
+                import assert from "node:assert/strict";
+                import { Run } from "./module.mjs";
+                globalThis.__jazorTest("derived initializer evaluation precedes base arguments", () => assert.equal(Run(), 1235));
+                """);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await NodeModuleRunner.RunAsync(root, testPath, cancellationToken: timeout.Token);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
     [DataRow(true, DisplayName = "Base constructor reads the derived field through an override")]
     [DataRow(false, DisplayName = "Base constructor reads a constant through an override")]
     public async Task ConvertModule_DerivedInitializer_RejectsOnlyObservedPreBaseStorage(bool readsField)

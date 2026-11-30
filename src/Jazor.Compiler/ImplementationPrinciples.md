@@ -438,9 +438,10 @@ interface 的路线应定义为：
 
 ### 8.5 继承：支持受控的 JS-compatible 子集，超出子集显式失败
 
-普通派生构造器仍按 JavaScript 的 `super()` 时序安装派生字段。编译器诊断可由基类构造链
-直接分派到派生 override、且 override 直接访问带初始化器的实例字段或属性的情况。宿主和
-预编译基类的内部调用、间接分派及可观察的初始化器副作用顺序仍超出这一检测范围。
+普通派生构造器先求值实例初始化器，再求值 `super()` 参数，并在 `super()` 返回后写入
+JavaScript 派生存储。编译器诊断可由源码基类构造链直接分派到派生 override、且 override
+直接访问带初始化器的实例字段或属性的情况。宿主及预编译基类的内部调用和间接分派仍超出
+这一检测范围。派生主构造器的参数捕获及初始化继续走独立路径。
 
 JavaScript 原生支持 `class extends`、`super(...)` 和 prototype dispatch。  
 因此对于与 JS 语义足够接近的 C# class inheritance，compiler 的目标不应是永久拒绝，而应是支持一个清晰、受控的子集。
