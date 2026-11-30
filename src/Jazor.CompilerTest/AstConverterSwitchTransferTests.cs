@@ -266,6 +266,38 @@ public sealed class AstConverterSwitchTransferTests
         await AssertMatchesClr(compilation, [0, 1, 2], "Run");
     }
 
+    [TestMethod]
+    public async Task Convert_PatternSwitchBreak_DisposesResourceBeforeFollowingStatement()
+    {
+        var compilation = Compile("""
+            private static int trace;
+
+            public sealed class Resource : System.IDisposable
+            {
+                public void Dispose() { trace = trace * 10 + 2; }
+            }
+
+            public static int Run(int input)
+            {
+                trace = 0;
+                switch (input)
+                {
+                    case int n when n > 0:
+                    {
+                        using var resource = new Resource();
+                        trace = trace * 10 + 1;
+                        break;
+                    }
+                    default:
+                        trace = 4;
+                        break;
+                }
+                return trace * 10 + 3;
+            }
+            """);
+        await AssertMatchesClr(compilation, [0, 1], "Run");
+    }
+
     private static async Task AssertMatchesClr(CSharpCompilation compilation, int[] inputs, params string[] methodNames)
     {
         using var image = new MemoryStream();

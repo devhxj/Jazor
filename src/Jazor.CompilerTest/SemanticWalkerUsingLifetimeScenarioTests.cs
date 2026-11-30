@@ -76,6 +76,9 @@ public sealed class SemanticWalkerUsingLifetimeScenarioTests
             allNodes.OfType<ThrowStatement>().Any(),
             testCase.Id);
 
+        if (testCase.Id == "semantic.using-lifetime.pattern-switch-case-declaration")
+            Assert.HasCount(1, DescendantsAndSelf(tryStatements.Single().Block).OfType<BreakStatement>());
+
         AssertCallPlacement(node, tryStatements, testCase);
 
         if (!testCase.ExpectedReturn)
@@ -496,7 +499,6 @@ internal static class UsingLifetimeScenarioCatalog
             }
             """,
             [Member("resource", "$jazor$Dispose")],
-            expectedReturn: true,
             expectedProtectedCall: "After"),
         Success(
             "consecutive-declarations",
