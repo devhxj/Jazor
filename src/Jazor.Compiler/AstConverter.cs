@@ -715,11 +715,15 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             // the owning source tree passed C# compilation.
             var model = GetSemanticModel(expressionSyntax);
             var operation = model.GetOperation(expressionSyntax);
-            // Wrapper syntax may have no direct operation; the arrow owns a bound return
-            // including its implicit conversion (notably Expression<TDelegate> lambdas).
-            if (operation is null || SymbolEqualityComparer.Default.Equals(symbol.ReturnType.OriginalDefinition,
+            // The arrow owns the implicit conversion on its bound return. Keep the
+            // direct expression scope for other methods to preserve their emitted names.
+            var arrow = model.GetOperation(expressionSyntax.Parent!);
+            var hasBoundOperatorConversion = arrow is IBlockOperation { Operations.Length: 1 } block &&
+                block.Operations[0] is IReturnOperation { ReturnedValue: IConversionOperation { OperatorMethod: not null } };
+            if (operation is null || hasBoundOperatorConversion ||
+                SymbolEqualityComparer.Default.Equals(symbol.ReturnType.OriginalDefinition,
                     model.Compilation.GetTypeByMetadataName("System.Linq.Expressions.Expression`1")))
-                operation = model.GetOperation(expressionSyntax.Parent!)!;
+                operation = arrow!;
             functionOperation = operation;
             var walker = CreateSemanticWalker(cancellationToken);
             // Keep the historic expression-root scope key stable. The marker only distinguishes

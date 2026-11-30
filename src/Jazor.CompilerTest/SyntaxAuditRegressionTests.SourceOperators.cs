@@ -252,6 +252,20 @@ public sealed partial class SyntaxAuditRegressionTests
     }
 
     [TestMethod]
+    public Task SourceConversion_ExpressionBodiedReturnCallsImplicitOperator()
+        => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(62, """
+            public static class M
+            {
+                public static int? Run() => new Wrapper();
+
+                public sealed class Wrapper
+                {
+                    public static implicit operator int?(Wrapper wrapper) => 5;
+                }
+            }
+            """, null, Expected: "5"));
+
+    [TestMethod]
     [DataRow("-value")]
     [DataRow("value + value")]
     public Task LiftedSourceValueTypeOperators_ReportUnsupportedCarrierAtExpression(string expression)
