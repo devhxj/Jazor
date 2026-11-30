@@ -93,8 +93,6 @@ public partial class SemanticWalker
         if (operation is IBinaryOperation { Type.TypeKind: TypeKind.Delegate, OperatorKind: BinaryOperatorKind.Add or BinaryOperatorKind.Subtract } ||
             operation is ICompoundAssignmentOperation { Target.Type.TypeKind: TypeKind.Delegate })
         {
-            if (operation is IBinaryOperation eventBinary && GetUnsupportedEventBinaryOperationReason(eventBinary) is { } eventFailure)
-                HandleTransformationFailure<Node>(operation, eventFailure);
             HandleTransformationFailure<Node>(operation, "Delegate combination/removal requires an invocation-list protocol. Subscribe individual handlers instead of using JavaScript arithmetic.");
         }
 

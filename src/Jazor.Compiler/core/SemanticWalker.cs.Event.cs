@@ -190,50 +190,6 @@ public sealed partial class SemanticWalker
         }
     }
 
-    private static string? GetUnsupportedEventBinaryOperationReason(IBinaryOperation operation)
-    {
-        var leftIsEvent = TryGetEventReference(operation.LeftOperand, out _);
-        var rightIsEvent = TryGetEventReference(operation.RightOperand, out _);
-        if (!leftIsEvent && !rightIsEvent)
-            return null;
-
-        if (operation.OperatorKind is not (BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals))
-            return "Event delegate equality and delegate combination are not supported by the multicast snapshot protocol. Only comparisons with null are supported for field-like events.";
-
-        var oppositeOperand = leftIsEvent ? operation.RightOperand : operation.LeftOperand;
-        if (IsNullEventComparisonOperand(oppositeOperand))
-            return null;
-
-        return "Event delegate equality and delegate combination are not supported by the multicast snapshot protocol. Only comparisons with null are supported for field-like events.";
-    }
-
-    private static bool TryGetEventReference(IOperation operation, out IEventReferenceOperation eventReference)
-    {
-        while (true)
-        {
-            switch (operation)
-            {
-                case IEventReferenceOperation direct:
-                    eventReference = direct;
-                    return true;
-                case IConversionOperation conversion:
-                    operation = conversion.Operand;
-                    continue;
-                default:
-                    eventReference = null!;
-                    return false;
-            }
-        }
-    }
-
-    private static bool IsNullEventComparisonOperand(IOperation operation)
-    {
-        while (operation is IConversionOperation conversion)
-            operation = conversion.Operand;
-
-        return operation is ILiteralOperation { ConstantValue.HasValue: true, ConstantValue.Value: null };
-    }
-
     private bool TryValidateEventProtocol(IOperation operation, IEventSymbol eventSymbol, out string failure)
     {
         if (!EventLowering.IsSupportedFieldLikeInstanceEvent(eventSymbol, out var reason))

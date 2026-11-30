@@ -782,7 +782,8 @@ public partial class SemanticWalker
 		var isNullish = new NonLogicalBinaryExpression(Operator.Equality, tempId, Null);
 		// Conditional calls to generated accessors and event delegates yield C# null.
 		Expression missing = operation.Type is { SpecialType: not SpecialType.System_Void } &&
-			(TryGetEventReference(operation.Operation, out _) ||
+			(EventLowering.IsEventReference(operation.Operation) ||
+			 operation.WhenNotNull is IEventReferenceOperation ||
 			 operation.WhenNotNull is IPropertyReferenceOperation indexed && IsCurrentModuleRuntimeIndexer(indexed.Property))
 			? Null : Undefined;
 		var guarded = new ConditionalExpression(isNullish, missing, whenNotNull);
@@ -797,6 +798,9 @@ public partial class SemanticWalker
 		// preserving one receiver evaluation and skipping all work when it is nullish.
 		switch (operation)
 		{
+			// Event reads call a snapshot method and must skip that call on a missing receiver.
+			case IEventReferenceOperation:
+				return true;
 			case IPropertyReferenceOperation property:
 				var getter = property.Property.GetMethod!;
 				if (IsCurrentModuleRuntimeIndexer(property.Property) ||
@@ -923,8 +927,13 @@ public partial class SemanticWalker
 	/// <returns>Acornima的ESTree的Node</returns>
 	public override Node? VisitBinaryOperator(IBinaryOperation operation, SenseArgument argument)
 	{
-		if (GetUnsupportedEventBinaryOperationReason(operation) is { } eventFailure)
-			return HandleTransformationFailure<Node>(operation, eventFailure);
+		if (EventLowering.IsEventOrDelegateBinaryOperation(operation))
+		{
+			if (EventLowering.GetBinaryOperationError(operation) is { } error)
+				return HandleTransformationFailure<Node>(operation, error);
+			return new NonLogicalBinaryExpression(CSharpBinaryOperators[operation.OperatorKind],
+				Translate<Expression>(operation.LeftOperand, argument), Translate<Expression>(operation.RightOperand, argument));
+		}
 
 		var left = Translate<Expression>(operation.LeftOperand, argument);
 		var right = Translate<Expression>(operation.RightOperand, argument);

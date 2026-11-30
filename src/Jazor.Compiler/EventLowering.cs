@@ -3,6 +3,7 @@
 // 将事件订阅/取消映射到明确的 JavaScript runtime seam，避免把 CLR event identity 误当作原生 JS 能力。
 using Jazor.Common;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Operations;
 
 namespace Jazor.Compiler;
 
@@ -17,6 +18,45 @@ namespace Jazor.Compiler;
 /// </remarks>
 internal static class EventLowering
 {
+    public static bool IsEventOrDelegateBinaryOperation(IBinaryOperation operation)
+    {
+        if (operation.OperatorKind is BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals)
+        {
+            // A snapshot can escape through a local, parameter or return. Roslyn may also bind
+            // delegate-constrained generics to the operators declared on Delegate/MulticastDelegate.
+            if (operation.OperatorMethod is { } method)
+                return IsDelegateType(method.ContainingType);
+            if (IsDelegateType(operation.LeftOperand.Type) && IsDelegateType(operation.RightOperand.Type))
+                return true;
+        }
+
+        return IsEventReference(operation.LeftOperand) || IsEventReference(operation.RightOperand);
+    }
+
+    public static string? GetBinaryOperationError(IBinaryOperation operation)
+    {
+        if (operation.OperatorKind is not (BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals))
+            return "Only comparisons with null are supported for field-like event values.";
+
+        // Use the converted constant: a user-defined conversion may turn null into a handler.
+        if (operation.LeftOperand.ConstantValue is { HasValue: true, Value: null } ||
+            operation.RightOperand.ConstantValue is { HasValue: true, Value: null })
+            return null;
+
+        return "Delegate equality requires comparing invocation lists. Only comparisons with a compile-time null are supported.";
+    }
+
+    private static bool IsDelegateType(ITypeSymbol? type)
+        => type is { TypeKind: TypeKind.Delegate } or { SpecialType: SpecialType.System_Delegate or SpecialType.System_MulticastDelegate };
+
+    public static bool IsEventReference(IOperation operation)
+    {
+        while (operation is IConversionOperation conversion && (conversion.Conversion.IsIdentity || conversion.Conversion.IsReference))
+            operation = conversion.Operand;
+
+        return operation is IEventReferenceOperation;
+    }
+
     public static bool IsSupportedFieldLikeInstanceEvent(IEventSymbol eventSymbol, out string reason)
     {
         if (eventSymbol.ContainingType.TypeKind != TypeKind.Class || eventSymbol.ContainingType.IsRecord)

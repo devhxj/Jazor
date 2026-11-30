@@ -821,7 +821,14 @@ public partial class Analyzer : DiagnosticAnalyzer
 				}
 				break;
 			case OperationKind.BinaryOperator:
-				CheckOperator(ctx.ReportDiagnostic, ((IBinaryOperation)ctx.Operation).OperatorMethod, ctx.Operation.Syntax.GetLocation());
+				var binary = (IBinaryOperation)ctx.Operation;
+				if (EventLowering.IsEventOrDelegateBinaryOperation(binary))
+				{
+					if (EventLowering.GetBinaryOperationError(binary) is { } error)
+						ctx.ReportDiagnostic(Diagnostic.Create(Rule, binary.Syntax.GetLocation(), error));
+				}
+				else
+					CheckOperator(ctx.ReportDiagnostic, binary.OperatorMethod, binary.Syntax.GetLocation());
 				break;
             case OperationKind.UnaryOperator:
                 CheckOperator(ctx.ReportDiagnostic, ((IUnaryOperation)ctx.Operation).OperatorMethod, ctx.Operation.Syntax.GetLocation());

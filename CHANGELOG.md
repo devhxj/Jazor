@@ -19,8 +19,8 @@
 
 - 结构化 record 的自定义访问器、普通实例方法（含直接接口转换）、默认比较器委托及可空值比较在使用处报错。record 和可空元组的位置模式修正了空值、类型判别及属性读取顺序。by @codex
 - Structural records report errors at custom accessors, instance method uses (including direct interface casts), default comparer method groups and nullable record equality. Positional patterns on records and nullable tuples handle nulls, type identity and property-read order correctly. by @codex
-- 空事件调用返回 `null` 并跳过实参。跨模块 `ref`/`out` 写入、按引用事件、指针、`stackalloc`、内联数组、`sizeof` 和终结器都有源码诊断。by @codex
-- Empty event invocation returns `null` and skips its arguments. Diagnostics identify unsupported cross-module `ref`/`out` writes, by-reference events, pointers, `stackalloc`, inline arrays, `sizeof` and finalizers at their source. by @codex
+- 空事件调用返回 `null` 并跳过实参。委托和事件快照支持与空常量比较。其他委托相等比较、跨模块 `ref`/`out` 写入、按引用事件、指针、`stackalloc`、内联数组、`sizeof` 和终结器都有源码诊断。by @codex
+- Empty event invocation returns `null` and skips arguments. Delegate and event snapshot equality supports null constants. Other delegate comparisons, cross-module `ref`/`out` writes, by-reference events, pointers, `stackalloc`, inline arrays, `sizeof` and finalizers report source diagnostics. by @codex
 - 快速入门补充 F5、`dotnet watch` 和从 JavaScript 调用 C# 的例子，Wiki 中文标题链接已修复。by @codex
 - The quickstarts cover F5, `dotnet watch` and calling C# from JavaScript. Chinese Wiki heading links work again. by @codex
 

@@ -3685,6 +3685,26 @@ public sealed class AstConverterRuntimeClassScenarioTests
 
                     public bool IsEmptyByConvertedEquality() => ((Action<int>?)Changed) == null;
 
+                    public bool IsEmptyByTypedDefault() => GetEventReceiver().Changed == default(Action<int>);
+
+                    public bool HasSnapshot()
+                    {
+                        var snapshot = Changed;
+                        return default != snapshot;
+                    }
+
+                    public bool IsMissingOn(Emitter? other) => other?.Changed == default;
+
+                    private static bool IsMissing<T>(T? value) where T : Delegate => value == null;
+
+                    public bool IsMissingThroughGeneric() => IsMissing(Changed);
+
+                    public bool IsEmptyByNullConstant()
+                    {
+                        const Action<int>? none = null;
+                        return none == Changed;
+                    }
+
                     public void Raise(int value) => Changed?.Invoke(Read(value));
 
                     public void SubscribeOwn() => Changed += GetHandlerReceiver().Record;
@@ -3761,11 +3781,16 @@ public sealed class AstConverterRuntimeClassScenarioTests
 
                 globalThis.__jazorTest("field-like events retain multicast and snapshot semantics", () => {
                   const empty = new Emitter();
+                  assert(empty.IsMissingOn(null) && empty.IsMissingOn(empty), "a missing receiver and an empty event must both yield null");
                   assert(!empty.HasHandlers(), "new event should compare equal to null");
                   assert(empty.IsEmptyByEquality(), "binary event null comparison did not preserve empty state");
                   assert(!empty.IsNonEmptyByInequality(), "binary event inequality did not preserve empty state");
                   assert(empty.IsEmptyByReversedEquality(), "reversed binary event null comparison did not preserve empty state");
                   assert(empty.IsEmptyByConvertedEquality(), "converted binary event null comparison did not preserve empty state");
+                  assert(empty.IsEmptyByTypedDefault() && empty.EventReceiverReads === 1, "typed default must match an empty event after one receiver read");
+                  assert(!empty.HasSnapshot(), "empty snapshot must equal target-typed default");
+                  assert(empty.IsEmptyByNullConstant(), "empty event must equal the delegate constant");
+                  assert(empty.IsMissingThroughGeneric(), "generic delegate null check must match an empty event");
                   empty.Raise(1);
                   assert(empty.ArgumentReads === 0, "conditional raise evaluated arguments without subscribers");
 
@@ -3776,9 +3801,9 @@ public sealed class AstConverterRuntimeClassScenarioTests
 
                   const receiverHandler = () => {};
                   empty.SubscribeThroughEventReceiver(receiverHandler);
-                  assert(empty.EventReceiverReads === 1, "event receiver was not evaluated exactly once during subscription");
+                  assert(empty.EventReceiverReads === 2, "event receiver was not evaluated exactly once during subscription");
                   empty.UnsubscribeThroughEventReceiver(receiverHandler);
-                  assert(empty.EventReceiverReads === 2, "event receiver was not evaluated exactly once during removal");
+                  assert(empty.EventReceiverReads === 3, "event receiver was not evaluated exactly once during removal");
 
                   empty.SubscribeOwn();
                   empty.SubscribeOwn();
@@ -3788,6 +3813,11 @@ public sealed class AstConverterRuntimeClassScenarioTests
                   assert(empty.IsNonEmptyByInequality(), "binary event inequality did not preserve non-empty state");
                   assert(!empty.IsEmptyByReversedEquality(), "reversed binary event null comparison did not preserve non-empty state");
                   assert(!empty.IsEmptyByConvertedEquality(), "converted binary event null comparison did not preserve non-empty state");
+                  assert(!empty.IsEmptyByTypedDefault() && empty.EventReceiverReads === 4, "typed default must differ from a populated event after one receiver read");
+                  assert(empty.HasSnapshot(), "populated snapshot must differ from target-typed default");
+                  assert(!empty.IsEmptyByNullConstant(), "populated event must differ from the delegate constant");
+                  assert(!empty.IsMissingThroughGeneric(), "generic delegate null check must distinguish a populated event");
+                  assert(!empty.IsMissingOn(empty), "conditional event read must preserve a populated snapshot");
                   empty.Raise(3);
                   assert(empty.Trace === "own:3;own:3;", "duplicate subscriptions did not retain order");
 
@@ -3875,20 +3905,38 @@ public sealed class AstConverterRuntimeClassScenarioTests
     }
 
     [TestMethod]
-    public void ConvertRuntimeClass_FieldLikeEventDelegateEquality_RejectsUnsoundFunctionIdentityFallback()
+    [DataRow("", "Changed == handler")]
+    [DataRow("Changed += Record; var first = Changed; var again = Changed;", "first == again")]
+    [DataRow("Changed += Record; var first = Changed; Changed += other.Record; var second = Changed;", "first != second")]
+    [DataRow("Changed += Record; other.Changed += other.Record;", "Changed == other.Changed")]
+    [DataRow("Delegate? first = Changed; Delegate? second = other.Changed;", "first == second")]
+    [DataRow("static bool Same<T>(T? first, T? second) where T : Delegate => first == second;", "Same(Changed, other.Changed)", "first == second")]
+    [DataRow("", "Changed == (Action?)(Factory?)null")]
+    public void ConvertRuntimeClass_FieldLikeEventDelegateEquality_RejectsUnsoundFunctionIdentityFallback(
+        string setup, string comparison, string? expectedSource = null)
     {
         const string scenarioId = "ast-converter-runtime-class.field-like-event-delegate-equality-rejected";
         var fixture = CompileModule(
-            """
+            $$"""
             using System;
 
             public static class TestModule
             {
+                public sealed class Factory
+                {
+                    public static implicit operator Action?(Factory? value) => () => { };
+                }
+
                 public sealed class Widget
                 {
                     public event Action? Changed;
+                    private void Record() { }
 
-                    public bool Matches(Action handler) => Changed == handler;
+                    public bool Matches(Action handler, Widget other)
+                    {
+                        {{setup}}
+                        return {{comparison}};
+                    }
                 }
             }
             """,
@@ -3899,7 +3947,9 @@ public sealed class AstConverterRuntimeClassScenarioTests
             () => converter.ConvertRuntimeClass(fixture.GetType("Widget")),
             scenarioId);
 
-        StringAssert.Contains(exception.Message, "Event delegate equality", StringComparison.Ordinal, scenarioId);
+        StringAssert.Contains(exception.Message, "invocation list", StringComparison.OrdinalIgnoreCase, scenarioId);
+        var location = exception.SourceLocation;
+        Assert.AreEqual(expectedSource ?? comparison, location.SourceTree!.GetText().ToString(location.SourceSpan));
     }
 
     [TestMethod]
@@ -4210,13 +4260,22 @@ public sealed class AstConverterRuntimeClassScenarioTests
     }
 
     [TestMethod]
-    public void ConvertModule_FieldLikeEvent_RejectsDelegateCombinationExpression()
+    [DataRow("Action", "Changed + handler", "Delegate combination/removal")]
+    [DataRow("string", "\"event: \" + Changed", "Only comparisons with null")]
+    public void ConvertModule_FieldLikeEvent_RejectsUnsupportedBinaryOperator(string resultType, string expression, string reason)
     {
         const string scenarioId = "ast-converter-runtime-class.event-delegate-combination-expression-rejected";
         var fixture = CompileModule(
-            """
+            $$"""
             using System;
-            public static class TestModule { public sealed class Widget { public event Action? Changed; public Action Combine(Action handler) => Changed + handler; } }
+            public static class TestModule
+            {
+                public sealed class Widget
+                {
+                    public event Action? Changed;
+                    public {{resultType}} Run(Action handler) => {{expression}};
+                }
+            }
             """,
             scenarioId);
         var converter = new AstConverter(fixture.Module, fixture.SemanticModel);
@@ -4224,7 +4283,8 @@ public sealed class AstConverterRuntimeClassScenarioTests
         var exception = Assert.ThrowsExactly<OperationTransformationException>(
             () => converter.ConvertRuntimeClass(fixture.GetType("Widget")),
             scenarioId);
-        StringAssert.Contains(exception.Message, "Event delegate equality and delegate combination", StringComparison.Ordinal, scenarioId);
+        StringAssert.Contains(exception.Message, reason, StringComparison.Ordinal, scenarioId);
+        Assert.AreEqual(expression, exception.SourceLocation.SourceTree!.GetText().ToString(exception.SourceLocation.SourceSpan));
     }
 
     [TestMethod]
