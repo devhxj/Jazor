@@ -1147,7 +1147,7 @@ public sealed partial class SemanticWalker : OperationVisitor<SenseArgument, Nod
 		return node;
 	}
 
-	private static T WithOriginIfMissing<T>(T node, IOperation operation)
+	internal static T WithOriginIfMissing<T>(T node, IOperation operation)
 		where T : Node
 	{
 		if (node.UserData is not SourceOrigin)

@@ -362,6 +362,51 @@ public sealed class AstConverterConstructorRefOutScenarioTests
         Assert.AreEqual(": this(2)", exception.SourceLocation.SourceTree!.GetText().ToString(exception.SourceLocation.SourceSpan));
     }
 
+    [TestMethod]
+    public async Task ConvertModule_ThisConstructorChainWithCycle_ReportsRoslynErrorAtInitializer()
+    {
+        var tree = CSharpSyntaxTree.ParseText(
+            """
+            public static class TestModule
+            {
+                public sealed class Probe
+                {
+                    public Probe() : this(1) { }
+                    public Probe(int value) : this() { }
+                }
+            }
+            """,
+            TestMetadataReferences.PreviewParseOptions,
+            path: "CircularConstructorChain.cs");
+        var compilation = CSharpCompilation.Create(
+            "CircularConstructorChain",
+            [tree],
+            TestMetadataReferences.Net11,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var errors = compilation.GetDiagnostics()
+            .Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+
+        Assert.IsTrue(errors.Any(static diagnostic => diagnostic.Id == "CS0768"));
+        var module = compilation.GetTypeByMetadataName("TestModule")!;
+        var converter = new AstConverter(module, compilation.GetSemanticModel(tree));
+
+        try
+        {
+            await converter.Convert();
+            Assert.Fail("A circular constructor initializer must fail during conversion.");
+        }
+        catch (SyntaxNodeTransformationException exception)
+        {
+            Assert.AreEqual(SyntaxKind.ThisConstructorInitializer, exception.Kind);
+            Assert.AreSame(tree, exception.SourceLocation.SourceTree);
+        }
+        catch (OperationTransformationException exception)
+        {
+            StringAssert.Contains(exception.Message, "circular this(...) chain", StringComparison.Ordinal);
+            Assert.AreSame(tree, exception.SourceLocation.SourceTree);
+        }
+    }
+
     private static ConstructorFixture CompileModule(string source, string scenarioId)
     {
         var sourceTree = CSharpSyntaxTree.ParseText(

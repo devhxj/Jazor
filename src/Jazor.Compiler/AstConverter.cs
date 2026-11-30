@@ -1568,10 +1568,11 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             // Evaluate with the caller's parameter bindings before introducing callee bindings.
             // 入参先求值，内层块允许构造函数重复使用相同的参数名。
             var argsIdentifier = new Identifier("$args" + target.HelperName);
+            var argumentArray = SemanticWalker.WithOriginIfMissing(
+                new ArrayExpression(NodeList.From<Expression?>(arguments)), initializer);
             statements.Add(new VariableDeclaration(
                 VariableDeclarationKind.Const,
-                NodeList.From(new VariableDeclarator(
-                    argsIdentifier, new ArrayExpression(NodeList.From<Expression?>(arguments))))));
+                NodeList.From(new VariableDeclarator(argsIdentifier, argumentArray))));
             var nested = new List<Statement>(
                 BuildConstructorDispatcherParameterBindings(target, argsIdentifier, firstIndex: 0));
             AppendConstructorChain(nested, target, bySymbol, baseType, fieldAssignments, chain, cancellationToken);
