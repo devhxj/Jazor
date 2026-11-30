@@ -13,6 +13,71 @@ namespace Jazor.CompilerTest;
 public sealed class AstConverterRuntimeClassScenarioTests
 {
     [TestMethod]
+    public async Task ConvertModule_NestedClasses_KeepCollidingTypesAndStaticHelperStateSeparate()
+    {
+        const string scenarioId = "ast-converter-runtime-class.nested-classes";
+        var fixture = CompileModule(
+            """
+            public static class TestModule
+            {
+                public static int Initial = Run();
+                public static int Run() => new Left<int>.Inner(3).Read() + new Right.Inner().Read() + Helper.Read<int>();
+                public class Left<T>
+                {
+                    public class Inner
+                    {
+                        public int Value;
+                        public Inner(int value) { Value = value; }
+                        public int Read() => Value;
+                    }
+                }
+                public class Right
+                {
+                    public class Inner
+                    {
+                        public int Read() => 20;
+                    }
+                }
+                public static class Helper
+                {
+                    public static int State = 1;
+                    public static int Read<T>() => State++;
+                }
+            }
+            """,
+            scenarioId);
+        var converter = new AstConverter(fixture.Module, fixture.SemanticModel);
+
+        var module = await converter.Convert();
+
+        Assert.IsNotNull(module);
+        var script = module.ToKnRECMAScript();
+        _ = new Parser().ParseModule(script);
+        Assert.AreEqual(3, module.Body.OfType<ClassDeclaration>().Count());
+        var root = Path.Combine(RepositoryTemp.Root, "jazor-nested-classes-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(root, "module.mjs"), script);
+            var testPath = Path.Combine(root, "module.test.mjs");
+            await File.WriteAllTextAsync(testPath,
+                """
+                import { Initial, Run } from "./module.mjs";
+                globalThis.__jazorTest("nested class bindings and initialization", () => {
+                    if (Initial !== 24 || Run() !== 25 || Run() !== 26)
+                        throw new Error(`unexpected nested class results, initial=${Initial}`);
+                });
+                """);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await NodeModuleRunner.RunAsync(root, testPath, cancellationToken: timeout.Token);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
     public async Task ConvertModule_NullForgivingFieldInitializer_LowersUnderlyingDefaultValue()
     {
         const string scenarioId = "ast-converter-module.null-forgiving-field-initializer";

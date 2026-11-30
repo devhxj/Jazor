@@ -415,6 +415,10 @@ interface 的路线应定义为：
 - 某些 `IEnumerable<T>` / `IList<T>` / runtime host 接口能参与 lowering；
 - 但 nested interface declaration 本身仍然不应被输出成 JS 声明。
 
+默认模块投影会把嵌套的静态帮助类和更深层的运行时类展开成模块局部声明。类型引用、
+构造调用和继承使用同一个 Roslyn 原始定义名计划，因此同名嵌套类型保持独立；现有宿主
+仍可通过投影策略管理自己单独发射的类声明。类的泛型参数继续采用编译期擦除。
+
 ### 8.5 继承：支持受控的 JS-compatible 子集，超出子集显式失败
 
 JavaScript 原生支持 `class extends`、`super(...)` 和 prototype dispatch。  

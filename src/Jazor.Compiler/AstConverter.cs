@@ -246,6 +246,15 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                 AppendModuleClass(members, baseType, emittedMemberClasses, cancellationToken);
             members.Add(ConvertMemberClass(type, baseType, cancellationToken));
         }
+        // Nested classes are separate lexical bindings. Emit them before ordinary module
+        // initializers, with base declarations ordered by their bound C# symbols.
+        foreach (var type in _moduleNamePlan.FlattenedNestedTypes)
+            AppendModuleClass(members, type, emittedMemberClasses, cancellationToken);
+        foreach (var helper in EnumerateModuleMembersForConversion().OfType<INamedTypeSymbol>())
+        {
+            if (helper.IsStatic && IsRuntimeMemberClass(helper) && ShouldIncludeModuleMember(helper))
+                AppendModuleClass(members, helper, emittedMemberClasses, cancellationToken);
+        }
         foreach (var member in EnumerateModuleMembersForConversion())
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -306,7 +315,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
 
         var baseType = GetSupportedMemberBaseType(symbol);
         if (baseType is not null)
-            AppendModuleClass(members, baseType, emittedMemberClasses, cancellationToken);
+            AppendModuleClass(members, baseType.OriginalDefinition, emittedMemberClasses, cancellationToken);
 
         members.AddRange(ConvertModuleClass(symbol, baseType, cancellationToken));
     }
@@ -1633,7 +1642,8 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                     break;
                 case INamedTypeSymbol nestedClass when
                     ModuleDeclaredNames.ContainsKey(nestedClass.OriginalDefinition) &&
-                    _modulePolicy.ShouldFlattenNestedRuntimeClass(_classSymbol, symbol, nestedClass):
+                    (_moduleNamePlan.FlattenedNestedTypes.Contains(nestedClass.OriginalDefinition, SymbolEqualityComparer.Default) ||
+                     _modulePolicy.ShouldFlattenNestedRuntimeClass(_classSymbol, symbol, nestedClass)):
                     // A host may emit a nested runtime class separately at module scope. The
                     // shared declared-name plan keeps references stable across both declarations.
                     break;
@@ -2283,13 +2293,11 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (symbol.IsStatic)
-            throw new NotSupportedException($"Jazor module class does not support static member class {symbol.Name}.");
-            
         var declaration = ConvertMemberClass(symbol, baseType, cancellationToken);
 
-        if (ShouldBePrivate(symbol.DeclaredAccessibility) ||
-            !ShouldExportModuleMember(symbol))
+        if (symbol.IsStatic || _moduleNamePlan.FlattenedNestedTypes.Contains(symbol.OriginalDefinition, SymbolEqualityComparer.Default) ||
+            _moduleNamePlan.SourceTypes.Contains(symbol.OriginalDefinition, SymbolEqualityComparer.Default) ||
+            ShouldBePrivate(symbol.DeclaredAccessibility) || !ShouldExportModuleMember(symbol))
         {
             yield return declaration;
             yield break;
@@ -2549,7 +2557,8 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         HashSet<string> LocalNames,
         Dictionary<ISymbol, string> DeclaredNames,
         HashSet<string> ReservedImportNames,
-        ImmutableArray<INamedTypeSymbol> SourceTypes);
+        ImmutableArray<INamedTypeSymbol> SourceTypes,
+        ImmutableArray<INamedTypeSymbol> FlattenedNestedTypes);
 
     private IEnumerable<ISymbol> EnumerateModuleMembersForConversion()
         => EnumerateModuleMembers(_classSymbol, _modulePolicy);
@@ -2582,6 +2591,31 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         var usedNames = new HashSet<string>(declaredNames.Values, StringComparer.Ordinal);
         if (declaredNameOverrides is not null)
             usedNames.UnionWith(declaredNameOverrides.Values);
+        var flattenedNestedTypes = ImmutableArray.CreateBuilder<INamedTypeSymbol>();
+        if (ReferenceEquals(modulePolicy, AstConverterModulePolicy.Default))
+        {
+            foreach (var type in EnumerateModuleMembers(classSymbol, modulePolicy).OfType<INamedTypeSymbol>())
+            {
+                if (IsRuntimeMemberClass(type) && (includeMember?.Invoke(type) ?? true))
+                    AddNestedTypes(type);
+            }
+        }
+
+        void AddNestedTypes(INamedTypeSymbol parent)
+        {
+            foreach (var nested in parent.GetTypeMembers())
+            {
+                if (!IsRuntimeMemberClass(nested) || !(includeMember?.Invoke(nested) ?? true))
+                    continue;
+
+                var name = ChooseModuleDeclaredName(nested, usedNames, localNames, modulePolicy, profile);
+                declaredNames.Add(nested.OriginalDefinition, name);
+                reservedImportNames.Add(name);
+                AddNestedTypes(nested);
+                flattenedNestedTypes.Add(nested.OriginalDefinition);
+            }
+        }
+
         foreach (var type in sourceTypes.Where(IsRuntimeMemberClass))
         {
             var name = ChooseModuleDeclaredName(type, usedNames, localNames, modulePolicy, profile);
@@ -2592,7 +2626,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         // needs their source ownership instead of requiring an ambient host marker.
         foreach (var type in sourceTypes.Where(static type => type.TypeKind is TypeKind.Interface or TypeKind.Delegate or TypeKind.Enum))
             declaredNames[type] = Util.GetConfigOrSymbolName(type);
-        return new ModuleNamePlan(localNames, declaredNames, reservedImportNames, sourceTypes);
+        return new ModuleNamePlan(localNames, declaredNames, reservedImportNames, sourceTypes, flattenedNestedTypes.ToImmutable());
 
         static bool IsWithin(INamedTypeSymbol type, INamedTypeSymbol root)
         {
@@ -2635,7 +2669,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                 case IMethodSymbol method when ShouldReserveModuleMethodName(method):
                     ValidateModuleExportPolicy(method, exportedNames);
                     break;
-                case INamedTypeSymbol type when IsRuntimeMemberClass(type):
+                case INamedTypeSymbol type when IsRuntimeMemberClass(type) && !type.IsStatic:
                     ValidateModuleExportPolicy(type, exportedNames);
                     break;
             }
