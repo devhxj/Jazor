@@ -28,16 +28,7 @@ function EnsureWholeNumber(value, message) {
   if (isNaN(value) || Math.floor(value) !== value || value < Number.MIN_SAFE_INTEGER || value > Number.MAX_SAFE_INTEGER)
     throw new Error(message);
 }
-function GetCalendarTypeValue(type) {
-  let numberType, enumType;
-  if (typeof type === "number" && (numberType = type, true))
-    return numberType;
-  if (typeof type === "number" && (enumType = type, true))
-    return Number(enumType);
-  throw new Error("ArgumentException: Invalid GregorianCalendarTypes value.");
-}
-function ValidateCalendarType(type) {
-  let value = GetCalendarTypeValue(type);
+function ValidateCalendarType(value) {
   EnsureWholeNumber(value, "ArgumentOutOfRangeException: GregorianCalendarTypes value was not valid.");
   if (value !== get_LocalizedCalendarType() && value !== get_USEnglishCalendarType() && value !== get_MiddleEastFrenchCalendarType() && value !== get_ArabicCalendarType() && value !== get_TransliteratedEnglishCalendarType() && value !== get_TransliteratedFrenchCalendarType())
     throw new Error("ArgumentOutOfRangeException: GregorianCalendarTypes value was not valid.");
@@ -83,16 +74,16 @@ export function _23b9e8d671b5210e() {
 /*jazor:clr-member System.Globalization.GregorianCalendar.GregorianCalendar(System.Globalization.GregorianCalendarTypes)*/
 export function _c043a86ee7a70c81(type) {
   ValidateCalendarType(type);
-  return new JGregorianCalendar(GetCalendarTypeValue(type), get_DefaultTwoDigitYearMax());
+  return new JGregorianCalendar(type, get_DefaultTwoDigitYearMax());
 }
 /*jazor:clr-member virtual System.Globalization.GregorianCalendar.CalendarType.get*/
 export function _33a82cf70a73ecdd(instance) {
-  return instance.calendarType;
+  return instance.calendarType | 0;
 }
 /*jazor:clr-member virtual System.Globalization.GregorianCalendar.CalendarType.set*/
 export function _ab29134350e86147(instance, value) {
   ValidateCalendarType(value);
-  instance.calendarType = GetCalendarTypeValue(value);
+  instance.calendarType = value;
 }
 /*jazor:clr-member override System.Globalization.GregorianCalendar.AddMonths(System.DateTime, int)*/
 export function _1c4bd410ce12db05(instance, time, months) {
@@ -108,7 +99,7 @@ export function _5f5d0a874674bdea(instance, time) {
 }
 /*jazor:clr-member override System.Globalization.GregorianCalendar.GetDayOfWeek(System.DateTime)*/
 export function _6cdddcc68587ea95(instance, time) {
-  return time.date.getDay();
+  return time.date.getDay() | 0;
 }
 /*jazor:clr-member override System.Globalization.GregorianCalendar.GetDayOfYear(System.DateTime)*/
 export function _81e475ed63f62602(instance, time) {
@@ -172,7 +163,31 @@ export function _9917941c9da950b5(instance, year, month, era) {
 export function _4c3723e9b82aa507(instance, year, era) {
   ValidateEra(era);
   ValidateYear(year);
-  return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  return (($dividend, $divisor) => ($nonzero => {
+    {
+      if ($nonzero === 0)
+        throw new Error("DivideByZeroException");
+      if ($dividend === -2147483648 && $nonzero === -1)
+        throw new Error("OverflowException");
+    }
+    return $dividend % $divisor + 0;
+  })($divisor))(year, 4) === 0 && ((($dividend, $divisor) => ($nonzero => {
+    {
+      if ($nonzero === 0)
+        throw new Error("DivideByZeroException");
+      if ($dividend === -2147483648 && $nonzero === -1)
+        throw new Error("OverflowException");
+    }
+    return $dividend % $divisor + 0;
+  })($divisor))(year, 100) !== 0 || (($dividend, $divisor) => ($nonzero => {
+    {
+      if ($nonzero === 0)
+        throw new Error("DivideByZeroException");
+      if ($dividend === -2147483648 && $nonzero === -1)
+        throw new Error("OverflowException");
+    }
+    return $dividend % $divisor + 0;
+  })($divisor))(year, 400) === 0);
 }
 /*jazor:clr-member override System.Globalization.GregorianCalendar.ToDateTime(int, int, int, int, int, int, int, int)*/
 export function _29ccd13d5e5508f8(instance, year, month, day, hour, minute, second, millisecond, era) {
@@ -198,6 +213,14 @@ export function _cca1b99b56b6a322(instance, year) {
   if (year >= 100)
     return year;
   let century = Math.floor(instance.twoDigitYearMax / 100) * 100;
-  let pivot = instance.twoDigitYearMax % 100;
+  let pivot = (($dividend, $divisor) => ($nonzero => {
+    {
+      if ($nonzero === 0)
+        throw new Error("DivideByZeroException");
+      if ($dividend === -2147483648 && $nonzero === -1)
+        throw new Error("OverflowException");
+    }
+    return $dividend % $divisor + 0;
+  })($divisor))(instance.twoDigitYearMax, 100);
   return year <= pivot ? century + year : century - 100 + year;
 }

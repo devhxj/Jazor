@@ -1054,7 +1054,12 @@ public static class DateTimeModule
 
 		if (text.Length < 16)
 			return false;
-		if (!TryParseIsoDate(text.Substring(0, 10), out year, out month, out day))
+		// Use distinct locals so the emitted ref/out call does not depend on shared storage.
+		var hasDate = TryParseIsoDate(text.Substring(0, 10), out var parsedYear, out var parsedMonth, out var parsedDay);
+		year = parsedYear;
+		month = parsedMonth;
+		day = parsedDay;
+		if (!hasDate)
 			return false;
 
 		var separator = text[10];

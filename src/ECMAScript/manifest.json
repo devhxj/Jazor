@@ -317,7 +317,7 @@
       "type": "module",
       "files": [],
       "path": "clr/System/DateTimeModule.js",
-      "hash": "5186ffccde90d5e0e0c123ec6974f425a4fc2ea7d1501d343921b7139ebb299d",
+      "hash": "499cdac75b1d7e44fdad6d49fa066c33d080513787bf3b5123caa189b87a4eee",
       "moduleDependencies": [
         "clr/System/DoubleModule.js",
         "clr/System/RuntimeModule.js",
@@ -329,7 +329,7 @@
       "type": "module",
       "files": [],
       "path": "clr/System/DateTimeOffsetModule.js",
-      "hash": "d3f0610bc21ad30da93bca037a94570b6f6a18ba10cab1b75071d5a9b69f17cd",
+      "hash": "4f1250c855df3173c0a70d0df1b6eb498179d0069cdc849852c99fa0c552bb50",
       "moduleDependencies": [
         "clr/System/DoubleModule.js",
         "clr/System/RuntimeModule.js",
@@ -387,7 +387,7 @@
       "type": "module",
       "files": [],
       "path": "clr/System/Globalization/GregorianCalendarModule.js",
-      "hash": "9bbbe012800edbb5116f7d4a1bd8d7c38dcb2164c4dce8f908d912626a5bc811",
+      "hash": "595b8c8b7f9026679257c003b1ddc65dcf251a69188ea2fe8f131f587d13bd56",
       "moduleDependencies": [
         "clr/System/DateTimeModule.js",
         "clr/System/RuntimeModule.js"

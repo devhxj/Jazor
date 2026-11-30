@@ -27,19 +27,9 @@ public static class GregorianCalendarModule
 			throw new Error(message);
 	}
 
-	private static Number GetCalendarTypeValue(object type)
+	// GregorianCalendarTypes 已在调用点擦除为 JS number，直接检查枚举值域。
+	private static void ValidateCalendarType(Number value)
 	{
-		if (type is Number numberType)
-			return numberType;
-		if (type is System.Globalization.GregorianCalendarTypes enumType)
-			return NumberValue((int)enumType);
-
-		throw new Error("ArgumentException: Invalid GregorianCalendarTypes value.");
-	}
-
-	private static void ValidateCalendarType(object type)
-	{
-		var value = GetCalendarTypeValue(type);
 		EnsureWholeNumber(value, "ArgumentOutOfRangeException: GregorianCalendarTypes value was not valid.");
 		if (value != LocalizedCalendarType
 			&& value != USEnglishCalendarType
@@ -109,10 +99,10 @@ public static class GregorianCalendarModule
 
 	///<summary>Initializes a new instance of the <see cref="T:System.Globalization.GregorianCalendar" /> class using the specified <see cref="T:System.Globalization.GregorianCalendarTypes" /> value.</summary>
 	[Jazor(Op.Import, "System.Globalization.GregorianCalendar.GregorianCalendar(System.Globalization.GregorianCalendarTypes)")]
-	public static RuntimeModule.JGregorianCalendar _c043a86ee7a70c81(object type)
+	public static RuntimeModule.JGregorianCalendar _c043a86ee7a70c81(Number type)
 	{
 		ValidateCalendarType(type);
-		return new(GetCalendarTypeValue(type), DefaultTwoDigitYearMax);
+		return new(type, DefaultTwoDigitYearMax);
 	}
 
 	[Jazor(Op.Import ,"virtual System.Globalization.GregorianCalendar.CalendarType.get")]
@@ -120,10 +110,10 @@ public static class GregorianCalendarModule
 		=> (System.Globalization.GregorianCalendarTypes)(int)instance.CalendarType;
 
 	[Jazor(Op.Import ,"virtual System.Globalization.GregorianCalendar.CalendarType.set")]
-	public static void _ab29134350e86147(RuntimeModule.JGregorianCalendar instance, object value)
+	public static void _ab29134350e86147(RuntimeModule.JGregorianCalendar instance, Number value)
 	{
 		ValidateCalendarType(value);
-		instance.CalendarType = GetCalendarTypeValue(value);
+		instance.CalendarType = value;
 	}
 
 	///<summary>Returns a <see cref="T:System.DateTime" /> that is the specified number of months away from the specified <see cref="T:System.DateTime" />.</summary>

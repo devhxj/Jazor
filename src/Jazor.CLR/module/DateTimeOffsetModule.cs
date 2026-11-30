@@ -938,7 +938,12 @@ public static class DateTimeOffsetModule
 
 		if (text.Length < 16)
 			return false;
-		if (!TryParseIsoDate(text.Substring(0, 10), out year, out month, out day))
+		// Use distinct locals so the emitted ref/out call does not depend on shared storage.
+		var hasDate = TryParseIsoDate(text.Substring(0, 10), out var parsedYear, out var parsedMonth, out var parsedDay);
+		year = parsedYear;
+		month = parsedMonth;
+		day = parsedDay;
+		if (!hasDate)
 			return false;
 
 		var separator = text[10];
@@ -1137,17 +1142,8 @@ public static class DateTimeOffsetModule
 		return BigIntValue(integralPart) * ticksPerUnit + BigIntValue(Math.Trunc(fractionalPart * NumberValue(ticksPerUnit)));
 	}
 
-	private static Number GetDateTimeStylesValue(object styles)
-	{
-		if (styles is Number numberStyle)
-			return numberStyle;
-		if (styles is System.Globalization.DateTimeStyles enumStyle)
-			return NumberValue((int)enumStyle);
-		if (styles == null)
-			return 0;
-
-		throw new Error("ArgumentException: Invalid DateTimeStyles value.");
-	}
+	private static Number GetDateTimeStylesValue(System.Globalization.DateTimeStyles styles)
+		=> NumberValue((int)styles);
 
 	private static void ValidateDateTimeStyles(Number styles)
 	{
@@ -1163,7 +1159,7 @@ public static class DateTimeOffsetModule
 			throw new Error("ArgumentException: AssumeLocal and AssumeUniversal cannot both be set.");
 	}
 
-	private static RuntimeModule.JDateTimeOffset ApplyDateTimeStyles(RuntimeModule.JDateTimeOffset value, string input, object styles)
+	private static RuntimeModule.JDateTimeOffset ApplyDateTimeStyles(RuntimeModule.JDateTimeOffset value, string input, System.Globalization.DateTimeStyles styles)
 	{
 		var styleValue = GetDateTimeStylesValue(styles);
 		ValidateDateTimeStyles(styleValue);
@@ -1872,12 +1868,12 @@ public static class DateTimeOffsetModule
 
 	///<summary>Converts the specified string representation of a date and time to its <see cref="T:System.DateTimeOffset" /> equivalent using the specified culture-specific format information and formatting style.</summary>
 	[Jazor(Op.Import ,"static System.DateTimeOffset.Parse(string, System.IFormatProvider, System.Globalization.DateTimeStyles)")]
-	public static RuntimeModule.JDateTimeOffset _277a1a2c7845bcdc(string input, Intl.NumberFormat? formatProvider, object styles)
+	public static RuntimeModule.JDateTimeOffset _277a1a2c7845bcdc(string input, Intl.NumberFormat? formatProvider, System.Globalization.DateTimeStyles styles)
 		=> ApplyDateTimeStyles(ParseCore(input), input, styles);
 
 	///<summary>Converts the specified span representation of a date and time to its <see cref="T:System.DateTimeOffset" /> equivalent using the specified culture-specific format information and formatting style.</summary>
 	[Jazor(Op.Import ,"static System.DateTimeOffset.Parse(System.ReadOnlySpan<char>, System.IFormatProvider, System.Globalization.DateTimeStyles)")]
-	public static RuntimeModule.JDateTimeOffset _948a165174740d96(string input, Intl.NumberFormat? formatProvider, object styles)
+	public static RuntimeModule.JDateTimeOffset _948a165174740d96(string input, Intl.NumberFormat? formatProvider, System.Globalization.DateTimeStyles styles)
 		=> ApplyDateTimeStyles(ParseCore(input), input, styles);
 
 	///<summary>Converts the specified string representation of a date and time to its <see cref="T:System.DateTimeOffset" /> equivalent using the specified format and culture-specific format information. The format of the string representation must match the specified format exactly.</summary>
@@ -1987,7 +1983,7 @@ public static class DateTimeOffsetModule
 
 	///<summary>Tries to convert a specified string representation of a date and time to its <see cref="T:System.DateTimeOffset" /> equivalent, and returns a value that indicates whether the conversion succeeded.</summary>
 	[Jazor(Op.Import ,"static System.DateTimeOffset.TryParse(string, System.IFormatProvider, System.Globalization.DateTimeStyles, out System.DateTimeOffset)")]
-	public static Array<object?> _62fe5aa144f2c9e1(string? input, Intl.NumberFormat? formatProvider, object styles, RuntimeModule.JDateTimeOffset result)
+	public static Array<object?> _62fe5aa144f2c9e1(string? input, Intl.NumberFormat? formatProvider, System.Globalization.DateTimeStyles styles, RuntimeModule.JDateTimeOffset result)
 	{
 		ValidateDateTimeStyles(GetDateTimeStylesValue(styles));
 		if (input == null || input.Length == 0)
@@ -2005,7 +2001,7 @@ public static class DateTimeOffsetModule
 
 	///<summary>Tries to convert a specified span representation of a date and time to its <see cref="T:System.DateTimeOffset" /> equivalent, and returns a value that indicates whether the conversion succeeded.</summary>
 	[Jazor(Op.Import ,"static System.DateTimeOffset.TryParse(System.ReadOnlySpan<char>, System.IFormatProvider, System.Globalization.DateTimeStyles, out System.DateTimeOffset)")]
-	public static Array<object?> _9dd0fca0c6a9a4de(string input, Intl.NumberFormat? formatProvider, object styles, RuntimeModule.JDateTimeOffset result)
+	public static Array<object?> _9dd0fca0c6a9a4de(string input, Intl.NumberFormat? formatProvider, System.Globalization.DateTimeStyles styles, RuntimeModule.JDateTimeOffset result)
 		=> _62fe5aa144f2c9e1(input, formatProvider, styles, result);
 
 	///<summary>Converts the specified string representation of a date and time to its <see cref="T:System.DateTimeOffset" /> equivalent using the specified format, culture-specific format information, and style. The format of the string representation must match the specified format exactly.</summary>

@@ -133,7 +133,7 @@ function CreateFromInstantTicks(ticks, kind) {
   return new JDateTime("$ctor_9eb10cd821441a68", new Date(Number(milliseconds)), kind, subMillisecondTicks);
 }
 function GetKind(kind) {
-  let value = Number(kind);
+  let value = Number(kind | 0);
   if (value !== get_DateTimeKindUnspecified() && value !== get_DateTimeKindUtc() && value !== get_DateTimeKindLocal())
     throw new Error("ArgumentException: Invalid DateTimeKind value.");
   return value;
@@ -170,7 +170,7 @@ function GetProviderLocale(provider) {
 }
 function JoinFormatParts(parts) {
   let text = "";
-  for (let i = 0; i < parts.length; i++)
+  for (let i = 0; i < parts.length; i = i + 1 | 0)
     text += parts[i].value;
   return text;
 }
@@ -296,7 +296,7 @@ function GetDateSeparator(locale) {
     day: "2-digit",
     timeZone: "UTC"
   }).formatToParts(new Date(Date.UTC(2000, 0, 2)));
-  for (let i = 0; i < parts.length; i++) {
+  for (let i = 0; i < parts.length; i = i + 1 | 0) {
     let part = parts[i];
     if (part.type === "literal" && part.value.length !== 0)
       return part.value;
@@ -312,7 +312,7 @@ function GetTimeSeparator(locale) {
     hour12: false,
     timeZone: "UTC"
   }).formatToParts(new Date(Date.UTC(2000, 0, 2, 3, 4, 5)));
-  for (let i = 0; i < parts.length; i++) {
+  for (let i = 0; i < parts.length; i = i + 1 | 0) {
     let part = parts[i];
     if (part.type === "literal" && part.value.length !== 0)
       return part.value;
@@ -323,7 +323,7 @@ function GetLocalizedDayPeriod(date, locale) {
   if (locale.length === 0)
     return date.getHours() < 12 ? "AM" : "PM";
   let parts = new Intl.DateTimeFormat(locale, { hour: "numeric", hour12: true }).formatToParts(date);
-  for (let i = 0; i < parts.length; i++) {
+  for (let i = 0; i < parts.length; i = i + 1 | 0) {
     let part = parts[i];
     if (part.type === "dayPeriod")
       return part.value;
@@ -347,7 +347,7 @@ function GetRoundtripSuffix(instance) {
   if (instance.kind === get_DateTimeKindUtc())
     return "Z";
   if (instance.kind === get_DateTimeKindLocal())
-    return FormatOffsetTicks(BigInt(-instance.date.getTimezoneOffset()) * get_OffsetMinuteTicks(), 3);
+    return FormatOffsetTicks(BigInt(-instance.date.getTimezoneOffset() | 0) * get_OffsetMinuteTicks(), 3);
   return "";
 }
 function FormatInvariantGeneralDateTime(instance, includeSeconds) {
@@ -476,25 +476,25 @@ function TryParseAsciiNumber(text, value) {
   value = 0;
   if (text.length === 0)
     return [false, value];
-  for (let index = 0; index < text.length; index++) {
+  for (let index = 0; index < text.length; index = index + 1 | 0) {
     let character = _5ad63706a889c294(text, index);
     if (character.charCodeAt(0) < "0".charCodeAt(0) || character.charCodeAt(0) > "9".charCodeAt(0))
       return [false, value];
-    value = value * 10 + character.charCodeAt(0) - "0".charCodeAt(0);
+    value = ((Math.imul(value, 10) | 0) + character.charCodeAt(0) | 0) - "0".charCodeAt(0) | 0;
   }
   return [true, value];
 }
 function FindNextLiteral(parts, startIndex) {
-  for (let index = startIndex; index < parts.length; index++) {
+  for (let index = startIndex; index < parts.length; index = index + 1 | 0) {
     if (parts[index].type === "literal" && parts[index].value.length > 0)
       return parts[index].value;
   }
   return null;
 }
 function TryGetLocalizedLongMonth(formatter, text, month) {
-  for (let candidate = 1; candidate <= 12; candidate++) {
+  for (let candidate = 1; candidate <= 12; candidate = candidate + 1 | 0) {
     let parts = formatter.formatToParts(CreateLocalDate(2006, candidate, 22));
-    for (let index = 0; index < parts.length; index++) {
+    for (let index = 0; index < parts.length; index = index + 1 | 0) {
       if (parts[index].type === "month" && parts[index].value === text) {
         month = candidate;
         return [true, month];
@@ -519,19 +519,19 @@ function TryParseLocalizedLongDate(text, year, month, day) {
   });
   let parts = formatter.formatToParts(CreateLocalDate(2006, 11, 22));
   let offset = 0;
-  for (let index = 0; index < parts.length; index++) {
+  for (let index = 0; index < parts.length; index = index + 1 | 0) {
     let part = parts[index];
     if (part.type === "literal") {
       if (!text.substring(offset).startsWith(part.value))
         return [false, year, month, day];
-      offset += part.value.length;
+      offset = offset + part.value.length | 0;
       continue;
     }
-    let nextLiteral = FindNextLiteral(parts, index + 1);
+    let nextLiteral = FindNextLiteral(parts, index + 1 | 0);
     let end = nextLiteral === null ? text.length : text.indexOf(nextLiteral, offset);
     if (end < offset)
       return [false, year, month, day];
-    let value = text.substring(offset, offset + (end - offset));
+    let value = text.substring(offset, offset + (end - offset | 0));
     offset = end;
     if (part.type === "year") {
       let __ref$05d25652f46e931f9f971089;
@@ -571,8 +571,8 @@ function FormatFraction(fraction, count, trimTrailingZeros) {
     text = text.substring(0, 0 + count);
   if (!trimTrailingZeros)
     return text;
-  while (text.length > 0 && _5ad63706a889c294(text, text.length - 1).charCodeAt(0) === "0".charCodeAt(0))
-    text = text.substring(0, 0 + (text.length - 1));
+  while (text.length > 0 && _5ad63706a889c294(text, text.length - 1 | 0).charCodeAt(0) === "0".charCodeAt(0))
+    text = text.substring(0, 0 + (text.length - 1 | 0));
   return text;
 }
 function FormatCustomToken(instance, token, count, locale, dateSeparator, timeSeparator) {
@@ -581,18 +581,34 @@ function FormatCustomToken(instance, token, count, locale, dateSeparator, timeSe
   let month = date.getMonth() + 1;
   let day = date.getDate();
   let hour = date.getHours();
-  let hour12 = hour % 12;
+  let hour12 = (($dividend, $divisor) => ($nonzero => {
+    {
+      if ($nonzero === 0)
+        throw new Error("DivideByZeroException");
+      if ($dividend === -2147483648 && $nonzero === -1)
+        throw new Error("OverflowException");
+    }
+    return $dividend % $divisor + 0;
+  })($divisor))(hour, 12);
   if (hour12 === 0)
     hour12 = 12;
   let minute = date.getMinutes();
   let second = date.getSeconds();
   let fraction = BigInt(date.getMilliseconds()) * get_TicksPerMillisecond() + instance.subMillisecondTicks;
-  let offset = instance.kind === get_DateTimeKindLocal() ? BigInt(-date.getTimezoneOffset()) * get_OffsetMinuteTicks() : 0n;
+  let offset = instance.kind === get_DateTimeKindLocal() ? BigInt(-date.getTimezoneOffset() | 0) * get_OffsetMinuteTicks() : 0n;
   let suffix = GetRoundtripSuffix(instance);
   switch (token) {
     case "y":
       if (count === 2)
-        return Pad2(year % 100);
+        return Pad2((($dividend, $divisor) => ($nonzero => {
+          {
+            if ($nonzero === 0)
+              throw new Error("DivideByZeroException");
+            if ($dividend === -2147483648 && $nonzero === -1)
+              throw new Error("OverflowException");
+          }
+          return $dividend % $divisor + 0;
+        })($divisor))(year, 100));
       return PadLeft(year.toString(), count < 4 ? 4 : count);
     case "M":
       if (count === 1)
@@ -635,7 +651,7 @@ function FormatCustomToken(instance, token, count, locale, dateSeparator, timeSe
       return dateSeparator;
     default:
       let text = "";
-      for (let j = 0; j < count; j++)
+      for (let j = 0; j < count; j = j + 1 | 0)
         text += token;
       return text;
   }
@@ -646,36 +662,39 @@ function FormatCustomDateTime(instance, format, provider) {
   let timeSeparator = GetTimeSeparator(locale);
   let text = "";
   for (let i = 0; i < format.length; ) {
+    let __pmut$38a696090feb6c843b369565;
     let token = _5ad63706a889c294(format, i);
     if (token.charCodeAt(0) === "%".charCodeAt(0)) {
-      if (i + 1 >= format.length || _5ad63706a889c294(format, i + 1).charCodeAt(0) === "%".charCodeAt(0))
+      if ((i + 1 | 0) >= format.length || _5ad63706a889c294(format, i + 1 | 0).charCodeAt(0) === "%".charCodeAt(0))
         throw new Error("FormatException: Input string was not in a correct format.");
-      text += FormatCustomToken(instance, _5ad63706a889c294(format, i + 1), 1, locale, dateSeparator, timeSeparator);
-      i += 2;
+      text += FormatCustomToken(instance, _5ad63706a889c294(format, i + 1 | 0), 1, locale, dateSeparator, timeSeparator);
+      i = i + 2 | 0;
       continue;
     }
     if (token.charCodeAt(0) === "\\".charCodeAt(0)) {
-      if (i + 1 < format.length)
-        text += _5ad63706a889c294(format, i + 1);
-      i += 2;
+      if ((i + 1 | 0) < format.length)
+        text += _5ad63706a889c294(format, i + 1 | 0);
+      i = i + 2 | 0;
       continue;
     }
     if (token.charCodeAt(0) === "'".charCodeAt(0) || token.charCodeAt(0) === "\"".charCodeAt(0)) {
+      let __pmut$f89331bc8cd465e799edc32e, __pmut$cb193892b922a510c544f60e;
       let quote = token;
-      i++;
+      __pmut$f89331bc8cd465e799edc32e = i, i = __pmut$f89331bc8cd465e799edc32e + 1 | 0, __pmut$f89331bc8cd465e799edc32e;
       while (i < format.length && _5ad63706a889c294(format, i).charCodeAt(0) !== quote.charCodeAt(0)) {
+        let __pmut$be1986f16ae05ca1aa83de93;
         text += _5ad63706a889c294(format, i);
-        i++;
+        __pmut$be1986f16ae05ca1aa83de93 = i, i = __pmut$be1986f16ae05ca1aa83de93 + 1 | 0, __pmut$be1986f16ae05ca1aa83de93;
       }
       if (i < format.length)
-        i++;
+        __pmut$cb193892b922a510c544f60e = i, i = __pmut$cb193892b922a510c544f60e + 1 | 0, __pmut$cb193892b922a510c544f60e;
       continue;
     }
     let count = 1;
-    while (i + count < format.length && _5ad63706a889c294(format, i + count).charCodeAt(0) === token.charCodeAt(0))
-      count++;
+    while ((i + count | 0) < format.length && _5ad63706a889c294(format, i + count | 0).charCodeAt(0) === token.charCodeAt(0))
+      __pmut$38a696090feb6c843b369565 = count, count = __pmut$38a696090feb6c843b369565 + 1 | 0, __pmut$38a696090feb6c843b369565;
     text += FormatCustomToken(instance, token, count, locale, dateSeparator, timeSeparator);
-    i += count;
+    i = i + count | 0;
   }
   return text;
 }
@@ -731,9 +750,9 @@ function IsAsciiDigit(value) {
 }
 function TryParseTwoDigits(text, start, value) {
   value = 0;
-  if (start < 0 || start + 2 > text.length)
+  if (start < 0 || (start + 2 | 0) > text.length)
     return [false, value];
-  if (!IsAsciiDigit(_5ad63706a889c294(text, start)) || !IsAsciiDigit(_5ad63706a889c294(text, start + 1)))
+  if (!IsAsciiDigit(_5ad63706a889c294(text, start)) || !IsAsciiDigit(_5ad63706a889c294(text, start + 1 | 0)))
     return [false, value];
   value = Number(text.substring(start, start + 2));
   return [true, value];
@@ -744,7 +763,7 @@ function TryParseIsoDate(text, year, month, day) {
   day = 0;
   if (text.length !== 10 || _5ad63706a889c294(text, 4).charCodeAt(0) !== "-".charCodeAt(0) || _5ad63706a889c294(text, 7).charCodeAt(0) !== "-".charCodeAt(0))
     return [false, year, month, day];
-  for (let i = 0; i < text.length; i++) {
+  for (let i = 0; i < text.length; i = i + 1 | 0) {
     if (i === 4 || i === 7)
       continue;
     if (!IsAsciiDigit(_5ad63706a889c294(text, i)))
@@ -761,7 +780,7 @@ function TryParseIsoDate(text, year, month, day) {
 function HasIsoDatePrefix(text) {
   if (text.length < 10 || _5ad63706a889c294(text, 4).charCodeAt(0) !== "-".charCodeAt(0) || _5ad63706a889c294(text, 7).charCodeAt(0) !== "-".charCodeAt(0))
     return false;
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < 10; i = i + 1 | 0) {
     if (i === 4 || i === 7)
       continue;
     if (!IsAsciiDigit(_5ad63706a889c294(text, i)))
@@ -775,7 +794,7 @@ function CreateUtcDateTimeTicks(year, month, day, hour, minute, second, millisec
   return BigInt(utc.getTime()) * get_TicksPerMillisecond() + get_UnixEpochTicks();
 }
 function TryParseIsoDateTime(text, year, month, day, hour, minute, second, millisecond, subMillisecondTicks, kind, offsetTicks) {
-  let __ref$df68ca28dd6531f31a419891, __ref$785c2c1a21f56fd642b9fc4b, __ref$0fb2f79392fa6fd96812067d;
+  let parsedYear, parsedMonth, parsedDay, __ref$5c8461c7ddaa3544cd57608f, __ref$785c2c1a21f56fd642b9fc4b, __ref$0fb2f79392fa6fd96812067d;
   year = 0;
   month = 0;
   day = 0;
@@ -800,7 +819,11 @@ function TryParseIsoDateTime(text, year, month, day, hour, minute, second, milli
       kind,
       offsetTicks
     ];
-  if (!(__ref$df68ca28dd6531f31a419891 = TryParseIsoDate(text.substring(0, 0 + 10), undefined, undefined, undefined), year = __ref$df68ca28dd6531f31a419891[1], month = __ref$df68ca28dd6531f31a419891[2], day = __ref$df68ca28dd6531f31a419891[3], __ref$df68ca28dd6531f31a419891[0]))
+  let hasDate = (__ref$5c8461c7ddaa3544cd57608f = TryParseIsoDate(text.substring(0, 0 + 10), undefined, undefined, undefined), parsedYear = __ref$5c8461c7ddaa3544cd57608f[1], parsedMonth = __ref$5c8461c7ddaa3544cd57608f[2], parsedDay = __ref$5c8461c7ddaa3544cd57608f[3], __ref$5c8461c7ddaa3544cd57608f[0]);
+  year = parsedYear;
+  month = parsedMonth;
+  day = parsedDay;
+  if (!hasDate)
     return [
       false,
       year,
@@ -860,7 +883,7 @@ function TryParseIsoDateTime(text, year, month, day, hour, minute, second, milli
   let index = 16;
   if (index < text.length && _5ad63706a889c294(text, index).charCodeAt(0) === ":".charCodeAt(0)) {
     let __ref$cef5f3c26bb6503514cb4b66;
-    if (!(__ref$cef5f3c26bb6503514cb4b66 = TryParseTwoDigits(text, index + 1, undefined), second = __ref$cef5f3c26bb6503514cb4b66[1], __ref$cef5f3c26bb6503514cb4b66[0]))
+    if (!(__ref$cef5f3c26bb6503514cb4b66 = TryParseTwoDigits(text, index + 1 | 0, undefined), second = __ref$cef5f3c26bb6503514cb4b66[1], __ref$cef5f3c26bb6503514cb4b66[0]))
       return [
         false,
         year,
@@ -888,14 +911,15 @@ function TryParseIsoDateTime(text, year, month, day, hour, minute, second, milli
         kind,
         offsetTicks
       ];
-    index += 3;
+    index = index + 3 | 0;
   }
   if (index < text.length && _5ad63706a889c294(text, index).charCodeAt(0) === ".".charCodeAt(0)) {
-    index++;
+    let __pmut$19e51a1df0917c087db70144, __pmut$6bbdd37285a181323b56aa30;
+    __pmut$19e51a1df0917c087db70144 = index, index = __pmut$19e51a1df0917c087db70144 + 1 | 0, __pmut$19e51a1df0917c087db70144;
     let fractionStart = index;
     while (index < text.length && IsAsciiDigit(_5ad63706a889c294(text, index)))
-      index++;
-    let digits = text.substring(fractionStart, fractionStart + (index - fractionStart));
+      __pmut$6bbdd37285a181323b56aa30 = index, index = __pmut$6bbdd37285a181323b56aa30 + 1 | 0, __pmut$6bbdd37285a181323b56aa30;
+    let digits = text.substring(fractionStart, fractionStart + (index - fractionStart | 0));
     if (digits.length === 0 || digits.length > 7)
       return [
         false,
@@ -929,7 +953,7 @@ function TryParseIsoDateTime(text, year, month, day, hour, minute, second, milli
       kind,
       offsetTicks
     ];
-  if (index === text.length - 1 && (_5ad63706a889c294(text, index).charCodeAt(0) === "Z".charCodeAt(0) || _5ad63706a889c294(text, index).charCodeAt(0) === "z".charCodeAt(0))) {
+  if (index === (text.length - 1 | 0) && (_5ad63706a889c294(text, index).charCodeAt(0) === "Z".charCodeAt(0) || _5ad63706a889c294(text, index).charCodeAt(0) === "z".charCodeAt(0))) {
     kind = get_DateTimeKindUtc();
     return [
       true,
@@ -961,12 +985,12 @@ function TryParseIsoDateTime(text, year, month, day, hour, minute, second, milli
       offsetTicks
     ];
   kind = get_DateTimeKindLocal();
-  let remaining = text.length - index - 1;
+  let remaining = (text.length - index | 0) - 1 | 0;
   let offsetHours;
   let offsetMinutes;
   if (remaining === 2) {
     let __ref$02ee7cb66cc939f0c9e44686;
-    if (!(__ref$02ee7cb66cc939f0c9e44686 = TryParseTwoDigits(text, index + 1, undefined), offsetHours = __ref$02ee7cb66cc939f0c9e44686[1], __ref$02ee7cb66cc939f0c9e44686[0]))
+    if (!(__ref$02ee7cb66cc939f0c9e44686 = TryParseTwoDigits(text, index + 1 | 0, undefined), offsetHours = __ref$02ee7cb66cc939f0c9e44686[1], __ref$02ee7cb66cc939f0c9e44686[0]))
       return [
         false,
         year,
@@ -984,7 +1008,7 @@ function TryParseIsoDateTime(text, year, month, day, hour, minute, second, milli
   }
   else if (remaining === 4) {
     let __ref$02ee7cb66cc939f0c9e44686, __ref$a3fc711d2137fd6d45e645c0;
-    if (!(__ref$02ee7cb66cc939f0c9e44686 = TryParseTwoDigits(text, index + 1, undefined), offsetHours = __ref$02ee7cb66cc939f0c9e44686[1], __ref$02ee7cb66cc939f0c9e44686[0]) || !(__ref$a3fc711d2137fd6d45e645c0 = TryParseTwoDigits(text, index + 3, undefined), offsetMinutes = __ref$a3fc711d2137fd6d45e645c0[1], __ref$a3fc711d2137fd6d45e645c0[0]))
+    if (!(__ref$02ee7cb66cc939f0c9e44686 = TryParseTwoDigits(text, index + 1 | 0, undefined), offsetHours = __ref$02ee7cb66cc939f0c9e44686[1], __ref$02ee7cb66cc939f0c9e44686[0]) || !(__ref$a3fc711d2137fd6d45e645c0 = TryParseTwoDigits(text, index + 3 | 0, undefined), offsetMinutes = __ref$a3fc711d2137fd6d45e645c0[1], __ref$a3fc711d2137fd6d45e645c0[0]))
       return [
         false,
         year,
@@ -999,9 +1023,9 @@ function TryParseIsoDateTime(text, year, month, day, hour, minute, second, milli
         offsetTicks
       ];
   }
-  else if (remaining === 5 && _5ad63706a889c294(text, index + 3).charCodeAt(0) === ":".charCodeAt(0)) {
+  else if (remaining === 5 && _5ad63706a889c294(text, index + 3 | 0).charCodeAt(0) === ":".charCodeAt(0)) {
     let __ref$02ee7cb66cc939f0c9e44686, __ref$47e33b86713c879fe13144c2;
-    if (!(__ref$02ee7cb66cc939f0c9e44686 = TryParseTwoDigits(text, index + 1, undefined), offsetHours = __ref$02ee7cb66cc939f0c9e44686[1], __ref$02ee7cb66cc939f0c9e44686[0]) || !(__ref$47e33b86713c879fe13144c2 = TryParseTwoDigits(text, index + 4, undefined), offsetMinutes = __ref$47e33b86713c879fe13144c2[1], __ref$47e33b86713c879fe13144c2[0]))
+    if (!(__ref$02ee7cb66cc939f0c9e44686 = TryParseTwoDigits(text, index + 1 | 0, undefined), offsetHours = __ref$02ee7cb66cc939f0c9e44686[1], __ref$02ee7cb66cc939f0c9e44686[0]) || !(__ref$47e33b86713c879fe13144c2 = TryParseTwoDigits(text, index + 4 | 0, undefined), offsetMinutes = __ref$47e33b86713c879fe13144c2[1], __ref$47e33b86713c879fe13144c2[0]))
       return [
         false,
         year,
@@ -1107,7 +1131,7 @@ function TryParseTimeOnly(text, hour, minute, second, millisecond, subMillisecon
   let index = 5;
   if (index < text.length && _5ad63706a889c294(text, index).charCodeAt(0) === ":".charCodeAt(0)) {
     let __ref$aacc5489b0c85c0946be82b6;
-    if (!(__ref$aacc5489b0c85c0946be82b6 = TryParseTwoDigits(text, index + 1, undefined), second = __ref$aacc5489b0c85c0946be82b6[1], __ref$aacc5489b0c85c0946be82b6[0]))
+    if (!(__ref$aacc5489b0c85c0946be82b6 = TryParseTwoDigits(text, index + 1 | 0, undefined), second = __ref$aacc5489b0c85c0946be82b6[1], __ref$aacc5489b0c85c0946be82b6[0]))
       return [
         false,
         hour,
@@ -1129,14 +1153,15 @@ function TryParseTimeOnly(text, hour, minute, second, millisecond, subMillisecon
         kind,
         offsetTicks
       ];
-    index += 3;
+    index = index + 3 | 0;
   }
   if (index < text.length && _5ad63706a889c294(text, index).charCodeAt(0) === ".".charCodeAt(0)) {
-    index++;
+    let __pmut$1d76ed339e9750c7a260745b, __pmut$d30ca63dd735793c20aff95d;
+    __pmut$1d76ed339e9750c7a260745b = index, index = __pmut$1d76ed339e9750c7a260745b + 1 | 0, __pmut$1d76ed339e9750c7a260745b;
     let fractionStart = index;
     while (index < text.length && IsAsciiDigit(_5ad63706a889c294(text, index)))
-      index++;
-    let digits = text.substring(fractionStart, fractionStart + (index - fractionStart));
+      __pmut$d30ca63dd735793c20aff95d = index, index = __pmut$d30ca63dd735793c20aff95d + 1 | 0, __pmut$d30ca63dd735793c20aff95d;
+    let digits = text.substring(fractionStart, fractionStart + (index - fractionStart | 0));
     if (digits.length === 0 || digits.length > 7)
       return [
         false,
@@ -1164,7 +1189,7 @@ function TryParseTimeOnly(text, hour, minute, second, millisecond, subMillisecon
       kind,
       offsetTicks
     ];
-  if (index === text.length - 1 && (_5ad63706a889c294(text, index).charCodeAt(0) === "Z".charCodeAt(0) || _5ad63706a889c294(text, index).charCodeAt(0) === "z".charCodeAt(0))) {
+  if (index === (text.length - 1 | 0) && (_5ad63706a889c294(text, index).charCodeAt(0) === "Z".charCodeAt(0) || _5ad63706a889c294(text, index).charCodeAt(0) === "z".charCodeAt(0))) {
     kind = get_DateTimeKindLocal();
     return [
       true,
@@ -1190,12 +1215,12 @@ function TryParseTimeOnly(text, hour, minute, second, millisecond, subMillisecon
       offsetTicks
     ];
   kind = get_DateTimeKindLocal();
-  let remaining = text.length - index - 1;
+  let remaining = (text.length - index | 0) - 1 | 0;
   let offsetHours;
   let offsetMinutes;
   if (remaining === 2) {
     let __ref$c749f6aa5d8c1eafff51846a;
-    if (!(__ref$c749f6aa5d8c1eafff51846a = TryParseTwoDigits(text, index + 1, undefined), offsetHours = __ref$c749f6aa5d8c1eafff51846a[1], __ref$c749f6aa5d8c1eafff51846a[0]))
+    if (!(__ref$c749f6aa5d8c1eafff51846a = TryParseTwoDigits(text, index + 1 | 0, undefined), offsetHours = __ref$c749f6aa5d8c1eafff51846a[1], __ref$c749f6aa5d8c1eafff51846a[0]))
       return [
         false,
         hour,
@@ -1210,7 +1235,7 @@ function TryParseTimeOnly(text, hour, minute, second, millisecond, subMillisecon
   }
   else if (remaining === 4) {
     let __ref$c749f6aa5d8c1eafff51846a, __ref$6fdaed36e52beb5277b9c4b1;
-    if (!(__ref$c749f6aa5d8c1eafff51846a = TryParseTwoDigits(text, index + 1, undefined), offsetHours = __ref$c749f6aa5d8c1eafff51846a[1], __ref$c749f6aa5d8c1eafff51846a[0]) || !(__ref$6fdaed36e52beb5277b9c4b1 = TryParseTwoDigits(text, index + 3, undefined), offsetMinutes = __ref$6fdaed36e52beb5277b9c4b1[1], __ref$6fdaed36e52beb5277b9c4b1[0]))
+    if (!(__ref$c749f6aa5d8c1eafff51846a = TryParseTwoDigits(text, index + 1 | 0, undefined), offsetHours = __ref$c749f6aa5d8c1eafff51846a[1], __ref$c749f6aa5d8c1eafff51846a[0]) || !(__ref$6fdaed36e52beb5277b9c4b1 = TryParseTwoDigits(text, index + 3 | 0, undefined), offsetMinutes = __ref$6fdaed36e52beb5277b9c4b1[1], __ref$6fdaed36e52beb5277b9c4b1[0]))
       return [
         false,
         hour,
@@ -1222,9 +1247,9 @@ function TryParseTimeOnly(text, hour, minute, second, millisecond, subMillisecon
         offsetTicks
       ];
   }
-  else if (remaining === 5 && _5ad63706a889c294(text, index + 3).charCodeAt(0) === ":".charCodeAt(0)) {
+  else if (remaining === 5 && _5ad63706a889c294(text, index + 3 | 0).charCodeAt(0) === ":".charCodeAt(0)) {
     let __ref$c749f6aa5d8c1eafff51846a, __ref$3a02b978764034c46294047c;
-    if (!(__ref$c749f6aa5d8c1eafff51846a = TryParseTwoDigits(text, index + 1, undefined), offsetHours = __ref$c749f6aa5d8c1eafff51846a[1], __ref$c749f6aa5d8c1eafff51846a[0]) || !(__ref$3a02b978764034c46294047c = TryParseTwoDigits(text, index + 4, undefined), offsetMinutes = __ref$3a02b978764034c46294047c[1], __ref$3a02b978764034c46294047c[0]))
+    if (!(__ref$c749f6aa5d8c1eafff51846a = TryParseTwoDigits(text, index + 1 | 0, undefined), offsetHours = __ref$c749f6aa5d8c1eafff51846a[1], __ref$c749f6aa5d8c1eafff51846a[0]) || !(__ref$3a02b978764034c46294047c = TryParseTwoDigits(text, index + 4 | 0, undefined), offsetMinutes = __ref$3a02b978764034c46294047c[1], __ref$3a02b978764034c46294047c[0]))
       return [
         false,
         hour,
@@ -1296,7 +1321,7 @@ function CreateAddUnitTicks(value, ticksPerUnit) {
   return BigInt(integralPart) * ticksPerUnit + BigInt(Math.trunc(fractionalPart * Number(ticksPerUnit)));
 }
 function GetDateTimeStylesValue(styles) {
-  return Number(styles);
+  return Number(styles | 0);
 }
 function ValidateDateTimeStyles(styles) {
   if (styles < 0 || Math.floor(styles) !== styles || (styles & ~get_AllowedDateTimeStylesMask()) !== 0)
@@ -1357,10 +1382,18 @@ function AddMonthsCore(instance, months) {
   let year = instance.date.getFullYear();
   let monthIndex = (year - 1) * 12 + instance.date.getMonth() + months;
   let newYear = Math.floor(monthIndex / 12) + 1;
-  let newMonthIndex = monthIndex % 12;
+  let newMonthIndex = (($dividend, $divisor) => ($nonzero => {
+    {
+      if ($nonzero === 0)
+        throw new Error("DivideByZeroException");
+      if ($dividend === -2147483648 && $nonzero === -1)
+        throw new Error("OverflowException");
+    }
+    return $dividend % $divisor + 0;
+  })($divisor))(monthIndex, 12);
   if (newMonthIndex < 0)
-    newMonthIndex += 12;
-  let newMonth = newMonthIndex + 1;
+    newMonthIndex = newMonthIndex + 12 | 0;
+  let newMonth = newMonthIndex + 1 | 0;
   let day = instance.date.getDate();
   let daysInMonth = GetDaysInMonth(newYear, newMonth);
   let newDay = day > daysInMonth ? daysInMonth : day;
@@ -1375,19 +1408,19 @@ function HasExplicitOffset(input) {
   if (spaceIndex > timeIndex)
     timeIndex = spaceIndex;
   if (input.length >= 6) {
-    let signIndex = input.length - 6;
+    let signIndex = input.length - 6 | 0;
     let sign = _5ad63706a889c294(input, signIndex);
-    if ((sign.charCodeAt(0) === "+".charCodeAt(0) || sign.charCodeAt(0) === "-".charCodeAt(0)) && _5ad63706a889c294(input, input.length - 3).charCodeAt(0) === ":".charCodeAt(0) && signIndex > timeIndex)
+    if ((sign.charCodeAt(0) === "+".charCodeAt(0) || sign.charCodeAt(0) === "-".charCodeAt(0)) && _5ad63706a889c294(input, input.length - 3 | 0).charCodeAt(0) === ":".charCodeAt(0) && signIndex > timeIndex)
       return true;
   }
   if (input.length >= 5) {
-    let signIndex = input.length - 5;
+    let signIndex = input.length - 5 | 0;
     let sign = _5ad63706a889c294(input, signIndex);
     if ((sign.charCodeAt(0) === "+".charCodeAt(0) || sign.charCodeAt(0) === "-".charCodeAt(0)) && signIndex > timeIndex)
       return true;
   }
   if (input.length >= 3) {
-    let signIndex = input.length - 3;
+    let signIndex = input.length - 3 | 0;
     let sign = _5ad63706a889c294(input, signIndex);
     if ((sign.charCodeAt(0) === "+".charCodeAt(0) || sign.charCodeAt(0) === "-".charCodeAt(0)) && signIndex > timeIndex)
       return true;
@@ -1399,18 +1432,18 @@ function ExtractSubMillisecondTicks(input) {
   let spaceIndex = input.lastIndexOf(" ");
   if (spaceIndex > timeIndex)
     timeIndex = spaceIndex;
-  let fractionIndex = input.indexOf(".", timeIndex + 1);
+  let fractionIndex = input.indexOf(".", timeIndex + 1 | 0);
   if (fractionIndex < 0)
     return get_ZeroTicks();
   let end = input.length;
-  for (let i = fractionIndex + 1; i < input.length; i++) {
+  for (let i = fractionIndex + 1 | 0; i < input.length; i = i + 1 | 0) {
     let c = _5ad63706a889c294(input, i);
     if (c.charCodeAt(0) < "0".charCodeAt(0) || c.charCodeAt(0) > "9".charCodeAt(0)) {
       end = i;
       break;
     }
   }
-  let digits = ((__jz_arg0, __jz_arg1, __jz_arg2) => __jz_arg0.substring(__jz_arg1, __jz_arg1 + __jz_arg2))(input, fractionIndex + 1, end - fractionIndex - 1);
+  let digits = ((__jz_arg0, __jz_arg1, __jz_arg2) => __jz_arg0.substring(__jz_arg1, __jz_arg1 + __jz_arg2))(input, fractionIndex + 1 | 0, (end - fractionIndex | 0) - 1 | 0);
   if (digits.length === 0 || digits.length > 7)
     throw new Error(`FormatException: String '${input ?? ""}' was not recognized as a valid DateTime.`);
   while (digits.length < 7)
@@ -1485,9 +1518,33 @@ export function _4fef4795bcbef97f(date, time) {
   let milliseconds = Number(time.ticks / get_TicksPerMillisecond());
   let subMillisecondTicks = time.ticks % get_TicksPerMillisecond();
   let hour = Math.floor(milliseconds / 3600000);
-  let minute = Math.floor(milliseconds / 60000) % 60;
-  let second = Math.floor(milliseconds / 1000) % 60;
-  let millisecond = milliseconds % 1000;
+  let minute = (($dividend, $divisor) => ($nonzero => {
+    {
+      if ($nonzero === 0)
+        throw new Error("DivideByZeroException");
+      if ($dividend === -2147483648 && $nonzero === -1)
+        throw new Error("OverflowException");
+    }
+    return $dividend % $divisor + 0;
+  })($divisor))(Math.floor(milliseconds / 60000), 60);
+  let second = (($dividend, $divisor) => ($nonzero => {
+    {
+      if ($nonzero === 0)
+        throw new Error("DivideByZeroException");
+      if ($dividend === -2147483648 && $nonzero === -1)
+        throw new Error("OverflowException");
+    }
+    return $dividend % $divisor + 0;
+  })($divisor))(Math.floor(milliseconds / 1000), 60);
+  let millisecond = (($dividend, $divisor) => ($nonzero => {
+    {
+      if ($nonzero === 0)
+        throw new Error("DivideByZeroException");
+      if ($dividend === -2147483648 && $nonzero === -1)
+        throw new Error("OverflowException");
+    }
+    return $dividend % $divisor + 0;
+  })($divisor))(milliseconds, 1000);
   return CreateDateTime_19b9b04d7a90c04d(CreateLocalDateTime(date.year, date.month, date.day, hour, minute, second, millisecond), get_DateTimeKindUnspecified(), subMillisecondTicks);
 }
 /*jazor:clr-member System.DateTime.DateTime(System.DateOnly, System.TimeOnly, System.DateTimeKind)*/
@@ -1599,7 +1656,7 @@ export function _0edfd00dcc8d70d0(t1, t2) {
   let ticks1 = GetTicks_a125094c105bae75(t1);
   let ticks2 = GetTicks_a125094c105bae75(t2);
   if (ticks1 < ticks2)
-    return -1;
+    return -1 | 0;
   if (ticks1 > ticks2)
     return 1;
   return 0;
@@ -1618,7 +1675,7 @@ export function _40c6426fdc505e97(instance, value) {
   let ticks = GetTicks_a125094c105bae75(instance);
   let otherTicks = GetTicks_a125094c105bae75(value);
   if (ticks < otherTicks)
-    return -1;
+    return -1 | 0;
   if (ticks > otherTicks)
     return 1;
   return 0;
@@ -1697,7 +1754,7 @@ export function _3b9ecf5fd3c301db(instance) {
 }
 /*jazor:clr-member System.DateTime.DayOfWeek.get*/
 export function _6070f1709c491634(instance) {
-  return instance.date.getDay();
+  return instance.date.getDay() | 0;
 }
 /*jazor:clr-member System.DateTime.DayOfYear.get*/
 export function _4f6ca20bf1aaa2d3(instance) {
@@ -1716,7 +1773,7 @@ export function _f263cff61e6628a9(instance) {
 }
 /*jazor:clr-member System.DateTime.Kind.get*/
 export function _551add245db0b701(instance) {
-  return instance.kind;
+  return instance.kind | 0;
 }
 /*jazor:clr-member System.DateTime.Millisecond.get*/
 export function _742a8bcf918b97e6(instance) {
@@ -1769,7 +1826,31 @@ export function _4a9da83e9cb28c1a(year) {
   EnsureWholeNumber(year, "ArgumentOutOfRangeException: Year must be a whole number between 1 and 9999.");
   if (year < 1 || year > 9999)
     throw new Error("ArgumentOutOfRangeException: Year must be between 1 and 9999.");
-  return year % 4 === 0 && year % 100 !== 0 || year % 400 === 0;
+  return (($dividend, $divisor) => ($nonzero => {
+    {
+      if ($nonzero === 0)
+        throw new Error("DivideByZeroException");
+      if ($dividend === -2147483648 && $nonzero === -1)
+        throw new Error("OverflowException");
+    }
+    return $dividend % $divisor + 0;
+  })($divisor))(year, 4) === 0 && (($dividend, $divisor) => ($nonzero => {
+    {
+      if ($nonzero === 0)
+        throw new Error("DivideByZeroException");
+      if ($dividend === -2147483648 && $nonzero === -1)
+        throw new Error("OverflowException");
+    }
+    return $dividend % $divisor + 0;
+  })($divisor))(year, 100) !== 0 || (($dividend, $divisor) => ($nonzero => {
+    {
+      if ($nonzero === 0)
+        throw new Error("DivideByZeroException");
+      if ($dividend === -2147483648 && $nonzero === -1)
+        throw new Error("OverflowException");
+    }
+    return $dividend % $divisor + 0;
+  })($divisor))(year, 400) === 0;
 }
 /*jazor:clr-member static System.DateTime.Parse(string)*/
 export function _a8a015c2d2bff2f6(s) {
