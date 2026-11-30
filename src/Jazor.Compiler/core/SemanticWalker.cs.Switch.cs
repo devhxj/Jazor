@@ -96,8 +96,8 @@ public partial class SemanticWalker
 
 	private Node BuildSwitchDispatch(ISwitchOperation operation, SenseArgument argument, IBranchOperation firstTransfer)
 	{
-		// The generated loop must never capture an authored continue, and a fresh case block
-		// cannot model storage carried from another section. Reject these shapes at the goto.
+		// Each case dispatches into a fresh lexical block. Storage carried across sections
+		// would need to outlive that block, so reject the jump at the authored goto.
 		var localSections = new Dictionary<ILocalSymbol, ISwitchCaseOperation>(SymbolEqualityComparer.Default);
 		foreach (var section in operation.Cases)
 		{
@@ -110,12 +110,10 @@ public partial class SemanticWalker
 
 		foreach (var section in operation.Cases)
 		{
-			if (OperationTree.ContainsOperation(section, child =>
-				child is IBranchOperation { BranchKind: BranchKind.Continue } branch && ContinuesOutsideSwitch(branch, operation)) ||
-				section.Descendants().OfType<ILocalReferenceOperation>().Any(local =>
+			if (section.Descendants().OfType<ILocalReferenceOperation>().Any(local =>
 					localSections.TryGetValue(local.Local, out var owner) && owner != section))
 				return HandleTransformationFailure<Node>(firstTransfer,
-					"Goto case/default requires switch-local control flow and local variables scoped to one section.");
+					"Goto case/default requires local variables scoped to one section.");
 		}
 
 		var context = EnsureScopeContext(operation, argument).EnterScope(operation, ScopeSite.NestedBlock());
@@ -140,6 +138,7 @@ public partial class SemanticWalker
 
 		var previous = _switchDispatch;
 		_switchDispatch = new SwitchDispatch(operation, state, loop, targets);
+		_branchDispatchBoundaries.Add(operation);
 		try
 		{
 			for (var index = 0; index < operation.Cases.Length; index++)
@@ -154,6 +153,7 @@ public partial class SemanticWalker
 		finally
 		{
 			_switchDispatch = previous;
+			_branchDispatchBoundaries.RemoveAt(_branchDispatchBoundaries.Count - 1);
 		}
 
 		// Select once, then dispatch by the Roslyn-bound section, even across JS finally.
@@ -166,14 +166,6 @@ public partial class SemanticWalker
 		var selectSection = new SwitchStatement(discriminant, NodeList.From(selection));
 		return new NestedBlockStatement(NodeList.From(MaterializeScopedStatements(context,
 			new Statement[] { declaration, selectSection, reenter })));
-	}
-
-	private static bool ContinuesOutsideSwitch(IBranchOperation branch, ISwitchOperation operation)
-	{
-		for (var parent = branch.Parent; parent is not null && parent != operation; parent = parent.Parent)
-			if (parent is ILoopOperation loop && SymbolEqualityComparer.Default.Equals(loop.ContinueLabel, branch.Target))
-				return false;
-		return branch.Syntax is not ContinueStatementSyntax { Name: not null };
 	}
 
 	private static NumericLiteral SwitchSectionNumber(int index)

@@ -182,10 +182,10 @@ public partial class SemanticWalker
 	public override Node? VisitBranch(IBranchOperation operation, SenseArgument argument)
 	{
 		if (operation.BranchKind == BranchKind.Break)
-			return new BreakStatement(GetBranchLabel(operation));
+			return new BreakStatement(GetBranchLabel(operation, argument));
 
 		if (operation.BranchKind == BranchKind.Continue)
-			return new ContinueStatement(GetBranchLabel(operation));
+			return new ContinueStatement(GetBranchLabel(operation, argument));
 
 		if (IsSwitchTransfer(operation))
 			return VisitSwitchTransfer(operation);
@@ -193,16 +193,16 @@ public partial class SemanticWalker
 		return VisitLabelTransfer(operation);
 	}
 
-	private Identifier? GetBranchLabel(IBranchOperation operation)
+	private Identifier? GetBranchLabel(IBranchOperation operation, SenseArgument argument)
 	{
 		// Roslyn binds the branch target to an internal symbol, while the authored label is carried
 		// by the syntax node. Preserve that identifier directly so nested-loop control flow remains
 		// valid JavaScript (`break outer;` / `continue outer;`).
 		if (operation.Syntax is BreakStatementSyntax breakSyntax)
-			return breakSyntax.Name is null ? null : new Identifier(breakSyntax.Name.Identifier.Text);
+			return breakSyntax.Name is null ? GetDispatchedLoopLabel(operation, argument) : new Identifier(breakSyntax.Name.Identifier.Text);
 
 		if (operation.Syntax is ContinueStatementSyntax continueSyntax)
-			return continueSyntax.Name is null ? null : new Identifier(continueSyntax.Name.Identifier.Text);
+			return continueSyntax.Name is null ? GetDispatchedLoopLabel(operation, argument) : new Identifier(continueSyntax.Name.Identifier.Text);
 
 		return HandleTransformationFailure<Identifier>(
 			operation,

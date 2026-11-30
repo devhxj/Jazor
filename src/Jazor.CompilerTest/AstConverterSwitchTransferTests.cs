@@ -118,6 +118,81 @@ public sealed class AstConverterSwitchTransferTests
         await AssertMatchesClr(compilation, [-1, 0, 1, 3], "Run", "RunInsideTry");
     }
 
+    [TestMethod]
+    public async Task Convert_NestedDispatchers_PreserveEnclosingLoopBranchesAndCleanup()
+    {
+        var compilation = Compile("""
+            public static int Run(int input)
+            {
+                int trace = 0;
+                outer:
+                for (int i = 0; i < 3; i++)
+                {
+                    try
+                    {
+                        switch (input)
+                        {
+                            case 0: goto default;
+                            default:
+                            {
+                                again:
+                                trace = trace * 10 + 1;
+                                if (trace == 1) goto again;
+                                try
+                                {
+                                    if (input == 0) continue;
+                                    if (input == 1) break outer;
+                                    continue outer;
+                                }
+                                finally { trace = trace * 10 + 2; }
+                            }
+                        }
+                    }
+                    finally { trace = trace * 10 + 3; }
+                }
+                return trace;
+            }
+
+            public static int RunLabelBreak(int input)
+            {
+                int trace = 0;
+                foreach (int value in new[] { 1, 2, 3 })
+                {
+                    again:
+                    trace = trace * 10 + value;
+                    if (trace == 1) goto again;
+                    try
+                    {
+                        if (value == input) break;
+                        continue;
+                    }
+                    finally { trace = trace * 10 + 4; }
+                }
+                return trace;
+            }
+            public static int RunNamedLabel(int input)
+            {
+                int trace = 0;
+                if (input == 0) goto outer;
+                trace = 1;
+                outer:
+                for (int i = 0; i < 3; ++i)
+                {
+                    switch (input)
+                    {
+                        case 0: goto default;
+                        default:
+                            trace += i + 1;
+                            if (i == 1 && input == 1) break outer;
+                            continue outer;
+                    }
+                }
+                return trace;
+            }
+            """);
+        await AssertMatchesClr(compilation, [0, 1, 2], "Run", "RunLabelBreak", "RunNamedLabel");
+    }
+
     private static async Task AssertMatchesClr(CSharpCompilation compilation, int[] inputs, params string[] methodNames)
     {
         using var image = new MemoryStream();
@@ -169,8 +244,6 @@ public sealed class AstConverterSwitchTransferTests
     [TestMethod]
     [DataRow("switch (input) { case int n when n == 0: goto default; default: break; }",
         "constant-only switch", DisplayName = "Pattern section")]
-    [DataRow("while (input-- > 0) { switch (input) { case 0: goto default; default: continue; } }",
-        "switch-local control flow", DisplayName = "Continue to enclosing loop")]
     [DataRow("switch (input) { case 0: int x = 1; goto default; default: x = 2; return x; }",
         "local variables scoped to one section", DisplayName = "Local storage referenced across sections")]
     public async Task Convert_UnsupportedSwitchTransfer_ReportsTheAuthoredGoto(string body, string message)

@@ -12,6 +12,49 @@ public partial class SemanticWalker
     private sealed record LabelDispatch(Identifier State, Identifier Loop, Dictionary<ILabelSymbol, int> Targets);
 
     private readonly List<LabelDispatch> _labelDispatches = [];
+    private readonly List<IOperation> _branchDispatchBoundaries = [];
+    private readonly Dictionary<ILoopOperation, Identifier> _dispatchLoopLabels = [];
+
+    // A synthetic switch or loop can capture an unqualified branch. Resolve the
+    // authored loop by Roslyn symbol and label its actual JavaScript iteration statement.
+    private Identifier? GetDispatchedLoopLabel(IBranchOperation branch, SenseArgument argument)
+    {
+        if (_branchDispatchBoundaries.Count == 0)
+            return null;
+
+        var crossesDispatcher = false;
+        for (var parent = branch.Parent; parent is not null; parent = parent.Parent)
+        {
+            if (parent is IAnonymousFunctionOperation or ILocalFunctionOperation)
+                break;
+
+            if (parent is ILoopOperation loop && SymbolEqualityComparer.Default.Equals(branch.Target,
+                    branch.BranchKind == BranchKind.Continue ? loop.ContinueLabel : loop.ExitLabel))
+                return crossesDispatcher ? GetLoopLabel(loop, argument) : null;
+
+            crossesDispatcher |= _branchDispatchBoundaries.Contains(parent);
+        }
+        return null;
+    }
+
+    private Identifier GetLoopLabel(ILoopOperation loop, SenseArgument argument)
+    {
+        if (!_dispatchLoopLabels.TryGetValue(loop, out var label))
+        {
+            label = new Identifier(AllocateUniqueName(loop, argument, LoweringSite.DispatchLoopLabel()));
+            _dispatchLoopLabels.Add(loop, label);
+        }
+        return label;
+    }
+
+    private Statement LabelDispatchedLoop(ILoopOperation loop, Statement statement)
+    {
+        if (!_dispatchLoopLabels.TryGetValue(loop, out var label))
+            return statement;
+
+        _dispatchLoopLabels.Remove(loop);
+        return new LabeledStatement(label, statement);
+    }
 
     private List<Statement>? LowerLabelDispatch(IBlockOperation block, SenseArgument context)
     {
@@ -46,7 +89,7 @@ public partial class SemanticWalker
             block.Locals.Any(local => local.Locations.Any(location => location.SourceSpan.Start >= suffixStart)) ||
             statements.Skip(firstDispatched).Any(statement => ContainsDispatchEscape(statement, block)))
             return HandleTransformationFailure<List<Statement>>(firstTransfer,
-                "Goto statements are not supported across block-local declarations, local functions, or enclosing loop/switch transfers.");
+                "Goto statements are not supported across block-local declarations, local functions, or enclosing switch breaks.");
 
         var prefix = TranslateOperationsToStatements(statements.Take(firstDispatched), context);
         var state = new Identifier(AllocateUniqueName(firstTransfer, context, LoweringSite.LabelDispatch("state")));
@@ -56,21 +99,18 @@ public partial class SemanticWalker
         var sectionStart = firstDispatched;
         var body = new List<IOperation>();
         _labelDispatches.Add(dispatch);
+        _branchDispatchBoundaries.Add(block);
         try
         {
             for (var index = firstDispatched; index < statements.Length; index++)
             {
                 var statement = statements[index];
-                if (statement is ILabeledOperation)
+                if (statement is ILabeledOperation && index != sectionStart)
                 {
-                    if (index != sectionStart)
-                    {
-                        AppendSection();
-                        sectionStart = index;
-                    }
-                    while (statement is ILabeledOperation label)
-                        statement = label.Operation!;
+                    AppendSection();
+                    sectionStart = index;
                 }
+                // A source label can still be the target of a named break or continue.
                 body.Add(statement);
             }
             AppendSection();
@@ -78,6 +118,7 @@ public partial class SemanticWalker
         finally
         {
             _labelDispatches.RemoveAt(_labelDispatches.Count - 1);
+            _branchDispatchBoundaries.RemoveAt(_branchDispatchBoundaries.Count - 1);
         }
 
         // Natural execution falls through to the next segment. A goto first updates the
@@ -103,24 +144,20 @@ public partial class SemanticWalker
         if (statement is ILocalFunctionOperation)
             return true;
         return OperationTree.ContainsOperation(statement, candidate =>
-            candidate is IBranchOperation { BranchKind: BranchKind.Break or BranchKind.Continue } branch &&
-            DispatchWouldCapture(branch, block));
-    }
-
-    private static bool DispatchWouldCapture(IBranchOperation branch, IBlockOperation block)
-    {
-        for (var parent = branch.Parent; parent is not null && parent != block; parent = parent.Parent)
         {
-            var target = parent switch
-            {
-                ILoopOperation loop => branch.BranchKind == BranchKind.Continue ? loop.ContinueLabel : loop.ExitLabel,
-                ISwitchOperation @switch when branch.BranchKind == BranchKind.Break => @switch.ExitLabel,
-                _ => null
-            };
-            if (SymbolEqualityComparer.Default.Equals(target, branch.Target))
+            if (candidate is not IBranchOperation { BranchKind: BranchKind.Break } branch)
                 return false;
-        }
-        return true;
+
+            var outsideDispatcher = false;
+            for (var parent = branch.Parent; parent is not null; parent = parent.Parent)
+            {
+                if (parent is ISwitchOperation @switch && SymbolEqualityComparer.Default.Equals(@switch.ExitLabel, branch.Target))
+                    return outsideDispatcher;
+
+                outsideDispatcher |= ReferenceEquals(parent, block);
+            }
+            return false;
+        });
     }
 
     private Node VisitLabelTransfer(IBranchOperation branch)
