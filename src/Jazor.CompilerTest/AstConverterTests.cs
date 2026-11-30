@@ -924,40 +924,6 @@ Assert.AreEqual(
     }
 
     [TestMethod]
-    [DataRow("")]
-    [DataRow(": Base")]
-    public async Task Convert_ClassWithThisConstructorInitializer_DiagnosesAuthoredInitializer(string baseClause)
-    {
-        var code = $$"""
-            public static class TestClass
-            {
-                public class Base { }
-
-                public class NestedClass {{baseClause}}
-                {
-                    public NestedClass() : this(value: 1)
-                    {
-                    }
-
-                    public NestedClass(int value = 2)
-                    {
-                    }
-                }
-            }
-            """;
-
-        var (classSymbol, semanticModel) = CompileAndGetSymbol(code);
-        var converter = new AstConverter(classSymbol, semanticModel);
-
-        var exception = await Assert.ThrowsExactlyAsync<SyntaxNodeTransformationException>(converter.Convert);
-
-        Assert.AreEqual(SyntaxKind.ThisConstructorInitializer, exception.Kind);
-        StringAssert.Contains(exception.Message, "NestedClass", StringComparison.Ordinal);
-        StringAssert.Contains(exception.Message, "this(...) constructor chaining", StringComparison.Ordinal);
-        Assert.AreEqual(": this(value: 1)", exception.SourceLocation.SourceTree!.GetText().ToString(exception.SourceLocation.SourceSpan));
-    }
-
-    [TestMethod]
     public async Task Convert_ClassWithNestedPrimaryConstructor_LowersInitializersAndCapturedParameters()
     {
         var code = """

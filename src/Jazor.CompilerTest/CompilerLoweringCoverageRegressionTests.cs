@@ -139,7 +139,7 @@ public sealed class CompilerLoweringCoverageRegressionTests
         var primary = module.GetTypeMembers("Primary").Single();
         var converter = new AstConverter(module, model);
         var method = typeof(AstConverter).GetMethod(
-            "GetPrimaryConstructorInitializers",
+            "GetInstanceConstructorInitializers",
             BindingFlags.Instance | BindingFlags.NonPublic)!;
 
         var result = ((System.Collections.IEnumerable)method.Invoke(converter, [primary])!)

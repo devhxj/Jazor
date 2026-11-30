@@ -29,7 +29,7 @@ public partial class SemanticWalker
         Expression Value,
         Expression? WriteBackTarget);
 
-    internal List<Expression> LowerBaseConstructorArguments(IInvocationOperation initializer, SenseArgument context)
+    internal List<Expression> LowerConstructorInitializerArguments(IInvocationOperation initializer, SenseArgument context)
     {
         foreach (var argument in initializer.Arguments)
         {

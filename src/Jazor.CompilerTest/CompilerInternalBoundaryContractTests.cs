@@ -1072,7 +1072,7 @@ public sealed class CompilerInternalBoundaryContractTests
         var profile = module.GetTypeMembers("Profile").Single();
         var converter = new AstConverter(module, compilation.GetSemanticModel(syntaxTree));
         var method = typeof(AstConverter).GetMethod(
-            "GetPrimaryConstructorInitializers",
+            "GetInstanceConstructorInitializers",
             BindingFlags.Instance | BindingFlags.NonPublic)!;
 
         var initializers = method.Invoke(converter, [profile])!;

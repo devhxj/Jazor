@@ -248,6 +248,120 @@ public sealed class AstConverterConstructorRefOutScenarioTests
         }
     }
 
+    [TestMethod]
+    public async Task ConvertModule_ThisConstructorChain_EvaluatesArgumentsAndBodiesInOrder()
+    {
+        const string scenarioId = "ast-converter.this-constructor-chain";
+        var fixture = CompileModule(
+            """
+            public static class TestModule
+            {
+                private static string trace = "";
+                private static int Log(string label, int value)
+                {
+                    trace += label;
+                    return value;
+                }
+
+                public static string Run()
+                {
+                    trace = "";
+                    var standalone = new Standalone();
+                    var derived = new Derived();
+                    return trace + ":" + standalone.Value + ":" + derived.Value;
+                }
+
+                public class Base
+                {
+                    public int Value;
+                    public Base(int value) => Value = Log("B", value);
+                }
+
+                public sealed class Derived : Base
+                {
+
+                    public Derived() : this(Log("A", 1)) => Log("D", 0);
+                    public Derived(int value) : this(second: Log("Y", value), first: Log("X", value + 1))
+                    {
+                        Log("C", 0);
+                    }
+                    public Derived(string value) : base(99) { }
+                    public Derived(int first, int second, int offset = 3) : base(Log("S", first + second + offset))
+                    {
+                        Value += 7;
+                        Log("E", 0);
+                    }
+                }
+
+                public sealed class Standalone
+                {
+                    private int field = Log("G", 4);
+                    public int Value;
+                    public Standalone() : this(Log("H", 2)) => Log("J", 0);
+                    public Standalone(int value) => Value = Log("I", value + field);
+                }
+            }
+            """,
+            scenarioId);
+
+        var module = await new AstConverter(fixture.Module, fixture.SemanticModel).Convert();
+        var script = module?.ToKnRECMAScript();
+
+        Assert.IsNotNull(script, scenarioId);
+        _ = new Parser().ParseModule(script);
+
+        var root = Path.Combine(RepositoryTemp.Root, "jazor-this-constructor-chain-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(root, "module.mjs"), script);
+            var testPath = Path.Combine(root, "this-constructor-chain.test.mjs");
+            await File.WriteAllTextAsync(
+                testPath,
+                """
+                import { Run } from "./module.mjs";
+
+                globalThis.__jazorTest("this chain evaluates constructor bodies and arguments once", () => {
+                  const result = Run();
+                  if (result !== "HGIJAYXSBECD:6:13")
+                    throw new Error(`constructor chain result: ${result}`);
+                });
+                """);
+
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await NodeModuleRunner.RunAsync(root, testPath, cancellationToken: timeout.Token);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async Task ConvertModule_ThisConstructorChainWithDerivedInitializer_DiagnosesAuthoredInitializer()
+    {
+        var fixture = CompileModule(
+            """
+            public static class TestModule
+            {
+                public class Base { }
+                public sealed class Derived : Base
+                {
+                    public int Value = 1;
+                    public Derived() : this(2) { }
+                    public Derived(int value) { Value += value; }
+                }
+            }
+            """,
+            "ast-converter.this-chain-derived-initializer");
+
+        var exception = await Assert.ThrowsExactlyAsync<OperationTransformationException>(
+            new AstConverter(fixture.Module, fixture.SemanticModel).Convert);
+
+        StringAssert.Contains(exception.Message, "requires pre-base instance initialization", StringComparison.Ordinal);
+        Assert.AreEqual(": this(2)", exception.SourceLocation.SourceTree!.GetText().ToString(exception.SourceLocation.SourceSpan));
+    }
+
     private static ConstructorFixture CompileModule(string source, string scenarioId)
     {
         var sourceTree = CSharpSyntaxTree.ParseText(

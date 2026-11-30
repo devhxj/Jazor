@@ -1007,7 +1007,7 @@ public sealed class CompilerCoverage98BoundaryTests
         var runtimeBase = GetPrivateInstance(typeof(AstConverter), "GetSupportedRuntimeClassBaseType", typeof(INamedTypeSymbol));
         Assert.IsNull(runtimeBase.Invoke(converter, [module]));
 
-        var initializers = GetPrivateInstance(typeof(AstConverter), "GetPrimaryConstructorInitializers", typeof(INamedTypeSymbol));
+        var initializers = GetPrivateInstance(typeof(AstConverter), "GetInstanceConstructorInitializers", typeof(INamedTypeSymbol));
         Assert.IsNotEmpty((System.Collections.IEnumerable)initializers.Invoke(converter, [primary])!);
         Assert.IsEmpty((System.Collections.IEnumerable)initializers.Invoke(converter, [derived])!);
 
@@ -1102,7 +1102,7 @@ public sealed class CompilerCoverage98BoundaryTests
 
         var getInitializers = GetPrivateInstance(
             typeof(AstConverter),
-            "GetPrimaryConstructorInitializers",
+            "GetInstanceConstructorInitializers",
             typeof(INamedTypeSymbol));
         var initializers = (System.Collections.IEnumerable)getInitializers.Invoke(converter, [primary])!;
         Assert.IsNotEmpty(initializers);

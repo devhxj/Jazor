@@ -43,7 +43,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
 {
     private sealed record MemberConstructorLowering(
         IMethodSymbol Symbol,
-        IInvocationOperation? BaseInvocation,
+        IInvocationOperation? Initializer,
         FunctionBody Body,
         string HelperName,
         ImmutableArray<PrimaryConstructorParameterStorage> PrimaryParameterStorage);
@@ -52,7 +52,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         IParameterSymbol Parameter,
         string FieldName);
 
-    private sealed record PrimaryConstructorInitializer(
+    private sealed record InstanceConstructorInitializer(
         IFieldSymbol Field,
         EqualsValueClauseSyntax Syntax);
 
@@ -1414,6 +1414,10 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
     {
         cancellationToken.ThrowIfCancellationRequested();
 
+        if (lowering.Initializer?.Syntax is ConstructorInitializerSyntax initializer &&
+            initializer.IsKind(SyntaxKind.ThisConstructorInitializer))
+            throw new OperationTransformationException(lowering.Initializer, "The chained constructor is excluded from the runtime class.");
+
         var parameters = new List<Node>();
         if (lowering.Symbol.Parameters.Length > 0)
         {
@@ -1424,7 +1428,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         var body = lowering.Body;
         if (baseType is not null)
         {
-            var statements = CreateSuperConstructorStatements(lowering.BaseInvocation, lowering.Symbol.ContainingType, cancellationToken);
+            var statements = CreateSuperConstructorStatements(lowering.Initializer, lowering.Symbol.ContainingType, cancellationToken);
             statements.AddRange(body.Body);
             body = new FunctionBody(NodeList.From(statements), body.Strict);
         }
@@ -1467,6 +1471,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         INamedTypeSymbol containingType,
         IReadOnlyList<MemberConstructorLowering> lowerings,
         INamedTypeSymbol? baseType,
+        ImmutableArray<InstanceConstructorInitializer> instanceInitializers,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -1489,25 +1494,19 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                         optional: false))))
         };
 
+        var bySymbol = lowerings.ToDictionary<MemberConstructorLowering, IMethodSymbol>(
+            static lowering => lowering.Symbol.OriginalDefinition,
+            SymbolEqualityComparer.Default);
+        var fieldAssignments = instanceInitializers
+            .Select(initializer => (Statement)new NonSpecialExpressionStatement(
+                new AssignmentExpression(Operator.Assignment, BuildFieldAccess(initializer.Field),
+                    ConvertInstanceConstructorInitializerExpression(initializer.Syntax, null, containingType, cancellationToken))))
+            .ToImmutableArray();
         foreach (var lowering in lowerings)
         {
-            var branchStatements = new List<Statement>();
-
-            foreach (var binding in BuildConstructorDispatcherParameterBindings(lowering, argsIdentifier))
-                branchStatements.Add(binding);
-
-            if (baseType is not null)
-                branchStatements.AddRange(CreateSuperConstructorStatements(lowering.BaseInvocation, containingType, cancellationToken));
-
-            branchStatements.Add(new NonSpecialExpressionStatement(
-                new CallExpression(
-                    new MemberExpression(
-                        new ThisExpression(),
-                        new Identifier(lowering.HelperName),
-                        computed: false,
-                        optional: false),
-                    NodeList.From<Expression>(lowering.Symbol.Parameters.Select(static parameter => new Identifier(parameter.Name))),
-                    optional: false)));
+            var branchStatements = new List<Statement>(
+                BuildConstructorDispatcherParameterBindings(lowering, argsIdentifier, firstIndex: 1));
+            AppendConstructorChain(branchStatements, lowering, bySymbol, baseType, fieldAssignments, new HashSet<ISymbol>(SymbolEqualityComparer.Default), cancellationToken);
             branchStatements.Add(new ReturnStatement(null));
 
             statements.Add(new IfStatement(
@@ -1538,6 +1537,60 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             computed: false,
             isStatic: false,
             decorators: NodeList.Empty<Decorator>());
+    }
+
+    private void AppendConstructorChain(
+        List<Statement> statements,
+        MemberConstructorLowering lowering,
+        IReadOnlyDictionary<IMethodSymbol, MemberConstructorLowering> bySymbol,
+        INamedTypeSymbol? baseType,
+        ImmutableArray<Statement> fieldAssignments,
+        HashSet<ISymbol> chain,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        chain.Add(lowering.Symbol.OriginalDefinition);
+        var initializer = lowering.Initializer;
+        if (initializer?.Syntax is ConstructorInitializerSyntax syntax &&
+            syntax.IsKind(SyntaxKind.ThisConstructorInitializer))
+        {
+            var targetSymbol = initializer.TargetMethod.OriginalDefinition;
+            if (chain.Contains(targetSymbol))
+                throw new OperationTransformationException(initializer, "The constructor initializer forms a circular this(...) chain.");
+            if (!bySymbol.TryGetValue(targetSymbol, out var target))
+                throw new OperationTransformationException(initializer, "The chained constructor is excluded from the runtime class.");
+
+            var context = CreateImportAwareArgument(Sense.Any);
+            var arguments = CreateSemanticWalker(cancellationToken).LowerConstructorInitializerArguments(initializer, context);
+            MergeImports(context);
+            statements.AddRange(MaterializeTemporaryDeclarationPrefix(context));
+
+            // Evaluate with the caller's parameter bindings before introducing callee bindings.
+            // 入参先求值，内层块允许构造函数重复使用相同的参数名。
+            var argsIdentifier = new Identifier("$args" + target.HelperName);
+            statements.Add(new VariableDeclaration(
+                VariableDeclarationKind.Const,
+                NodeList.From(new VariableDeclarator(
+                    argsIdentifier, new ArrayExpression(NodeList.From<Expression?>(arguments))))));
+            var nested = new List<Statement>(
+                BuildConstructorDispatcherParameterBindings(target, argsIdentifier, firstIndex: 0));
+            AppendConstructorChain(nested, target, bySymbol, baseType, fieldAssignments, chain, cancellationToken);
+            statements.Add(new NestedBlockStatement(NodeList.From(nested)));
+        }
+        else if (baseType is not null)
+        {
+            statements.AddRange(CreateSuperConstructorStatements(initializer, lowering.Symbol.ContainingType, cancellationToken));
+        }
+        else
+        {
+            statements.AddRange(fieldAssignments);
+        }
+
+        statements.Add(new NonSpecialExpressionStatement(
+            new CallExpression(
+                new MemberExpression(new ThisExpression(), new Identifier(lowering.HelperName), computed: false, optional: false),
+                NodeList.From<Expression>(lowering.Symbol.Parameters.Select(static parameter => new Identifier(parameter.Name))),
+                optional: false)));
     }
 
     private MethodDefinition ConvertMemberConstructorHelper(MemberConstructorLowering lowering)
@@ -1586,15 +1639,23 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             !GetSemanticModel(GetFieldInitializerSyntax(field)!).GetConstantValue(GetFieldInitializerSyntax(field)!.Value).HasValue);
         var constructorLowerings = GetMemberConstructorLowerings(symbol, baseType, cancellationToken);
         var hasExplicitConstructor = constructorLowerings.Count > 0;
-        var hasPrimaryConstructor = constructorLowerings
-            .SelectMany(static lowering => lowering.PrimaryParameterStorage)
-            .Any();
-        var primaryConstructorInitializerFields = hasPrimaryConstructor
-            ? new HashSet<IFieldSymbol>(
-                GetPrimaryConstructorInitializers(symbol)
-                    .Select(static initializer => initializer.Field.OriginalDefinition),
-                SymbolEqualityComparer.Default)
-            : new HashSet<IFieldSymbol>(SymbolEqualityComparer.Default);
+        var hasPrimaryConstructor = constructorLowerings.Any(static lowering =>
+            lowering.Symbol.DeclaringSyntaxReferences[0].GetSyntax() is ClassDeclarationSyntax);
+        var chainedInitializer = constructorLowerings.Select(static lowering => lowering.Initializer)
+            .FirstOrDefault(static initializer => initializer?.Syntax is ConstructorInitializerSyntax syntax &&
+                syntax.IsKind(SyntaxKind.ThisConstructorInitializer));
+        var instanceInitializers = hasPrimaryConstructor || chainedInitializer is not null
+            ? GetInstanceConstructorInitializers(symbol)
+            : ImmutableArray<InstanceConstructorInitializer>.Empty;
+        // Derived JS fields are installed after super() while CLR field initializers run
+        // before it. A chain cannot reproduce a base body observing those initialized fields.
+        if (chainedInitializer is not null && baseType is not null && !instanceInitializers.IsEmpty)
+            throw new OperationTransformationException(chainedInitializer,
+                "A derived this(...) constructor chain with instance field or property initializers requires pre-base instance initialization.");
+
+        var deferredInitializers = new HashSet<IFieldSymbol>(
+            instanceInitializers.Select(static initializer => initializer.Field.OriginalDefinition),
+            SymbolEqualityComparer.Default);
         var constructorsEmitted = false;
 
         foreach (var member in EnumerateExtensionAwareMembers(symbol))
@@ -1611,16 +1672,16 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                 case IFieldSymbol field:
                     nodes.Add(ConvertMemberField(
                         field,
-                        suppressInitializer: primaryConstructorInitializerFields.Contains(field.OriginalDefinition) ||
+                        suppressInitializer: deferredInitializers.Contains(field.OriginalDefinition) ||
                             needsStaticInitializationBlock && field.IsStatic));
                     break;
                 case IPropertySymbol prop:
                     nodes.AddRange(ConvertMemberProperty(
                         prop,
                         cancellationToken,
-                        suppressInitializer: needsStaticInitializationBlock && prop.IsStatic || HasPrimaryConstructorInitializer(
+                        suppressInitializer: needsStaticInitializationBlock && prop.IsStatic || HasDeferredConstructorInitializer(
                             prop,
-                            primaryConstructorInitializerFields)));
+                            deferredInitializers)));
                     break;
                 case IMethodSymbol extensionMethod when extensionMethod.ContainingType.IsExtension:
                     nodes.Add(ConvertMemberMethod(extensionMethod, cancellationToken));
@@ -1649,7 +1710,9 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                         }
                         else if (constructorLowerings.Count > 1)
                         {
-                            nodes.Add(ConvertMemberConstructorDispatcher(symbol, constructorLowerings, baseType, cancellationToken));
+                            nodes.Add(ConvertMemberConstructorDispatcher(symbol, constructorLowerings, baseType,
+                                hasPrimaryConstructor ? ImmutableArray<InstanceConstructorInitializer>.Empty : instanceInitializers,
+                                cancellationToken));
                             foreach (var lowering in constructorLowerings)
                                 nodes.Add(ConvertMemberConstructorHelper(lowering));
                         }
@@ -1786,11 +1849,11 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         return declaration;
     }
 
-    private static bool HasPrimaryConstructorInitializer(
+    private static bool HasDeferredConstructorInitializer(
         IPropertySymbol property,
-        ISet<IFieldSymbol> primaryConstructorInitializerFields)
+        ISet<IFieldSymbol> deferredInitializers)
     {
-        if (property.IsStatic || primaryConstructorInitializerFields.Count == 0)
+        if (property.IsStatic || deferredInitializers.Count == 0)
             return false;
 
         var backingField = property.ContainingType
@@ -1798,7 +1861,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             .OfType<IFieldSymbol>()
             .FirstOrDefault();
         return backingField is not null &&
-               primaryConstructorInitializerFields.Contains(backingField.OriginalDefinition);
+               deferredInitializers.Contains(backingField.OriginalDefinition);
     }
 
     private void ValidateRuntimeClassJavaScriptNameScope(INamedTypeSymbol runtimeType)
@@ -2090,37 +2153,38 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         cancellationToken.ThrowIfCancellationRequested();
 
         ConstructorDeclarationSyntax? constructorSyntax = null;
-        IInvocationOperation? baseInvocation = null;
+        IInvocationOperation? initializerOperation = null;
         foreach (var reference in symbol.DeclaringSyntaxReferences)
         {
             switch (reference.GetSyntax())
             {
                 case ConstructorDeclarationSyntax ctorDecl:
                     constructorSyntax = ctorDecl;
-                    if (ctorDecl.Initializer is { } initializer)
+                    if (ctorDecl.Initializer is { } initializer &&
+                        baseType is null && initializer.IsKind(SyntaxKind.BaseConstructorInitializer))
                     {
-                        if (initializer.IsKind(SyntaxKind.ThisConstructorInitializer))
-                        {
-                            throw new SyntaxNodeTransformationException(
-                                initializer.Kind(),
-                                $"Jazor member class '{symbol.ContainingType.Name}' does not support this(...) constructor chaining.",
-                                initializer.GetLocation());
-                        }
-
-                        if (baseType is null)
-                        {
-                            throw new SyntaxNodeTransformationException(
-                                initializer.Kind(),
-                                $"Jazor member class '{symbol.ContainingType.Name}' does not support an explicit initializer for the external base constructor.",
-                                initializer.GetLocation());
-                        }
+                        throw new SyntaxNodeTransformationException(
+                            initializer.Kind(),
+                            $"Jazor member class '{symbol.ContainingType.Name}' does not support an explicit initializer for the external base constructor.",
+                            initializer.GetLocation());
                     }
 
-                    if (baseType is not null)
+                    if (baseType is not null || ctorDecl.Initializer is not null)
                     {
                         // Roslyn also binds an omitted base() to the accessible overload.
                         var bodyOperation = (IConstructorBodyOperation)GetSemanticModel(ctorDecl).GetOperation(ctorDecl, cancellationToken)!;
-                        baseInvocation = (bodyOperation.Initializer as IExpressionStatementOperation)?.Operation as IInvocationOperation;
+                        initializerOperation = (bodyOperation.Initializer as IExpressionStatementOperation)?.Operation as IInvocationOperation;
+                        if (ctorDecl.Initializer is { } thisInitializer &&
+                            thisInitializer.IsKind(SyntaxKind.ThisConstructorInitializer))
+                        {
+                            var error = GetSemanticModel(ctorDecl).GetDiagnostics(thisInitializer.Span, cancellationToken)
+                                .FirstOrDefault(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+                            if (error is not null || initializerOperation is null)
+                                throw new SyntaxNodeTransformationException(
+                                    thisInitializer.Kind(),
+                                    error?.GetMessage() ?? "Could not bind the chained constructor.",
+                                    thisInitializer.GetLocation());
+                        }
                     }
 
                     break;
@@ -2153,7 +2217,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
 
         return new MemberConstructorLowering(
             Symbol: symbol,
-            BaseInvocation: baseInvocation,
+            Initializer: initializerOperation,
             Body: body,
             HelperName: GetMemberConstructorHelperName(symbol),
             PrimaryParameterStorage: ImmutableArray<PrimaryConstructorParameterStorage>.Empty);
@@ -2194,10 +2258,10 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                     new Identifier(storage.Parameter.Name))));
         }
 
-        foreach (var initializer in GetPrimaryConstructorInitializers(symbol.ContainingType))
+        foreach (var initializer in GetInstanceConstructorInitializers(symbol.ContainingType))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var expression = ConvertPrimaryConstructorInitializerExpression(
+            var expression = ConvertInstanceConstructorInitializerExpression(
                 initializer.Syntax,
                 parameterHost,
                 symbol.ContainingType,
@@ -2211,24 +2275,27 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
 
         return new MemberConstructorLowering(
             Symbol: symbol,
-            BaseInvocation: GetPrimaryConstructorBaseInvocation(declaration, baseType),
+            Initializer: GetPrimaryConstructorBaseInvocation(declaration, baseType),
             Body: new FunctionBody(NodeList.From(statements), strict: true),
             HelperName: GetMemberConstructorHelperName(symbol),
             PrimaryParameterStorage: parameterStorage);
     }
 
-    private ImmutableArray<PrimaryConstructorInitializer> GetPrimaryConstructorInitializers(INamedTypeSymbol runtimeType)
+    private ImmutableArray<InstanceConstructorInitializer> GetInstanceConstructorInitializers(INamedTypeSymbol runtimeType)
     {
-        var initializers = new List<PrimaryConstructorInitializer>();
+        var initializers = new List<InstanceConstructorInitializer>();
         foreach (var member in runtimeType.GetMembers())
         {
+            if (!ShouldIncludeMemberClassMember(member))
+                continue;
+
             switch (member)
             {
                 case IFieldSymbol { IsStatic: false, IsImplicitlyDeclared: false } field:
                     foreach (var reference in field.DeclaringSyntaxReferences)
                     {
                         if (reference.GetSyntax() is VariableDeclaratorSyntax { Initializer: { } initializer })
-                            initializers.Add(new PrimaryConstructorInitializer(field, initializer));
+                            initializers.Add(new InstanceConstructorInitializer(field, initializer));
                     }
 
                     break;
@@ -2242,7 +2309,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                                 .OfType<IFieldSymbol>()
                                 .FirstOrDefault();
                             if (backingField is not null)
-                                initializers.Add(new PrimaryConstructorInitializer(backingField, initializer));
+                                initializers.Add(new InstanceConstructorInitializer(backingField, initializer));
                         }
                     }
 
@@ -2255,9 +2322,9 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             .ToImmutableArray();
     }
 
-    private Expression ConvertPrimaryConstructorInitializerExpression(
+    private Expression ConvertInstanceConstructorInitializerExpression(
         EqualsValueClauseSyntax syntax,
-        SemanticWalkerHost parameterHost,
+        SemanticWalkerHost? parameterHost,
         INamedTypeSymbol runtimeType,
         CancellationToken cancellationToken)
     {
@@ -2303,7 +2370,8 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
 
     private IEnumerable<Statement> BuildConstructorDispatcherParameterBindings(
         MemberConstructorLowering lowering,
-        Identifier argsIdentifier)
+        Identifier argsIdentifier,
+        int firstIndex)
     {
         if (lowering.Symbol.Parameters.Length == 0)
             yield break;
@@ -2313,7 +2381,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         for (var index = 0; index < lowering.Symbol.Parameters.Length; index++)
         {
             var parameter = lowering.Symbol.Parameters[index];
-            var argumentIndex = index + 1;
+            var argumentIndex = index + firstIndex;
             Expression suppliedValue = new MemberExpression(
                 argsIdentifier,
                 new NumericLiteral(argumentIndex, argumentIndex.ToString(CultureInfo.InvariantCulture)),
@@ -2479,7 +2547,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         // Reading a captured field would access 'this' before super().
         var arguments = baseInvocation is null
             ? new List<Expression>()
-            : CreateSemanticWalker(cancellationToken).LowerBaseConstructorArguments(baseInvocation, context);
+            : CreateSemanticWalker(cancellationToken).LowerConstructorInitializerArguments(baseInvocation, context);
         MergeImports(context);
         var baseType = derivedType.BaseType!;
         var usesSelector = HasMultipleExplicitConstructors(baseType);
