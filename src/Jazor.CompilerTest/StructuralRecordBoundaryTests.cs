@@ -72,6 +72,50 @@ public sealed class StructuralRecordBoundaryTests
     }
 
     [TestMethod]
+    public async Task Convert_RecordEquality_ObservesExportedProjectionOrder()
+    {
+        var converter = CreateConverter("""
+            public sealed record Scalar(double Value, string? Label);
+            public sealed record Box(Scalar Item, int Tail);
+            public static bool Equal(Scalar left, Scalar right) => left == right;
+            public static bool Different(Scalar left, Scalar right) => left != right;
+            public static bool Typed(Scalar left, Scalar right) => left.Equals(right);
+            public static bool Nested(Box left, Box right) => left == right;
+            """);
+        var module = await converter.Convert();
+        Assert.IsNotNull(module);
+        await RunScriptAsync(module.ToKnRECMAScript(), """
+            import { Different, Equal, Nested, Typed } from './app.mjs';
+            import assert from 'node:assert/strict';
+            globalThis.__jazorTest('record projection order', () => {
+                const trace = [];
+                const row = (id, value) => ({
+                    get Value() { trace.push(id + '.Value'); return value; },
+                    get Label() { trace.push(id + '.Label'); return 'same'; }
+                });
+                const a = row('a', NaN), b = row('b', NaN), c = row('c', 1);
+                const check = (result, expected, reads) => {
+                    assert.equal(result, expected);
+                    assert.deepEqual(trace.splice(0), reads);
+                };
+                check(Equal(a, a), true, []);
+                check(Different(a, a), false, []);
+                check(Typed(a, a), true, []);
+                check(Equal(a, b), true, ['a.Value', 'b.Value', 'a.Label', 'b.Label']);
+                check(Different(a, c), true, ['a.Value', 'c.Value']);
+                check(Typed(c, a), false, ['c.Value', 'a.Value']);
+                const box = id => ({
+                    get Item() { trace.push(id + '.Item'); return a; },
+                    get Tail() { trace.push(id + '.Tail'); return 1; }
+                });
+                check(Nested(box('left'), box('right')), true, [
+                    'left.Item', 'right.Item', 'left.Tail', 'right.Tail'
+                ]);
+            });
+            """);
+    }
+
+    [TestMethod]
     [DataRow("public record Unsupported(int Value);", "left == right")]
     [DataRow("public sealed record Unsupported(int Value = 0);", "left == right")]
     [DataRow("public sealed record Unsupported(int Value) { private int extra; }", "left == right")]

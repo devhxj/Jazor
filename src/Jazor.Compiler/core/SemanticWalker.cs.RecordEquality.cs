@@ -43,11 +43,17 @@ public partial class SemanticWalker
             }
             else if (type is SpecialType.System_Single or SpecialType.System_Double)
             {
-                // CLR floating equality treats NaN as equal and signed zero as equal.
+                // Snapshot the projections first so the NaN test never re-reads a host getter.
+                var x = new Identifier("x");
+                var y = new Identifier("y");
                 var bothNaN = new LogicalExpression(Operator.LogicalAnd,
-                    new NonLogicalBinaryExpression(Operator.StrictInequality, first, first),
-                    new NonLogicalBinaryExpression(Operator.StrictInequality, second, second));
-                equal = new LogicalExpression(Operator.LogicalOr, equal, bothNaN);
+                    new NonLogicalBinaryExpression(Operator.StrictInequality, x, x),
+                    new NonLogicalBinaryExpression(Operator.StrictInequality, y, y));
+                var sameNumber = new LogicalExpression(Operator.LogicalOr,
+                    new NonLogicalBinaryExpression(Operator.StrictEquality, x, y), bothNaN);
+                var compareNumbers = new ArrowFunctionExpression(NodeList.From<Node>(x, y),
+                    sameNumber, expression: true, async: false);
+                equal = new CallExpression(compareNumbers, NodeList.From(first, second), optional: false);
             }
 
             fieldsEqual = index == fields.Length - 1
@@ -59,6 +65,9 @@ public partial class SemanticWalker
         var rightMissing = new NonLogicalBinaryExpression(Operator.Equality, right, Null);
         Expression result = new ConditionalExpression(leftMissing, rightMissing,
             new ConditionalExpression(rightMissing, new BooleanLiteral(false, "false"), fieldsEqual));
+        // Synthesized operators and typed Equals both short-circuit on reference identity.
+        result = new LogicalExpression(Operator.LogicalOr,
+            new NonLogicalBinaryExpression(Operator.StrictEquality, left, right), result);
         if (negated)
             result = new NonUpdateUnaryExpression(Operator.LogicalNot, result);
 
