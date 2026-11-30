@@ -2007,11 +2007,12 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
 
         if (constructors.Length > 1)
         {
-            // The selector identifies a constructor but carries no reference or variadic protocol.
-            // 在构造函数体 lowering 前检查形参，以便将协议诊断定位到声明。
+            // Array params is already packed by Roslyn at bound call sites. Reference
+            // arguments and custom params collections require a separate runtime contract.
             foreach (var parameter in constructors.SelectMany(static constructor => constructor.Parameters))
             {
-                var modifier = parameter.IsParams ? "params" : parameter.RefKind switch
+                var modifier = parameter.IsParams && parameter.Type is not IArrayTypeSymbol
+                    ? "non-array params" : parameter.RefKind switch
                 {
                     RefKind.Ref => "ref",
                     RefKind.Out => "out",
@@ -2429,11 +2430,25 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             ? new List<Expression>()
             : CreateSemanticWalker(cancellationToken).LowerBaseConstructorArguments(baseInvocation, context);
         MergeImports(context);
-        if (HasMultipleExplicitConstructors(derivedType.BaseType!))
+        var baseType = derivedType.BaseType!;
+        var usesSelector = HasMultipleExplicitConstructors(baseType);
+        var constructor = baseInvocation?.TargetMethod;
+        if (constructor is null && (usesSelector || baseType.InstanceConstructors.Any(
+                static candidate => candidate.Parameters.Any(static parameter => parameter.IsParams))))
         {
-            var constructor = baseInvocation?.TargetMethod ?? ResolveImplicitBaseConstructor(derivedType);
-            arguments.Insert(0, JavaScriptAstFactory.CreateStringLiteral(GetMemberConstructorHelperName(constructor)));
+            constructor = ResolveImplicitBaseConstructor(derivedType);
+            if (constructor.Parameters.LastOrDefault() is { IsParams: true, Type: IArrayTypeSymbol } variadicParameter)
+            {
+                // Synthesized super() lacks the Roslyn argument nodes carrying an empty
+                // expanded array and any optional arguments preceding the params slot.
+                foreach (var optionalParameter in constructor.Parameters.Take(variadicParameter.Ordinal))
+                    arguments.Add(CreateParameterDefaultValue(optionalParameter));
+                arguments.Add(new ArrayExpression(NodeList.Empty<Expression?>()));
+            }
         }
+
+        if (usesSelector)
+            arguments.Insert(0, JavaScriptAstFactory.CreateStringLiteral(GetMemberConstructorHelperName(constructor!)));
 
         var statements = MaterializeTemporaryDeclarationPrefix(context);
         statements.Add(new NonSpecialExpressionStatement(new CallExpression(new Super(), NodeList.From(arguments), optional: false)));
@@ -2452,6 +2467,8 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             .ToArray();
         return accessible.FirstOrDefault(static ctor => ctor.Parameters.Length == 0) ??
             accessible.SingleOrDefault(static ctor => ctor.Parameters.All(static parameter => parameter.HasExplicitDefaultValue)) ??
+            accessible.SingleOrDefault(static ctor => ctor.Parameters.LastOrDefault() is { IsParams: true, Type: IArrayTypeSymbol } &&
+                ctor.Parameters.Take(ctor.Parameters.Length - 1).All(static parameter => parameter.HasExplicitDefaultValue)) ??
             throw new NotSupportedException($"No supported base constructor for the implicit base() call on {derivedType.Name}.");
     }
 

@@ -430,7 +430,7 @@ JavaScript 原生支持 `class extends`、`super(...)` 和 prototype dispatch。
 - declaration emission 必须先基类、后派生类，即使源码书写顺序相反；
 - `extends`；
 - `: base(args)` -> `super(...)`。具名实参和主构造函数的基类实参复用普通构造调用的 Roslyn 绑定。实参按书写顺序求值，按形参位置传递，主构造函数的参数在 `super` 前从参数槽读取。
-- 派生类未显式声明构造函数时，合成 `constructor() { super(); }`，避免静默擦除基类链；
+- 派生类未显式声明构造函数时，合成 `super(...)` 保留基类链。选中带 `params` 数组的基类构造函数时，合成调用传递前置参数的默认值和空数组；
 - `base.Method(...)` -> `super.Method(...)`；
 - `base.Property` / `base.Property = value` -> `super.Property` / `super.Property = value`；
 - `base.Method` 方法组引用可通过局部 forwarder 保留“调用基类实现”的语义；
@@ -490,6 +490,7 @@ JS 的 `super.Field` 查找的是基类原型链，不会自然命中这类实�
 - Jazor 编译出来的 `new C(...)` / `super(...)` 在需要重载分派时把已绑定构造函数的 `$ctor_<hash>` 作为第一个内部 selector 参数传入；
 - 真实 `constructor` 只按 selector 分派，不保留 `arguments.length` fallback；
 - optional parameter 的省略值在命中分支后按该 overload 自身的默认值补齐；
+- 数组 `params` 使用 Roslyn 已绑定的单个参数槽，保留显式数组、展开和空数组形式；
 - 对派生类，每个分支各自先执行对应的 `super(...)`，再进入 helper body；
 - helper / dispatcher 的插入位置保持稳定，跟随源码中第一处显式构造函数的位置，不额外把构造函数重排到 class 顶部。
 
@@ -502,7 +503,7 @@ JS 的 `super.Field` 查找的是基类原型链，不会自然命中这类实�
 当前必须继续显式拒绝的路径是：
 
 - `this(...)` 构造函数链，诊断定位到源码中的初始化器；
-- `ref`、`out`、`in`、`ref readonly` 或 `params` 参与的构造函数重载分派，诊断定位到具体形参；
+- `ref`、`out`、`in`、`ref readonly` 或非数组 `params` 参与的构造函数重载分派，诊断定位到具体形参；
 - 外部基类上的构造函数协议模拟。
 
 这条设计的重点不是“尽量像手写 JS”，而是：

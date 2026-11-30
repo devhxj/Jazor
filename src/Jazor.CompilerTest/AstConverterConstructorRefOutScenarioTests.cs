@@ -155,6 +155,99 @@ public sealed class AstConverterConstructorRefOutScenarioTests
         _ = new Parser().ParseModule(script);
     }
 
+    [TestMethod]
+    public async Task ConvertModule_ConstructorParams_PacksExplicitAndExpandedArguments()
+    {
+        const string scenarioId = "ast-converter.single-constructor-params";
+        var fixture = CompileModule(
+            """
+            public static class TestModule
+            {
+                private static int Next(ref int value) => ++value;
+
+                public static int Run(int start)
+                {
+                    var value = start;
+                    var empty = new Probe();
+                    var expanded = new Probe(Next(ref value), Next(ref value), Next(ref value));
+                    var sameArity = new Probe(2, 3);
+                    var explicitArray = new Probe(new[] { 7 });
+                    var derived = new Derived();
+                    var implicitDerived = new ImplicitDerived();
+                    var optionalDerived = new OptionalDerived();
+                    return empty.Marker * 100000 + expanded.Marker * 10000
+                        + explicitArray.Marker * 1000 + derived.Marker * 100
+                        + implicitDerived.Marker * 10 + optionalDerived.Marker
+                        + sameArity.Marker * 1000000;
+                }
+
+                public class Probe
+                {
+                    public int Marker;
+
+                    public Probe(int first, int second) => Marker = first + second;
+
+                    public Probe(params int[] values)
+                    {
+                        Marker = values.Length == 0 ? 0 : values[values.Length - 1];
+                    }
+                }
+
+                public sealed class Derived : Probe
+                {
+                    public Derived() : base(2, 3, 4) { }
+                }
+
+                public sealed class ImplicitDerived : Probe { }
+
+                public class OptionalBase
+                {
+                    public int Marker;
+
+                    public OptionalBase(int marker = 6, params int[] values)
+                    {
+                        Marker = marker + values.Length;
+                    }
+                }
+
+                public sealed class OptionalDerived : OptionalBase { }
+            }
+            """,
+            scenarioId);
+
+        var module = await new AstConverter(fixture.Module, fixture.SemanticModel).Convert();
+        var script = module?.ToKnRECMAScript();
+
+        Assert.IsNotNull(script, scenarioId);
+        _ = new Parser().ParseModule(script);
+
+        var root = Path.Combine(RepositoryTemp.Root, "jazor-constructor-params-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(root, "module.mjs"), script);
+            var testPath = Path.Combine(root, "constructor-params.test.mjs");
+            await File.WriteAllTextAsync(
+                testPath,
+                """
+                import { Run } from "./module.mjs";
+
+                globalThis.__jazorTest("constructor overloads receive a packed array through the symbol selector", () => {
+                  const result = Run(1);
+                  if (result !== 5047406)
+                    throw new Error(`constructor params result: ${result}`);
+                });
+                """);
+
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await NodeModuleRunner.RunAsync(root, testPath, cancellationToken: timeout.Token);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     private static ConstructorFixture CompileModule(string source, string scenarioId)
     {
         var sourceTree = CSharpSyntaxTree.ParseText(

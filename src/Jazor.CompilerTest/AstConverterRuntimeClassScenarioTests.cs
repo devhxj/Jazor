@@ -4532,7 +4532,7 @@ public sealed class AstConverterRuntimeClassScenarioTests
     [DataRow("out int value", "out", "value", "value = 1;")]
     [DataRow("in int value", "in", "value", "")]
     [DataRow("ref readonly int value", "ref readonly", "value", "")]
-    [DataRow("params int[] values", "params", "values", "")]
+    [DataRow("params System.ReadOnlySpan<int> values", "non-array params", "values", "")]
     public void ConvertRuntimeClass_OverloadedConstructorWithUnsupportedDispatchParameter_DiagnosesAuthoredParameter(
         string parameter,
         string parameterKind,
