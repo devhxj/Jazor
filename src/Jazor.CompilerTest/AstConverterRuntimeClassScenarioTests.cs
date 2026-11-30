@@ -4007,38 +4007,6 @@ public sealed class AstConverterRuntimeClassScenarioTests
     }
 
     [TestMethod]
-    public void ConvertRuntimeClass_CustomEvent_RejectsUnmodeledAccessorStorage()
-    {
-        const string scenarioId = "ast-converter-runtime-class.custom-event-rejected";
-        var fixture = CompileModule(
-            """
-            using System;
-
-            public static class TestModule
-            {
-                public sealed class Widget
-                {
-                    private Action? _changed;
-
-                    public event Action? Changed
-                    {
-                        add => _changed += value;
-                        remove => _changed -= value;
-                    }
-                }
-            }
-            """,
-            scenarioId);
-        var converter = new AstConverter(fixture.Module, fixture.SemanticModel);
-
-        var exception = Assert.ThrowsExactly<SymbolTransformationException>(
-            () => converter.ConvertRuntimeClass(fixture.GetType("Widget")),
-            scenarioId);
-
-        StringAssert.Contains(exception.Message, "custom event accessors", StringComparison.Ordinal, scenarioId);
-    }
-
-    [TestMethod]
     [DataRow("", "Changed == handler")]
     [DataRow("Changed += Record; var first = Changed; var again = Changed;", "first == again")]
     [DataRow("Changed += Record; var first = Changed; Changed += other.Record; var second = Changed;", "first != second")]
@@ -4087,28 +4055,10 @@ public sealed class AstConverterRuntimeClassScenarioTests
     }
 
     [TestMethod]
-    public void EventLowering_RejectsAbstractCustomAndWritableDelegateSignatures()
+    public void EventLowering_RejectsWritableDelegateSignatures()
     {
         var cases = new[]
         {
-            (
-                Id: "event-lowering.abstract",
-                Source: """
-                    using System;
-                    public static class TestModule { public abstract class Widget { public abstract event Action? Changed; } }
-                    """,
-                TypeName: "Widget",
-                EventName: "Changed",
-                Fragment: "abstract events"),
-            (
-                Id: "event-lowering.custom",
-                Source: """
-                    using System;
-                    public static class TestModule { public sealed class Widget { private Action? _changed; public event Action? Changed { add => _changed += value; remove => _changed -= value; } } }
-                    """,
-                TypeName: "Widget",
-                EventName: "Changed",
-                Fragment: "custom event accessors"),
             (
                 Id: "event-lowering.ref-delegate",
                 Source: """
@@ -4118,15 +4068,6 @@ public sealed class AstConverterRuntimeClassScenarioTests
                 TypeName: "Widget",
                 EventName: "Changed",
                 Fragment: "by-reference parameters"),
-            (
-                Id: "event-lowering.virtual",
-                Source: """
-                    using System;
-                    public static class TestModule { public class Widget { public virtual event Action? Changed; } }
-                    """,
-                TypeName: "Widget",
-                EventName: "Changed",
-                Fragment: "virtual and override events"),
             (
                 Id: "event-lowering.ref-return-delegate",
                 Source: """
@@ -4145,7 +4086,7 @@ public sealed class AstConverterRuntimeClassScenarioTests
             var @event = type.GetMembers(testCase.EventName).OfType<IEventSymbol>().Single();
             var converter = new AstConverter(fixture.Module, fixture.SemanticModel);
 
-            Assert.IsFalse(EventLowering.IsSupportedFieldLikeEvent(@event, out var reason), testCase.Id);
+            Assert.IsFalse(EventLowering.IsSupportedEvent(@event, out var reason), testCase.Id);
             StringAssert.Contains(reason, testCase.Fragment, StringComparison.Ordinal, testCase.Id);
             var exception = Assert.ThrowsExactly<SymbolTransformationException>(
                 () => converter.ConvertRuntimeClass(type),
@@ -4172,7 +4113,7 @@ public sealed class AstConverterRuntimeClassScenarioTests
         var type = fixture.GetType("ValueEmitter");
         var @event = type.GetMembers("Changed").OfType<IEventSymbol>().Single();
 
-        Assert.IsFalse(EventLowering.IsSupportedFieldLikeEvent(@event, out var reason), scenarioId);
+        Assert.IsFalse(EventLowering.IsSupportedEvent(@event, out var reason), scenarioId);
         StringAssert.Contains(reason, "runtime member classes", StringComparison.Ordinal, scenarioId);
     }
 

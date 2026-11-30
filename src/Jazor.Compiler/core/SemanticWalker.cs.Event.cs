@@ -38,6 +38,9 @@ public sealed partial class SemanticWalker
         if (!TryValidateEventProtocol(operation, operation.Event, out var failure))
             return HandleTransformationFailure<Node>(operation, failure);
 
+        if (!EventLowering.HasFieldLikeStorage(operation.Event))
+            return HandleTransformationFailure<Node>(operation, "Only field-like events provide an invocation-list snapshot.");
+
         var name = EventLowering.GetSnapshotMethodName(operation.Event);
         var accessor = BuildEventAccessor(operation, name, argument);
 
@@ -67,7 +70,7 @@ public sealed partial class SemanticWalker
         // accessor after both succeed. Nested IIFEs preserve that order and avoid duplicate reads
         // of a side-effecting method-group receiver without constructing JavaScript source text.
         var accessor = BuildEventAccessor(eventReference, helperName, argument);
-        var lowered = eventReference.Instance is null
+        var lowered = eventReference.Instance is null || IsBaseInstanceReference(eventReference.Instance)
             ? BuildEventAssignmentAfterTarget(accessor, handler)
             : JavaScriptAstFactory.CreateSingleEvaluationArrowInvocation(
                 [("$eventTarget", ((MemberExpression)accessor).Object)],
@@ -216,14 +219,14 @@ public sealed partial class SemanticWalker
 
     private bool TryValidateEventProtocol(IOperation operation, IEventSymbol eventSymbol, out string failure)
     {
-        if (!EventLowering.IsSupportedFieldLikeEvent(eventSymbol, out var reason))
+        if (!EventLowering.IsSupportedEvent(eventSymbol, out var reason))
         {
             failure = $"Event '{eventSymbol.OriginalDefinition.ToDisplayString(Jazor.Common.Format.NameFormat)}' cannot lower: {reason}";
             return false;
         }
 
         var owner = eventSymbol.ContainingType;
-        if (!(owner.IsStatic && owner.ContainingType is null && IsCurrentModuleType(owner)) &&
+        if (!((owner.TypeKind == TypeKind.Interface || owner.IsStatic && owner.ContainingType is null) && IsCurrentModuleType(owner)) &&
             !TryGetCurrentModuleDeclaredName(owner, out _) &&
             !(eventSymbol.IsStatic && HasImportedEventOwner(eventSymbol)))
         {
@@ -251,6 +254,8 @@ public sealed partial class SemanticWalker
 
     private Expression BuildEventAccessor(IEventReferenceOperation reference, string name, SenseArgument argument)
     {
+        if (IsBaseInstanceReference(reference.Instance))
+            return BuildAliasedPropertyAccess(new Super(), name, optional: false);
         if (reference.Instance is { } instance)
             return BuildAliasedPropertyAccess(Translate<Expression>(instance, argument), name, optional: false);
 

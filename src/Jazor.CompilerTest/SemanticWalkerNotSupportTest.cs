@@ -270,7 +270,7 @@ public sealed class SemanticWalkerNotSupportTest
     }
 
     [TestMethod]
-    public void VisitEventAssignment_CustomAccessors_RejectUnsupportedRuntimeProtocol()
+    public void VisitEventAssignment_StandaloneWalkerRejectsUnemittedCustomAccessors()
     {
         const string code = """
             using System;
@@ -299,7 +299,7 @@ public sealed class SemanticWalkerNotSupportTest
         var exception = Assert.Throws<OperationTransformationException>(() =>
             new SemanticWalker(true).VisitEventAssignment(assignment, new SenseArgument()));
 
-        StringAssert.Contains(exception.Message, "custom event accessors", StringComparison.Ordinal);
+        StringAssert.Contains(exception.Message, "not declared by a runtime class emitted in the current module", StringComparison.Ordinal);
     }
 
     [TestMethod]

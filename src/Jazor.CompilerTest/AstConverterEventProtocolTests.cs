@@ -79,6 +79,136 @@ public sealed class AstConverterEventProtocolTests
             """, ("Owner", "owner.mjs"), ("Consumer", "consumer.mjs"));
     }
 
+    [TestMethod]
+    public async Task Convert_CustomEvent_ForwardsDelegateIdentityAndAccessorEffects()
+    {
+        const string source = """
+            using System;
+            public static class Owner
+            {
+                public interface IEvent { event Action Changed; }
+                public sealed class Runtime : IEvent
+                {
+                    private event Action? Backing;
+                    private int _trace;
+                    public int Trace() => _trace;
+                    private void Record() { _trace = _trace * 10 + 3; }
+                    event Action IEvent.Changed
+                    {
+                        add { _trace = _trace * 10 + 1; Backing += value; }
+                        remove { _trace = _trace * 10 + 2; Backing -= value; }
+                    }
+                    public void Subscribe() { ((IEvent)this).Changed += Record; }
+                    public void Unsubscribe() { ((IEvent)this).Changed -= Record; }
+                    public void Raise() => Backing?.Invoke();
+                }
+            }
+            """;
+        await RunScenarioAsync(source, """
+            import assert from "node:assert/strict";
+            import { Runtime } from "./owner.mjs";
+            globalThis.__jazorTest("explicit custom event forwards duplicate handlers", () => {
+                const source = new Runtime();
+                source.Subscribe();
+                source.Subscribe();
+                source.Unsubscribe();
+                source.Raise();
+                assert.equal(source.Trace(), 1123);
+                source.Unsubscribe();
+                source.Raise();
+                assert.equal(source.Trace(), 11232);
+            });
+            """, ("Owner", "owner.mjs"));
+    }
+
+    [TestMethod]
+    public async Task Convert_VirtualAndAbstractEvents_DispatchAccessorsWithoutSharingDeclaredStorage()
+    {
+        const string source = """
+            using System;
+            public static class Owner
+            {
+                public interface IEvent { event Action? Required; }
+                public abstract class Base : IEvent
+                {
+                    public virtual event Action? Changed;
+                    public abstract event Action? Required;
+                    public void RaiseBase() => Changed?.Invoke();
+                }
+
+                public class Derived : Base
+                {
+                    public override event Action? Changed;
+                    public override event Action? Required;
+                    public int BaseCalls { get; private set; }
+                    private void Record() => BaseCalls++;
+                    public void Setup() => base.Changed += Record;
+                    public void RemoveBase() => base.Changed -= Record;
+                    public bool BaseListIndependent() => Changed == null;
+                    public void RaiseDerived() => Changed?.Invoke();
+                    public void RaiseRequired() => Required?.Invoke();
+                }
+
+                public sealed class Hidden : Derived
+                {
+                    public new event Action? Changed;
+                    private event Action? Backing;
+                    public override event Action? Required
+                    {
+                        add => Backing += value;
+                        remove => Backing -= value;
+                    }
+                    public void RaiseHidden() => Changed?.Invoke();
+                    public void RaiseForwarded() => Backing?.Invoke();
+                }
+
+                public static void Add(Base source, Action handler) => source.Changed += handler;
+                public static void Remove(Base source, Action handler) => source.Changed -= handler;
+                public static void AddHidden(Hidden source, Action handler) => source.Changed += handler;
+                public static void AddRequired(Base source, Action handler) => source.Required += handler;
+                public static void RemoveRequired(IEvent source, Action handler) => source.Required -= handler;
+            }
+            """;
+        await RunScenarioAsync(source, """
+            import assert from "node:assert/strict";
+            import { Derived, Hidden, Add, Remove, AddHidden, AddRequired, RemoveRequired } from "./owner.mjs";
+            globalThis.__jazorTest("virtual and abstract slots dispatch to concrete accessors", () => {
+                const source = new Hidden();
+                const trace = [];
+                const derived = () => trace.push("derived");
+                const hidden = () => trace.push("hidden");
+                const required = () => trace.push("required");
+                source.Setup();
+                assert.equal(source.BaseListIndependent(), true);
+                source.RaiseBase();
+                assert.equal(source.BaseCalls, 1);
+                source.RemoveBase();
+                source.RaiseBase();
+                assert.equal(source.BaseCalls, 1);
+                assert.equal(source.BaseListIndependent(), true);
+                Add(source, derived);
+                Add(source, derived);
+                Remove(source, derived);
+                AddHidden(source, hidden);
+                AddRequired(source, required);
+                AddRequired(source, required);
+                RemoveRequired(source, required);
+                source.RaiseBase();
+                source.RaiseDerived();
+                source.RaiseHidden();
+                source.RaiseRequired();
+                source.RaiseForwarded();
+                assert.deepEqual(trace, ["derived", "hidden", "required"]);
+                const fieldLike = new Derived();
+                AddRequired(fieldLike, required);
+                fieldLike.RaiseRequired();
+                RemoveRequired(fieldLike, required);
+                fieldLike.RaiseRequired();
+                assert.deepEqual(trace, ["derived", "hidden", "required", "required"]);
+            });
+            """, ("Owner", "owner.mjs"));
+    }
+
     private static async Task RunScenarioAsync(string source, string script, params (string Type, string OutputPath)[] modules)
     {
         var tree = CSharpSyntaxTree.ParseText(source, TestMetadataReferences.PreviewParseOptions, path: "EventProtocol.cs");

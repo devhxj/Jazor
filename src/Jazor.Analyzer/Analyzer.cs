@@ -1375,7 +1375,7 @@ public partial class Analyzer : DiagnosticAnalyzer
 			return true;
 		}
 
-		if (!EventLowering.IsSupportedFieldLikeEvent(eventSymbol, out _))
+		if (!EventLowering.IsSupportedEvent(eventSymbol, out _))
 			return false;
 
 		var runtimeType = eventSymbol.ContainingType;

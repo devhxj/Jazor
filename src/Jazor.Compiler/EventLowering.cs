@@ -58,34 +58,23 @@ internal static class EventLowering
         return operation is IEventReferenceOperation;
     }
 
-    public static bool IsSupportedFieldLikeEvent(IEventSymbol eventSymbol, out string reason)
+    public static bool HasFieldLikeStorage(IEventSymbol symbol)
+        => !symbol.IsAbstract && symbol.AddMethod!.IsImplicitlyDeclared;
+
+    public static bool IsSupportedEvent(IEventSymbol eventSymbol, out string reason)
     {
-        if (eventSymbol.ContainingType.TypeKind != TypeKind.Class || eventSymbol.ContainingType.IsRecord)
+        var owner = eventSymbol.ContainingType;
+        if (owner.TypeKind is not (TypeKind.Class or TypeKind.Interface) || owner.IsRecord)
         {
             reason = "event storage is only supported on non-record runtime member classes.";
             return false;
         }
 
-        if (eventSymbol.IsAbstract)
+        if ((owner.TypeKind == TypeKind.Interface && (eventSymbol.IsStatic || !eventSymbol.IsAbstract)) ||
+            (eventSymbol.IsStatic && owner.IsAbstract && !owner.IsStatic && eventSymbol.IsAbstract) ||
+            eventSymbol.IsExtern)
         {
-            reason = "abstract events do not provide a concrete multicast storage protocol.";
-            return false;
-        }
-
-        // Virtual add/remove accessors dispatch independently from a field-like event's backing
-        // storage. The protocol intentionally has one storage slot per declared event, so it must
-        // reject virtual/override events instead of pretending a normal helper call preserves dispatch.
-        if (eventSymbol.IsVirtual || eventSymbol.IsOverride)
-        {
-            reason = "virtual and override events require accessor dispatch that is not supported by the member-class event protocol.";
-            return false;
-        }
-
-        // Roslyn creates add/remove accessors as one pair. IEventSymbol therefore always has an
-        // add accessor; checking its declaredness distinguishes synthesized storage from custom accessors.
-        if (!eventSymbol.AddMethod!.IsImplicitlyDeclared)
-        {
-            reason = "custom event accessors are not supported by the field-like event protocol.";
+            reason = "only abstract instance interface declarations and source-defined class accessors are supported.";
             return false;
         }
 
@@ -126,7 +115,7 @@ internal static class EventLowering
 
     public static IMethodSymbol GetInvokeMethod(IEventSymbol eventSymbol)
     {
-        if (!IsSupportedFieldLikeEvent(eventSymbol, out var reason))
+        if (!IsSupportedEvent(eventSymbol, out var reason))
         {
             throw new SymbolTransformationException(eventSymbol.Kind,
                 $"Jazor member class event '{eventSymbol.Name}' cannot lower: {reason}",
@@ -140,13 +129,21 @@ internal static class EventLowering
         => "$event_store_" + GetStableSuffix(eventSymbol);
 
     public static string GetAddMethodName(IEventSymbol eventSymbol)
-        => "$event_add_" + GetStableSuffix(eventSymbol);
+        => "$event_add_" + GetStableSuffix(GetAccessorSlot(eventSymbol));
 
     public static string GetRemoveMethodName(IEventSymbol eventSymbol)
-        => "$event_remove_" + GetStableSuffix(eventSymbol);
+        => "$event_remove_" + GetStableSuffix(GetAccessorSlot(eventSymbol));
 
     public static string GetSnapshotMethodName(IEventSymbol eventSymbol)
         => "$event_snapshot_" + GetStableSuffix(eventSymbol);
+
+    public static IEventSymbol GetAccessorSlot(IEventSymbol symbol)
+    {
+        while (symbol.OverriddenEvent is { } overridden)
+            symbol = overridden;
+
+        return symbol.ExplicitInterfaceImplementations.FirstOrDefault() ?? symbol;
+    }
 
     private static string GetStableSuffix(IEventSymbol eventSymbol)
         => Format.HashName(eventSymbol.OriginalDefinition.ToDisplayString(Format.NameFormat)).TrimStart('_');

@@ -1123,7 +1123,7 @@ public sealed partial class SemanticWalker : OperationVisitor<SenseArgument, Nod
 		return CreateOrigin(operation.Syntax.GetLocation(), isSynthetic, name);
 	}
 
-	private static SourceOrigin CreateOrigin(Location location, bool isSynthetic = false, string? name = null)
+	internal static SourceOrigin CreateOrigin(Location location, bool isSynthetic = false, string? name = null)
 	{
 		var lineSpan = location.GetMappedLineSpan();
 		var sourcePath = !string.IsNullOrWhiteSpace(lineSpan.Path)

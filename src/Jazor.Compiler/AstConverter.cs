@@ -273,7 +273,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                     break;                    
                 // Property被Field和Method代替了
                 case IEventSymbol eventSymbol:
-                    ConvertModuleEvent(moduleEvents, eventSymbol);
+                    ConvertModuleEvent(moduleEvents, eventSymbol, cancellationToken);
                     break;
                 case IMethodSymbol { AssociatedSymbol: IEventSymbol }:
                     break;
@@ -934,11 +934,11 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         return MaterializeFunctionBody(visited, argument, returnsVoid);
     }
 
-    private MethodDefinition ConvertMemberMethod(IMethodSymbol symbol, CancellationToken cancellationToken)
+    private MethodDefinition ConvertMemberMethod(IMethodSymbol symbol, CancellationToken cancellationToken, string? eventAccessorName = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        ValidateSourceCallable(symbol);
+        ValidateSourceCallable(symbol, hasHostImplementation: eventAccessorName is not null);
 
         IOperation operation = null!;
         var isExpressionBody = false;
@@ -1048,9 +1048,27 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             // Runtime class methods use the same caller protocol as module functions. Library
             // recovery must not accept ref/out calls whose callee silently returns undefined.
             body = RefOutReturnProtocol.Apply(body, writableParameters, !symbol.ReturnsVoid);
-        var name = isIndexerAccessor
+        if (eventAccessorName is not null)
+        {
+            // Custom accessors receive a callable delegate value, including the original method
+            // receiver. Attach the pair so forwarding value to another event keeps identity.
+            var receiver = new Identifier("$eventReceiver");
+            var value = (Identifier)parameters[0];
+            parameters.Add(receiver);
+            var restoreDelegate = new AssignmentExpression(Operator.Assignment, value,
+                new CallExpression(new Parser().ParseExpression("""
+                    (handler, receiver) => {
+                        if (receiver === null) return handler;
+                        const bound = (...args) => handler.apply(receiver, args);
+                        bound.$jazorEventEntries = [[handler, receiver]];
+                        return bound;
+                    }
+                    """), NodeList.From<Expression>(value, receiver), optional: false));
+            body = new FunctionBody(NodeList.From(new[] { (Statement)new NonSpecialExpressionStatement(restoreDelegate) }.Concat(body.Body)), strict: true);
+        }
+        var name = eventAccessorName ?? (isIndexerAccessor
             ? Util.GetMemberIndexerAccessorHelperName(symbol)
-            : GetSymbolName(symbol);
+            : GetSymbolName(symbol));
         var key = new Identifier(name);
 
         var propertyKind = isProperty && !isIndexerAccessor
@@ -1157,138 +1175,100 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             computed: false, isStatic: false, decorators: NodeList.Empty<Decorator>());
     }
 
-    private void ConvertModuleEvent(List<Statement> statements, IEventSymbol symbol)
+    private void ConvertModuleEvent(List<Statement> statements, IEventSymbol symbol, CancellationToken cancellationToken)
     {
         if (!symbol.IsStatic)
             throw new SymbolTransformationException(symbol.Kind,
                 $"Jazor module event '{symbol.Name}' must be static.",
                 symbol.Locations.FirstOrDefault(static location => location.IsInSource) ?? Location.None);
 
-        var invokeMethod = EventLowering.GetInvokeMethod(symbol);
-        statements.Add(new VariableDeclaration(VariableDeclarationKind.Const, NodeList.From(
-            new VariableDeclarator(new Identifier(EventLowering.GetStorageName(symbol)),
-                new ArrayExpression(NodeList.Empty<Expression?>())))));
-        AddAccessor(CreateEventAddMethod(symbol), !ShouldBePrivate(symbol.DeclaredAccessibility) && ShouldExportModuleMember(symbol));
-        AddAccessor(CreateEventRemoveMethod(symbol), !ShouldBePrivate(symbol.DeclaredAccessibility) && ShouldExportModuleMember(symbol));
-        AddAccessor(CreateEventSnapshotMethod(symbol, invokeMethod), export: false);
-
-        void AddAccessor(MethodDefinition method, bool export)
+        var exportAccessors = !ShouldBePrivate(symbol.DeclaredAccessibility) && ShouldExportModuleMember(symbol);
+        foreach (var node in ConvertMemberEvent(symbol, cancellationToken))
         {
+            if (node is PropertyDefinition storage)
+            {
+                statements.Add(new VariableDeclaration(VariableDeclarationKind.Const, NodeList.From(
+                    new VariableDeclarator(new Identifier(EventLowering.GetStorageName(symbol)), storage.Value))));
+                continue;
+            }
+
+            var method = (MethodDefinition)node;
             var name = (Identifier)method.Key;
             statements.Add(new FunctionDeclaration(name, method.Value.Params, (FunctionBody)method.Value.Body,
-                generator: false, async: false));
-            if (export)
+                generator: false, async: false) { UserData = method.UserData });
+            if (exportAccessors && name.Name != EventLowering.GetSnapshotMethodName(symbol))
                 statements.Add(CreateNamedExport(name.Name, name.Name));
         }
     }
 
-    private IEnumerable<Node> ConvertMemberEvent(IEventSymbol symbol)
+    private IEnumerable<Node> ConvertMemberEvent(IEventSymbol symbol, CancellationToken cancellationToken)
     {
         var invokeMethod = EventLowering.GetInvokeMethod(symbol);
-        yield return new PropertyDefinition(
+        if (symbol.IsAbstract)
+            yield break;
+
+        if (!EventLowering.HasFieldLikeStorage(symbol))
+        {
+            yield return WithEventOrigin(ConvertMemberMethod(symbol.AddMethod!, cancellationToken, EventLowering.GetAddMethodName(symbol)),
+                symbol.AddMethod!, synthetic: false);
+            yield return WithEventOrigin(ConvertMemberMethod(symbol.RemoveMethod!, cancellationToken, EventLowering.GetRemoveMethodName(symbol)),
+                symbol.RemoveMethod!, synthetic: false);
+            yield break;
+        }
+
+        yield return WithEventOrigin(new PropertyDefinition(
             key: CreateSyntheticPrivateStorageKey(EventLowering.GetStorageName(symbol)),
             value: new ArrayExpression(NodeList.Empty<Expression?>()),
             computed: false,
             isStatic: symbol.IsStatic,
-            decorators: NodeList.Empty<Decorator>());
-        yield return CreateEventAddMethod(symbol);
-        yield return CreateEventRemoveMethod(symbol);
-        yield return CreateEventSnapshotMethod(symbol, invokeMethod);
+            decorators: NodeList.Empty<Decorator>()), symbol, synthetic: true);
+        yield return WithEventOrigin(CreateEventAddMethod(symbol), symbol, synthetic: true);
+        yield return WithEventOrigin(CreateEventRemoveMethod(symbol), symbol, synthetic: true);
+        yield return WithEventOrigin(CreateEventSnapshotMethod(symbol, invokeMethod), symbol, synthetic: true);
+    }
+
+    private static T WithEventOrigin<T>(T node, ISymbol symbol, bool synthetic) where T : Node
+    {
+        if (symbol.Locations.FirstOrDefault(static location => location.IsInSource) is { } location)
+            node.UserData = SemanticWalker.CreateOrigin(location, synthetic, symbol.Name);
+        return node;
     }
 
     private MethodDefinition CreateEventAddMethod(IEventSymbol symbol)
     {
         var handler = new Identifier("$eventHandler");
         var receiver = new Identifier("$eventReceiver");
-        var append = new CallExpression(
-            new MemberExpression(
-                CreateEventStorageAccess(symbol),
-                new Identifier("push"),
-                computed: false,
-                optional: false),
-            NodeList.From<Expression>(
-                new ArrayExpression(NodeList.From<Expression?>(handler, receiver))),
-            optional: false);
-        var body = new FunctionBody(
-            NodeList.From<Statement>(
-                new IfStatement(
-                    new NonLogicalBinaryExpression(Operator.Inequality, handler, new NullLiteral("null")),
-                    new NestedBlockStatement(NodeList.From<Statement>(
-                        new NonSpecialExpressionStatement(append))),
-                    null)),
-            strict: true);
-
-        return CreateEventProtocolMethod(
-            symbol,
-            EventLowering.GetAddMethodName(symbol),
-            [handler, receiver],
-            body);
+        var append = new CallExpression(new Parser().ParseExpression("""
+            (storage, handler, receiver) => {
+                if (handler == null) return;
+                const entries = handler.$jazorEventEntries ?? [[handler, receiver]];
+                for (const entry of entries) storage.push(entry);
+            }
+            """), NodeList.From<Expression>(CreateEventStorageAccess(symbol), handler, receiver), optional: false);
+        return CreateEventProtocolMethod(symbol, EventLowering.GetAddMethodName(symbol), [handler, receiver],
+            new FunctionBody(NodeList.From<Statement>(new NonSpecialExpressionStatement(append)), strict: true));
     }
 
     private MethodDefinition CreateEventRemoveMethod(IEventSymbol symbol)
     {
         var handler = new Identifier("$eventHandler");
         var receiver = new Identifier("$eventReceiver");
-        var index = new Identifier("$eventIndex");
-        var entry = new Identifier("$eventEntry");
-        var entryCallback = CreateEventEntryAccess(entry, 0);
-        var entryReceiver = CreateEventEntryAccess(entry, 1);
-        var matches = new LogicalExpression(
-            Operator.LogicalAnd,
-            new NonLogicalBinaryExpression(Operator.StrictEquality, entryCallback, handler),
-            new NonLogicalBinaryExpression(Operator.StrictEquality, entryReceiver, receiver));
-        var remove = new CallExpression(
-            new MemberExpression(
-                CreateEventStorageAccess(symbol),
-                new Identifier("splice"),
-                computed: false,
-                optional: false),
-            NodeList.From<Expression>(index, new NumericLiteral(1, "1")),
-            optional: false);
-        var loopBody = new NestedBlockStatement(NodeList.From<Statement>(
-            new VariableDeclaration(
-                VariableDeclarationKind.Const,
-                NodeList.From(new VariableDeclarator(entry, CreateEventStorageIndexAccess(symbol, index)))),
-            new IfStatement(
-                matches,
-                new NestedBlockStatement(NodeList.From<Statement>(
-                    new NonSpecialExpressionStatement(remove),
-                    new ReturnStatement(null))),
-                null),
-            new NonSpecialExpressionStatement(
-                new UpdateExpression(Operator.Decrement, index, prefix: false))));
-        var storageLength = new MemberExpression(
-            CreateEventStorageAccess(symbol),
-            new Identifier("length"),
-            computed: false,
-            optional: false);
-        var body = new FunctionBody(
-            NodeList.From<Statement>(
-                new IfStatement(
-                    new NonLogicalBinaryExpression(Operator.Equality, handler, new NullLiteral("null")),
-                    new ReturnStatement(null),
-                    null),
-                new VariableDeclaration(
-                    VariableDeclarationKind.Let,
-                    NodeList.From(new VariableDeclarator(
-                        index,
-                        new NonLogicalBinaryExpression(
-                            Operator.Subtraction,
-                            storageLength,
-                            new NumericLiteral(1, "1"))))),
-                new WhileStatement(
-                    new NonLogicalBinaryExpression(
-                        Operator.GreaterThanOrEqual,
-                        index,
-                        new NumericLiteral(0, "0")),
-                    loopBody)),
-            strict: true);
-
-        return CreateEventProtocolMethod(
-            symbol,
-            EventLowering.GetRemoveMethodName(symbol),
-            [handler, receiver],
-            body);
+        var remove = new CallExpression(new Parser().ParseExpression("""
+            (storage, handler, receiver) => {
+                if (handler == null) return;
+                const entries = handler.$jazorEventEntries ?? [[handler, receiver]];
+                // Multicast removal removes the last contiguous matching invocation list.
+                for (let index = storage.length - entries.length; index >= 0; index--) {
+                    if (entries.every(([callback, target], offset) =>
+                        storage[index + offset][0] === callback && storage[index + offset][1] === target)) {
+                        storage.splice(index, entries.length);
+                        return;
+                    }
+                }
+            }
+            """), NodeList.From<Expression>(CreateEventStorageAccess(symbol), handler, receiver), optional: false);
+        return CreateEventProtocolMethod(symbol, EventLowering.GetRemoveMethodName(symbol), [handler, receiver],
+            new FunctionBody(NodeList.From<Statement>(new NonSpecialExpressionStatement(remove)), strict: true));
     }
 
     private MethodDefinition CreateEventSnapshotMethod(IEventSymbol symbol, IMethodSymbol invokeMethod)
@@ -1323,7 +1303,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                     @await: false),
                 new ReturnStatement(result)),
             strict: true);
-        var snapshotDelegate = new ArrowFunctionExpression(
+        var snapshotFunction = new ArrowFunctionExpression(
             NodeList.From<Node>(arguments),
             delegateBody,
             expression: false,
@@ -1341,6 +1321,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                 optional: false),
             NodeList.Empty<Expression>(),
             optional: false);
+        var snapshotDelegate = new Identifier("$eventDelegate");
         var body = new FunctionBody(
             NodeList.From<Statement>(
                 new IfStatement(
@@ -1353,6 +1334,10 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                 new VariableDeclaration(
                     VariableDeclarationKind.Const,
                     NodeList.From(new VariableDeclarator(snapshot, copy))),
+                new VariableDeclaration(VariableDeclarationKind.Const,
+                    NodeList.From(new VariableDeclarator(snapshotDelegate, snapshotFunction))),
+                new NonSpecialExpressionStatement(new AssignmentExpression(Operator.Assignment,
+                    new MemberExpression(snapshotDelegate, new Identifier("$jazorEventEntries"), false, false), snapshot)),
                 new ReturnStatement(snapshotDelegate)),
             strict: true);
 
@@ -1397,9 +1382,6 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
     private bool IsModuleEvent(IEventSymbol symbol)
         => _modulePolicy.EnumerateModuleTypes(_classSymbol)
             .Any(type => SymbolEqualityComparer.Default.Equals(type, symbol.ContainingType));
-
-    private MemberExpression CreateEventStorageIndexAccess(IEventSymbol symbol, Expression index)
-        => new(CreateEventStorageAccess(symbol), index, computed: true, optional: false);
 
     private static MemberExpression CreateEventEntryAccess(Identifier entry, int index)
         => new(
@@ -1692,9 +1674,9 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                     // shared declared-name plan keeps references stable across both declarations.
                     break;
                 case IEventSymbol eventSymbol:
-                    var loweredEvent = ConvertMemberEvent(eventSymbol).ToArray();
+                    var loweredEvent = ConvertMemberEvent(eventSymbol, cancellationToken).ToArray();
                     // Static event storage must exist before any authored static initializer can subscribe.
-                    if (eventSymbol.IsStatic)
+                    if (eventSymbol.IsStatic && EventLowering.HasFieldLikeStorage(eventSymbol))
                     {
                         nodes.Insert(0, loweredEvent[0]);
                         nodes.AddRange(loweredEvent.Skip(1));
@@ -1735,6 +1717,14 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             nodes.Add(new MethodDefinition(PropertyKind.Method, new Identifier(Util.GetDisposeInterfaceSlot(contract)!),
                 new FunctionExpression(null, NodeList.Empty<Node>(), body, generator: false, async: false),
                 computed: false, isStatic: false, decorators: NodeList.Empty<Decorator>()));
+        }
+
+        foreach (var (contract, implementation) in GetEventInterfaceBindings(symbol))
+        {
+            if (SymbolEqualityComparer.Default.Equals(contract.OriginalDefinition, EventLowering.GetAccessorSlot(implementation).OriginalDefinition))
+                continue;
+            nodes.Add(CreateEventInterfaceForwarder(contract, EventLowering.GetAddMethodName(contract), EventLowering.GetAddMethodName(implementation)));
+            nodes.Add(CreateEventInterfaceForwarder(contract, EventLowering.GetRemoveMethodName(contract), EventLowering.GetRemoveMethodName(implementation)));
         }
 
         if (needsStaticInitializationBlock)
@@ -1871,33 +1861,19 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
 
             if (member is IEventSymbol eventSymbol)
             {
-                var eventNames = eventSymbol.IsStatic ? staticNames : instanceNames;
-                if (EventLowering.IsSupportedFieldLikeEvent(eventSymbol, out _))
+                if (EventLowering.IsSupportedEvent(eventSymbol, out _))
                 {
-                    AddRuntimeClassJavaScriptName(
-                        eventNames,
-                        eventSymbol,
-                        GetRuntimeClassPrivateStorageName(
-                            field: null,
-                            EventLowering.GetStorageName(eventSymbol)),
-                        runtimeType);
-                    AddRuntimeClassJavaScriptName(
-                        eventNames,
-                        eventSymbol,
-                        EventLowering.GetAddMethodName(eventSymbol),
-                        runtimeType);
-                    AddRuntimeClassJavaScriptName(
-                        eventNames,
-                        eventSymbol,
-                        EventLowering.GetRemoveMethodName(eventSymbol),
-                        runtimeType);
-                    AddRuntimeClassJavaScriptName(
-                        eventNames,
-                        eventSymbol,
-                        EventLowering.GetSnapshotMethodName(eventSymbol),
-                        runtimeType);
+                    var eventNames = eventSymbol.IsStatic ? staticNames : instanceNames;
+                    var slot = EventLowering.GetAccessorSlot(eventSymbol);
+                    AddRuntimeClassJavaScriptName(eventNames, slot, EventLowering.GetAddMethodName(eventSymbol), runtimeType);
+                    AddRuntimeClassJavaScriptName(eventNames, slot, EventLowering.GetRemoveMethodName(eventSymbol), runtimeType);
+                    if (EventLowering.HasFieldLikeStorage(eventSymbol))
+                    {
+                        AddRuntimeClassJavaScriptName(eventNames, eventSymbol, GetRuntimeClassPrivateStorageName(
+                            field: null, EventLowering.GetStorageName(eventSymbol)), runtimeType);
+                        AddRuntimeClassJavaScriptName(eventNames, eventSymbol, EventLowering.GetSnapshotMethodName(eventSymbol), runtimeType);
+                    }
                 }
-
                 continue;
             }
 
@@ -1957,6 +1933,41 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                     yield return (contract, implementation);
             }
         }
+    }
+
+    private IEnumerable<(IEventSymbol Contract, IEventSymbol Implementation)> GetEventInterfaceBindings(INamedTypeSymbol type)
+    {
+        var seen = new HashSet<IEventSymbol>(SymbolEqualityComparer.Default);
+        foreach (var contractType in type.AllInterfaces)
+        {
+            if (!ModuleDeclaredNames.ContainsKey(contractType.OriginalDefinition) &&
+                !SymbolEqualityComparer.Default.Equals(contractType.ContainingType?.OriginalDefinition, _classSymbol.OriginalDefinition))
+                continue;
+            foreach (var contract in contractType.GetMembers().OfType<IEventSymbol>())
+            {
+                if (!EventLowering.IsSupportedEvent(contract, out _) ||
+                    type.FindImplementationForInterfaceMember(contract) is not IEventSymbol implementation ||
+                    !ShouldIncludeMemberClassMember(implementation) ||
+                    SymbolEqualityComparer.Default.Equals(implementation, type.BaseType?.FindImplementationForInterfaceMember(contract)))
+                    continue;
+                // An erased interface generic argument cannot select a different prototype slot.
+                if (!seen.Add((IEventSymbol)contract.OriginalDefinition))
+                    throw new SymbolTransformationException(contract.Kind,
+                        $"Event '{contract.Name}' has multiple interface bindings with the same erased accessor slot.",
+                        type.Locations.FirstOrDefault(static location => location.IsInSource) ?? Location.None);
+                yield return (contract, implementation);
+            }
+        }
+    }
+
+    private static MethodDefinition CreateEventInterfaceForwarder(IEventSymbol contract, string name, string target)
+    {
+        var callback = new Identifier("$eventHandler");
+        var receiver = new Identifier("$eventReceiver");
+        var forward = new CallExpression(new MemberExpression(new ThisExpression(), new Identifier(target), false, false),
+            NodeList.From<Expression>(callback, receiver), optional: false);
+        return CreateEventProtocolMethod(contract, name, [callback, receiver],
+            new FunctionBody(NodeList.From<Statement>(new NonSpecialExpressionStatement(forward)), strict: true));
     }
 
     private string GetRuntimeClassPrivateStorageName(IFieldSymbol? field, string fallbackName)
