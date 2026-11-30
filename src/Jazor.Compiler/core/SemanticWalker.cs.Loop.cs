@@ -1,6 +1,7 @@
 // File: SemanticWalker.cs.Loop.cs
 // Purpose: Lowers C# loop and foreach operation forms into JavaScript control-flow AST.
 // 循环 lowering 必须保留迭代变量生命周期、continue/break 目标与 enumerator 的求值顺序。
+using Acornima;
 using Acornima.Ast;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -34,7 +35,8 @@ public partial class SemanticWalker
 	public override Node? VisitForEachLoop(IForEachLoopOperation operation, SenseArgument argument)
 	{
 		var left = BuildForEachLoopBinding(operation, argument, out var bindings);
-		var right = BuildForEachLoopCollection(operation, argument);
+		var sourcePattern = IsSourceForEachCollection(operation);
+		var right = sourcePattern ? null : BuildForEachLoopCollection(operation, argument);
 		var body = Translate<Statement>(operation.Body, argument);
 		if (bindings is not null)
 		{
@@ -44,8 +46,70 @@ public partial class SemanticWalker
 			body = new NestedBlockStatement(NodeList.From(bindings));
 		}
 
-		return LabelDispatchTarget(operation, new ForOfStatement(left, right, body, @await: operation.IsAsynchronous));
+		if (sourcePattern)
+			return LowerSourceForEach(operation, argument, (VariableDeclaration)left, body);
+
+		return LabelDispatchTarget(operation, new ForOfStatement(left, right!, body, @await: operation.IsAsynchronous));
 	}
+
+	private static bool IsSourceForEachCollection(IForEachLoopOperation operation)
+		=> UnwrapImplicitConversions(operation.Collection).Type is
+			INamedTypeSymbol { TypeKind: TypeKind.Class or TypeKind.Struct } sourceType &&
+			sourceType.Locations.Any(location => location.IsInSource) &&
+			!Util.HasECMAScriptSupportMarker(sourceType);
+
+	private Statement LowerSourceForEach(IForEachLoopOperation operation, SenseArgument argument,
+		VariableDeclaration binding, Statement body)
+	{
+		var model = operation.SemanticModel!;
+		var info = model.GetForEachStatementInfo((CommonForEachStatementSyntax)operation.Syntax);
+		if (operation.IsAsynchronous ||
+			info.GetEnumeratorMethod is not { Parameters.Length: 0, IsStatic: false } getEnumerator ||
+			getEnumerator.ReturnType is not INamedTypeSymbol { TypeKind: TypeKind.Class, IsRecord: false } cursorType ||
+			info.MoveNextMethod is not { Parameters.Length: 0 } moveNext ||
+			info.CurrentProperty is not { ReturnsByRef: false, ReturnsByRefReadonly: false } current ||
+			!IsSourceCursorMember(getEnumerator) || !IsSourceCursorMember(moveNext) || !IsSourceCursorMember(current) ||
+			!info.CurrentConversion.IsIdentity ||
+			!(info.ElementConversion.IsIdentity || info.ElementConversion.IsReference || info.ElementConversion.IsBoxing))
+			return HandleTransformationFailure<Statement>(operation,
+				"Source enumerator patterns require synchronous GetEnumerator/MoveNext/Current on emitted classes, with by-value Current and an identity, reference, or boxing element conversion.");
+
+		var collection = Translate<Expression>(UnwrapImplicitConversions(operation.Collection), argument);
+		var cursor = new Identifier(AllocateUniqueName(operation, argument, LoweringSite.UsingResourceTemp("enumerator")));
+		Expression Call(IMethodSymbol method, Expression receiver)
+			=> BuildMethodCallExpression(operation, method, operation.Syntax, model, receiver, [], argument, method.ContainingType);
+
+		// Acquisition is outside try. Each successful MoveNext creates a fresh iteration binding
+		// and reads Current exactly once, before deconstruction, even when the body exits abruptly.
+		var acquire = new VariableDeclaration(VariableDeclarationKind.Const,
+			NodeList.From(new VariableDeclarator(cursor, Call(getEnumerator, collection))));
+		var read = WithOrigin(BuildAliasedPropertyAccess(cursor, GetCurrentModuleDeclaredOrConfigName(current), optional: false),
+			operation.LoopControlVariable);
+		var bind = WithOrigin(new VariableDeclaration(binding.Kind,
+			NodeList.From(new VariableDeclarator(binding.Declarations[0].Id, read))), operation.LoopControlVariable);
+		var loop = LabelDispatchTarget(operation, new WhileStatement(Call(moveNext, cursor),
+			new NestedBlockStatement(NodeList.From<Statement>(bind, body))));
+
+		if (cursorType.IsSealed &&
+			!cursorType.AllInterfaces.Any(static type => type.SpecialType == SpecialType.System_IDisposable))
+			return new NestedBlockStatement(NodeList.From<Statement>(acquire, loop));
+
+		// For a nonsealed class the runtime subtype can implement IDisposable even when the
+		// static enumerator type does not. Source classes expose the same slot used by using.
+		var dispose = new MemberExpression(cursor, new Identifier(Util.DisposeSlot), computed: false, optional: true);
+		var cleanup = new NonSpecialExpressionStatement(new ChainExpression(
+			new CallExpression(dispose, NodeList.Empty<Expression>(), optional: true)));
+		return new NestedBlockStatement(NodeList.From<Statement>(acquire, new TryStatement(
+			new NestedBlockStatement(NodeList.From(loop)), handler: null,
+			finalizer: new NestedBlockStatement(NodeList.From<Statement>(cleanup)))));
+	}
+
+	private bool IsSourceCursorMember(ISymbol member)
+		=> member.ContainingType is { TypeKind: TypeKind.Class, IsRecord: false } owner &&
+			TryGetCurrentModuleDeclaredName(owner, out _) &&
+			!Util.HasECMAScriptSupportMarker(owner) &&
+			member is not IMethodSymbol { IsExtern: true } &&
+			member is not IPropertySymbol { GetMethod.IsExtern: true };
 
 	/// <summary>
 	/// Lowers only the collection side of a foreach loop. Product hosts that own the surrounding
@@ -53,10 +117,7 @@ public partial class SemanticWalker
 	/// </summary>
 	public Expression BuildForEachLoopCollection(IForEachLoopOperation operation, SenseArgument argument)
 	{
-		var collectionType = UnwrapImplicitConversions(operation.Collection).Type;
-		if (collectionType is INamedTypeSymbol { TypeKind: TypeKind.Class or TypeKind.Struct } sourceType &&
-			sourceType.Locations.Any(location => location.IsInSource) &&
-			!Util.HasECMAScriptSupportMarker(sourceType))
+		if (IsSourceForEachCollection(operation))
 			return HandleTransformationFailure<Expression>(operation,
 				"Source enumerator patterns require GetEnumerator/MoveNext/Current (or their async counterparts) and disposal lowering. A source collection is not automatically a JavaScript iterable.");
 		var collection = Translate<Expression>(operation.Collection, argument);

@@ -3078,6 +3078,142 @@ public sealed class AstConverterRuntimeClassScenarioTests
     }
 
     [TestMethod]
+    [DataRow("public sealed class Collection { public Cursor GetEnumerator() => new Cursor(); } public struct Cursor { public int Current => 1; public bool MoveNext() => false; }", "var")]
+    [DataRow("public sealed class Collection { public Cursor GetEnumerator() => new Cursor(); } public sealed class Cursor { public int Current => 1; public bool MoveNext() => false; }", "long")]
+    public async Task ConvertModule_SourceForEach_RejectsUnmodeledCursorSemantics(string declarations, string variableType)
+    {
+        var fixture = CompileModule($$"""
+            public static class TestModule
+            {
+                {{declarations}}
+                public static void Run() { foreach ({{variableType}} value in new Collection()) { } }
+            }
+            """, nameof(ConvertModule_SourceForEach_RejectsUnmodeledCursorSemantics));
+        var converter = new AstConverter(fixture.Module, fixture.SemanticModel);
+        var error = await Assert.ThrowsExactlyAsync<OperationTransformationException>(async () => await converter.Convert());
+        StringAssert.Contains(error.Message, "Source enumerator patterns");
+        var authored = fixture.SemanticModel.SyntaxTree.GetText().ToString(error.SourceLocation.SourceSpan);
+        StringAssert.Contains(authored, $"foreach ({variableType} value in new Collection())");
+    }
+
+    [TestMethod]
+    public async Task ConvertModule_SourceForEach_MatchesClrCursorAndDisposalOrder()
+    {
+        const string scenario = "source-foreach";
+        var fixture = CompileModule("""
+            using System;
+            public static class TestModule
+            {
+                public class Trace
+                {
+                    public string Log = "";
+                    public int Mode;
+                    public Collection Acquire() { Log += "A"; return new Collection(this); }
+                    public void Iterate()
+                    {
+                        foreach (var value in Acquire())
+                        {
+                            Log += "B" + value;
+                            if (Mode == 1) break;
+                            if (Mode == 2) return;
+                            if (Mode == 3) throw new Exception("body");
+                            if (Mode == 4)
+                            {
+                                foreach (var nested in Acquire()) { Log += "N" + nested; break; }
+                            }
+                            continue;
+                        }
+                        Log += "Z";
+                    }
+                }
+                public class Collection
+                {
+                    private readonly Trace _trace;
+                    public Collection(Trace trace) { _trace = trace; }
+                    public Cursor GetEnumerator()
+                    {
+                        _trace.Log += "E";
+                        if (_trace.Mode == 5) throw new Exception("acquire");
+                        return _trace.Mode == 6 ? new Cursor(_trace) : new DisposableCursor(_trace);
+                    }
+                }
+                public class Cursor
+                {
+                    protected readonly Trace Trace;
+                    private int _index;
+                    public Cursor(Trace trace) { Trace = trace; }
+                    public bool MoveNext()
+                    {
+                        Trace.Log += "M";
+                        if (Trace.Mode == 7) throw new Exception("move");
+                        return Trace.Mode != 8 && ++_index <= 2;
+                    }
+                    public int Current
+                    {
+                        get
+                        {
+                            Trace.Log += "C";
+                            if (Trace.Mode == 9) throw new Exception("current");
+                            return _index;
+                        }
+                    }
+                }
+                public sealed class DisposableCursor : Cursor, IDisposable
+                {
+                    public DisposableCursor(Trace trace) : base(trace) { }
+                    void IDisposable.Dispose()
+                    {
+                        Trace.Log += "D";
+                        if (Trace.Mode == 10) throw new Exception("dispose");
+                    }
+                }
+                public static string Run(int mode)
+                {
+                    var trace = new Trace { Mode = mode };
+                    try { trace.Iterate(); }
+                    catch { trace.Log += "X"; }
+                    return trace.Log;
+                }
+            }
+            """, scenario);
+        using var assembly = new MemoryStream();
+        var emit = fixture.SemanticModel.Compilation.Emit(assembly);
+        Assert.IsTrue(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics));
+        assembly.Position = 0;
+        var context = new System.Runtime.Loader.AssemblyLoadContext(scenario, isCollectible: true);
+        var root = RepositoryTemp.CreateDirectory("jazor-source-foreach-");
+        try
+        {
+            var run = context.LoadFromStream(assembly).GetType("TestModule")!
+                .GetMethod("Run")!.CreateDelegate<Func<int, string>>();
+            var expected = Enumerable.Range(0, 11).Select(run).ToArray();
+            var module = await new AstConverter(fixture.Module, fixture.SemanticModel).Convert();
+            Assert.IsNotNull(module);
+            var script = module.ToKnRECMAScript();
+            Assert.AreEqual(script, (await new AstConverter(fixture.Module, fixture.SemanticModel).Convert())?.ToKnRECMAScript());
+            await SemanticWalkerEnumerableElementAtTests.MaterializeRuntimeCatalogAsync(root);
+            await File.WriteAllTextAsync(Path.Combine(root, "scenario.mjs"), script);
+            var testPath = Path.Combine(root, "scenario.test.mjs");
+            await File.WriteAllTextAsync(testPath, $$"""
+                import assert from "node:assert/strict";
+                import { Run } from "./scenario.mjs";
+                globalThis.__jazorTest("source foreach matches CLR", () => {
+                    const expected = {{System.Text.Json.JsonSerializer.Serialize(expected)}};
+                    for (const [mode, trace] of expected.entries())
+                        assert.equal(Run(mode), trace, "mode " + mode);
+                });
+                """);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await NodeModuleRunner.RunAsync(root, testPath, cancellationToken: timeout.Token);
+        }
+        finally
+        {
+            context.Unload();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
     public async Task ConvertModule_CustomForEachDeconstruction_MatchesExplicitBodyAndClr()
     {
         const string scenarioId = "ast-converter-runtime-class.custom-foreach-deconstruction";
