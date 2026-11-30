@@ -196,7 +196,7 @@
 
 ### 6.4 不得将缺失的运行时协议冒充为已有 JS 行为
 
-内建整数的位宽、checked 溢出、unchecked 回绕、向零截断除法和显式窄化由编译器统一 lowering，不能直接以 JS Number 算术代替。长度分配数组必须初始化元素；多维数组的维度必须单次求值，结构化默认值不得共享。
+内建整数的位宽、checked 溢出、unchecked 回绕、向零截断除法和显式窄化由编译器统一 lowering，不能直接以 JS Number 算术代替。定宽整数、float 和 double 转为 char 或 char? 时遵循当前溢出上下文，源可空值仅求值一次；空值传给 char? 时传播，传给 char 时抛出 InvalidOperationException。长度分配数组必须初始化元素；多维数组的维度必须单次求值，结构化默认值不得共享。
 
 模式 switch 的 return、await、yield、continue 和带标签的转移不能被额外函数截断；保留原函数控制流，并在执行 case 测试前声明测试需要的变量。额外临时变量是保真手段。
 

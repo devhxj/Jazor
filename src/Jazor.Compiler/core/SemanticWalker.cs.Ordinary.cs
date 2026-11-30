@@ -605,15 +605,9 @@ public partial class SemanticWalker
 			var targetIsChar = operation.Type.SpecialType == SpecialType.System_Char;
 			var operandIsChar = operation.Operand.Type.SpecialType == SpecialType.System_Char;
 
-			// Roslyn represents lifted numeric casts as nullable conversions and leaves
-			// IsChecked unset. Reject the missing nullable protocol before erasing the cast.
 			if (operation.Conversion.IsNullable &&
-				UnwrapNullableValueType(operation.Type).SpecialType == SpecialType.System_Char &&
-				UnwrapNullableValueType(operation.Operand.Type).SpecialType != SpecialType.System_Char)
-			{
-				return HandleTransformationFailure<Node>(operation,
-					$"Nullable numeric conversion from '{operation.Operand.Type.ToDisplayString()}' to '{operation.Type.ToDisplayString()}' is not supported. Handle null explicitly and convert the numeric value to char.");
-			}
+				UnwrapNullableValueType(operation.Type).SpecialType == SpecialType.System_Char)
+				return ConvertNullableCharacter(operation, expr);
 
 			if (targetIsChar && operation.IsChecked &&
 				(operation.Conversion.IsNumeric || operation.Operand.Type.TypeKind == TypeKind.Enum ||
@@ -640,16 +634,7 @@ public partial class SemanticWalker
 			}
 
 			if (targetIsChar && operandType.Mapper is TypeMapper.Number or TypeMapper.BigInt)
-			{
-				// fromCharCode already wraps Number inputs. Checked casts must validate the
-				// UTF-16 range, and BigInt must narrow before Number can lose its low bits.
-				var codeUnit = expr;
-				if (operation.IsChecked || IntegralWidth(operation.Operand.Type).Bits == 64)
-					codeUnit = ConvertIntegralValue(expr, operation.Operand.Type, (16, false), operation.IsChecked);
-				else if (operandType.Mapper == TypeMapper.BigInt)
-					codeUnit = new CallExpression(new Identifier("Number"), NodeList.From(expr), optional: false);
-				return NumericCall("String", "fromCharCode", codeUnit);
-			}
+				return ConvertNumericCharacter(expr, operation.Operand.Type, operandType.Mapper, operation.IsChecked);
 
 			// Number → BigInt: (long)1 → BigInt(1)
 			if (operandType.Mapper == TypeMapper.Number && targetType.Mapper == TypeMapper.BigInt)
@@ -663,6 +648,48 @@ public partial class SemanticWalker
 		// 其他情况：直接返回操作数（JavaScript 是动态类型）
 		// 包括：装箱/拆箱、引用类型强制转换等
 		return expr;
+	}
+
+	private Expression ConvertNullableCharacter(IConversionOperation operation, Expression value)
+	{
+		var source = UnwrapNullableValueType(operation.Operand.Type!);
+		var sourceIsNullable = IsNullableType(operation.Operand.Type);
+		var targetIsNullable = IsNullableType(operation.Type);
+		if (source.SpecialType == SpecialType.System_Char)
+			return sourceIsNullable && !targetIsNullable ? RequireNullableValue(value) : value;
+
+		var mapper = GetMapperType(source).Mapper;
+		if (mapper is not (TypeMapper.Number or TypeMapper.BigInt) ||
+			(IntegralWidth(source).Bits == 0 && source.SpecialType is not (SpecialType.System_Single or SpecialType.System_Double)))
+			return HandleTransformationFailure<Expression>(operation,
+				$"Nullable conversion from '{operation.Operand.Type!.ToDisplayString()}' to '{operation.Type!.ToDisplayString()}' requires a fixed-width integral, float, or double operand.");
+
+		// Roslyn's lifted conversion omits IsChecked. Use the innermost lexical context,
+		// including an explicit unchecked nested within a checked block.
+		var context = operation.Syntax.AncestorsAndSelf()
+			.FirstOrDefault(node => node is CheckedExpressionSyntax or CheckedStatementSyntax);
+		var isChecked = context switch
+		{
+			CheckedExpressionSyntax expression => expression.Keyword.IsKind(SyntaxKind.CheckedKeyword),
+			CheckedStatementSyntax statement => statement.Keyword.IsKind(SyntaxKind.CheckedKeyword),
+			_ => operation.IsChecked || operation.SemanticModel!.Compilation.Options.CheckOverflow
+		};
+		if (sourceIsNullable && targetIsNullable)
+			return JavaScriptAstFactory.CreateSingleEvaluationArrowInvocation([("$codeUnit", value)], args =>
+				new ConditionalExpression(new NonLogicalBinaryExpression(Operator.Equality, args[0], Null),
+					Null, ConvertNumericCharacter(args[0], source, mapper, isChecked)));
+
+		return ConvertNumericCharacter(sourceIsNullable ? RequireNullableValue(value) : value, source, mapper, isChecked);
+	}
+
+	private static Expression ConvertNumericCharacter(Expression value, ITypeSymbol source, TypeMapper mapper, bool isChecked)
+	{
+		// fromCharCode wraps Number inputs. Narrow BigInt before Number can lose its low bits.
+		if (isChecked || IntegralWidth(source).Bits == 64)
+			value = ConvertIntegralValue(value, source, (16, false), isChecked);
+		else if (mapper == TypeMapper.BigInt)
+			value = new CallExpression(new Identifier("Number"), NodeList.From(value), optional: false);
+		return NumericCall("String", "fromCharCode", value);
 	}
 
 	private static bool IsExpressionTreeLambdaConversion(IConversionOperation operation)

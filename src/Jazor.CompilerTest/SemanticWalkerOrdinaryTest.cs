@@ -22,9 +22,10 @@ public sealed class SemanticWalkerOrdinaryTest
   /// 编译代码并获取roslyn代码块
   /// </summary>
   /// <param name="code"></param>
+  /// <param name="checkOverflow">Default overflow context of the fixture compilation.</param>
   /// <returns></returns>
   /// <exception cref="InvalidOperationException"></exception>
-  private static IBlockOperation GetBlockOperation(string code)
+  private static IBlockOperation GetBlockOperation(string code, bool checkOverflow = false)
   {
     var usings = @"
           global using System;
@@ -43,7 +44,7 @@ public sealed class SemanticWalkerOrdinaryTest
           CSharpSyntaxTree.ParseText(code, PreviewParseOptions)
       ],
       references: references,
-      options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+      options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, checkOverflow: checkOverflow));
 
     // 输出编译诊断信息
     var diagnostics = compilation.GetDiagnostics();
@@ -3874,13 +3875,26 @@ public sealed class SemanticWalkerOrdinaryTest
   }
 
   [TestMethod]
-  [DataRow("int?", "char", "checked")]
-  [DataRow("int", "char?", "checked")]
-  [DataRow("int?", "char?", "checked")]
-  [DataRow("int?", "char?", "unchecked")]
+  public void Visit_Conversion_NullableToChar_UsesCompilationOverflowDefault()
+  {
+    var block = GetBlockOperation("""
+        class TestClass
+        {
+            char? TestMethod(int? codeUnit) { return (char?)codeUnit; }
+        }
+        """, checkOverflow: true);
+
+    var script = new SemanticWalker(true).Visit(block, new())!.ToKnRECMAScript();
+    StringAssert.Contains(script, "throw new Error(\"OverflowException\")");
+  }
+
+  [TestMethod]
   [DataRow("nint", "char", "checked")]
   [DataRow("nuint", "char", "checked")]
   [DataRow("decimal", "char", "checked")]
+  [DataRow("nint?", "char?", "checked")]
+  [DataRow("nuint?", "char", "unchecked")]
+  [DataRow("decimal?", "char?", "checked")]
   public void Visit_Conversion_NumericToChar_UnsupportedSourceOrTarget_ReportsCastLocation(
     string sourceType, string targetType, string overflowContext)
   {

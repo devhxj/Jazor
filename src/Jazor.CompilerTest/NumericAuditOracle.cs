@@ -76,6 +76,20 @@ internal static class NumericAuditOracle
         "ulong a=ulong.MaxValue; var result=unchecked((char)a);",
         "int calls=0; int Read(){calls++;return 65;} var value=checked((char)Read()); var result=$\"{value}:{calls}\";",
         "int calls=0; int Read(int id,int value){calls=calls*10+id;return value;} void Save(char first,char second,char third){} try { Save(checked((char)Read(1,65)),checked((char)Read(2,65536)),checked((char)Read(3,67))); } catch { } var result=calls;",
+        "char? a=null; var result=(char)a;",
+        "char? a='A'; var result=(char)a;",
+        "int? a=65536; char result; checked { char? Read()=>(char?)a; result=Read().Value; }",
+        "int? a=65535; var result=checked((char?)a).Value;",
+        "int? a=65536; var result=checked((char?)a);",
+        "int? a=-1; var result=unchecked((char?)a).Value;",
+        "int a=65536; char? value; checked { value=(char?)a; } var result=value.Value;",
+        "int? a=65536; char? value; checked { value=unchecked((char?)a); } var result=value.Value;",
+        "long? a=long.MaxValue; var result=unchecked((char?)a).Value;",
+        "double? a=65535.5; var result=checked((char)a);",
+        "double? a=double.NaN; var result=checked((char?)a);",
+        "int? a=null; var result=checked((char)a);",
+        "int calls=0; int? Read(){calls++;return null;} var ch=checked((char?)Read()); var result=ch==null ? calls : -1;",
+        "int calls=0; int? Read(){calls++;return 65;} var ch=checked((char?)Read()); var result=ch=='A' ? calls : -1;",
     ];
 
     public static void AssertBoundaries()

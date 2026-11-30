@@ -42,6 +42,11 @@ public partial class SemanticWalker
                 "Nullable<T>.Value requires a direct property reference with a closed nullable receiver type.");
         }
 
+        return RequireNullableValue(handler);
+    }
+
+    private static Expression RequireNullableValue(Expression handler)
+    {
         // `??` evaluates the receiver exactly once. The throw remains inside the right operand so
         // populated nullable values preserve their direct value representation and control flow.
         // 用 IIFE 承载 throw 是因为 throw 是 statement；它只会在缺值分支执行。
