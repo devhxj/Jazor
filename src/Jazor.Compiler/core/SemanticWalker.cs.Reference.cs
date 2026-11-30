@@ -2483,7 +2483,7 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 	public override Node? VisitMethodReference(IMethodReferenceOperation operation, SenseArgument argument)
 	{
 		if (OperatorWitnesses?.GetSlots(operation.Method).IsDefaultOrEmpty == false)
-			return HandleTransformationFailure<Node>(operation, "Constrained generic operator helpers require a direct call so the compiler can bind the operator.");
+			return HandleTransformationFailure<Node>(operation, ConstrainedOperatorWitness.DirectCallRequired);
 
 		var reference = TranslateMethodReference(operation, argument);
 		var fixedArguments = ReadFixedArguments(operation.Method);

@@ -11,43 +11,13 @@ public partial class SemanticWalker
 {
     internal ConstrainedOperatorWitness? OperatorWitnesses { get; init; }
 
-    private static IMethodSymbol? WitnessContainingMethod(IOperation operation)
-    {
-        for (var parent = operation.Parent; parent is not null; parent = parent.Parent)
-            if (parent is ILocalFunctionOperation or IAnonymousFunctionOperation)
-                return null;
-        return operation.SemanticModel?.GetEnclosingSymbol(operation.Syntax.SpanStart) as IMethodSymbol;
-    }
-
-    private bool TryGetOperatorWitness(IBinaryOperation operation, out ConstrainedOperatorWitness.Slot witness)
-    {
-        if (operation.ConstrainedToType is ITypeParameterSymbol type &&
-            operation.OperatorMethod is { } contract &&
-            WitnessContainingMethod(operation) is { } method &&
-            SymbolEqualityComparer.Default.Equals(type.DeclaringMethod, method.OriginalDefinition) &&
-            OperatorWitnesses is { } witnesses)
-        {
-            foreach (var slot in witnesses.GetSlots(method))
-            {
-                if (slot.Kind == operation.OperatorKind && SymbolEqualityComparer.Default.Equals(slot.Contract, contract.OriginalDefinition))
-                {
-                    witness = slot;
-                    return true;
-                }
-            }
-        }
-        witness = default;
-        return false;
-    }
-
     private void AppendOperatorWitnesses(IInvocationOperation operation, SenseArgument argument, List<Expression> arguments)
     {
         if (OperatorWitnesses is not { } witnesses || witnesses.GetSlots(operation.TargetMethod) is not { IsDefaultOrEmpty: false } slots)
             return;
 
         var type = operation.TargetMethod.TypeArguments[0];
-        if (type is ITypeParameterSymbol parameter && WitnessContainingMethod(operation) is { } caller &&
-            SymbolEqualityComparer.Default.Equals(parameter.DeclaringMethod, caller.OriginalDefinition))
+        if (witnesses.GetForwardingCaller(operation) is { } caller)
         {
             var available = witnesses.GetSlots(caller);
             foreach (var slot in slots)
@@ -60,21 +30,12 @@ public partial class SemanticWalker
             return;
         }
 
-        if (type is not INamedTypeSymbol concrete || ContainsOpenOperatorType(concrete))
-            HandleTransformationFailure<Node>(operation, "Constrained generic operator calls require a closed type argument or an available forwarding witness.");
+        if (type is not INamedTypeSymbol concrete || ConstrainedOperatorWitness.ContainsOpenOperatorType(concrete))
+            HandleTransformationFailure<Node>(operation, ConstrainedOperatorWitness.ClosedCallRequired);
         else
             foreach (var slot in slots)
                 arguments.Add(BuildOperatorWitness(operation, argument, concrete, slot));
     }
-
-    private static bool ContainsOpenOperatorType(ITypeSymbol type) => type switch
-    {
-        ITypeParameterSymbol => true,
-        IArrayTypeSymbol array => ContainsOpenOperatorType(array.ElementType),
-        INamedTypeSymbol named => named.TypeArguments.Any(ContainsOpenOperatorType) ||
-            (named.ContainingType is { } containing && ContainsOpenOperatorType(containing)),
-        _ => false
-    };
 
     private Expression BuildOperatorWitness(
         IInvocationOperation operation, SenseArgument argument, INamedTypeSymbol concrete, ConstrainedOperatorWitness.Slot slot)
@@ -97,7 +58,8 @@ public partial class SemanticWalker
             var member = contract.GetMembers(slot.Contract.Name).OfType<IMethodSymbol>()
                 .Single(candidate => SymbolEqualityComparer.Default.Equals(candidate.OriginalDefinition, slot.Contract));
             var implementation = concrete.FindImplementationForInterfaceMember(member) as IMethodSymbol;
-            if (isChecked && (implementation is null || implementation.ContainingType.TypeKind == TypeKind.Interface))
+            if (isChecked && (implementation is null ||
+                SymbolEqualityComparer.Default.Equals(implementation.OriginalDefinition, slot.Contract)))
             {
                 var uncheckedMember = contract.GetMembers("op_Addition").OfType<IMethodSymbol>().Single();
                 implementation = concrete.FindImplementationForInterfaceMember(uncheckedMember) as IMethodSymbol;

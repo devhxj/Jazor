@@ -958,7 +958,7 @@ public partial class SemanticWalker
 		var left = Translate<Expression>(operation.LeftOperand, argument);
 		var right = Translate<Expression>(operation.RightOperand, argument);
 
-		if (TryGetOperatorWitness(operation, out var witness))
+		if (OperatorWitnesses is { } witnesses && witnesses.TryGetOperatorWitness(operation, out var witness))
 			return new CallExpression(new Identifier(witness.Name), NodeList.From(left, right), optional: false);
 
 		if (operation.OperatorMethod is not null)

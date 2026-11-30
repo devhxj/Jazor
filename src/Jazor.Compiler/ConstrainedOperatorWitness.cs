@@ -12,11 +12,60 @@ internal sealed class ConstrainedOperatorWitness(Compilation compilation, INamed
 
     internal readonly record struct Slot(IMethodSymbol Contract, BinaryOperatorKind Kind, string Name);
 
+    private static IMethodSymbol? WitnessContainingMethod(IOperation operation)
+    {
+        for (var parent = operation.Parent; parent is not null; parent = parent.Parent)
+            if (parent is ILocalFunctionOperation or IAnonymousFunctionOperation)
+                return null;
+        return operation.SemanticModel?.GetEnclosingSymbol(operation.Syntax.SpanStart) as IMethodSymbol;
+    }
+
+    internal bool TryGetOperatorWitness(IBinaryOperation operation, out Slot witness)
+    {
+        if (operation.ConstrainedToType is ITypeParameterSymbol type &&
+            operation.OperatorMethod is { } contract &&
+            WitnessContainingMethod(operation) is { } method &&
+            SymbolEqualityComparer.Default.Equals(type.DeclaringMethod, method.OriginalDefinition))
+        {
+            foreach (var slot in GetSlots(method))
+            {
+                if (slot.Kind == operation.OperatorKind && SymbolEqualityComparer.Default.Equals(slot.Contract, contract.OriginalDefinition))
+                {
+                    witness = slot;
+                    return true;
+                }
+            }
+        }
+        witness = default;
+        return false;
+    }
+
+    internal static bool ContainsOpenOperatorType(ITypeSymbol type) => type switch
+    {
+        ITypeParameterSymbol => true,
+        IArrayTypeSymbol array => ContainsOpenOperatorType(array.ElementType),
+        INamedTypeSymbol named => named.TypeArguments.Any(ContainsOpenOperatorType) ||
+            (named.ContainingType is { } containing && ContainsOpenOperatorType(containing)),
+        _ => false
+    };
+
+    internal IMethodSymbol? GetForwardingCaller(IInvocationOperation operation)
+        => operation.TargetMethod.TypeArguments[0] is ITypeParameterSymbol parameter &&
+            WitnessContainingMethod(operation) is { } caller &&
+            SymbolEqualityComparer.Default.Equals(parameter.DeclaringMethod, caller.OriginalDefinition) &&
+            !GetSlots(caller).IsDefaultOrEmpty
+            ? caller
+            : null;
+
+    internal const string DirectCallRequired = "Constrained generic operator helpers require a direct call. Use an explicit lambda that calls the helper with a closed type.";
+    internal const string ClosedCallRequired = "Constrained generic operator calls require a closed type argument or an available forwarding witness.";
+
     internal ImmutableArray<Slot> GetSlots(IMethodSymbol method)
     {
         method = method.OriginalDefinition;
         if (method is not { IsStatic: true, DeclaredAccessibility: Accessibility.Private, Arity: 1, MethodKind: MethodKind.Ordinary } ||
             !SymbolEqualityComparer.Default.Equals(method.ContainingType, module) ||
+            method.DeclaringSyntaxReferences.Length == 0 ||
             method.Parameters.Any(parameter => parameter.RefKind != RefKind.None || parameter.IsParams))
             return [];
 

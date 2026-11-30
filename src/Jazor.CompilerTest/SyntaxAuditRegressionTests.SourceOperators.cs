@@ -335,6 +335,14 @@ public sealed partial class SyntaxAuditRegressionTests
                     }
                 }
 
+                public sealed class UncheckedNumber : IAdditionOperators<UncheckedNumber, UncheckedNumber, UncheckedNumber>
+                {
+                    public int Value { get; }
+                    public UncheckedNumber(int value) { Value = value; }
+                    public static UncheckedNumber operator +(UncheckedNumber a, UncheckedNumber b)
+                        => new UncheckedNumber(a.Value + b.Value);
+                }
+
                 private static Number Read(int value) { trace = trace * 10 + value; return new Number(value); }
 
                 public static bool Run()
@@ -344,7 +352,9 @@ public sealed partial class SyntaxAuditRegressionTests
                     var checkedAuthored = CheckedAdd(Read(1), Read(2));
                     var wraps = Add(int.MaxValue, 1) == int.MinValue && Add(long.MaxValue, 1L) == long.MinValue;
                     var rounds = Add(16777216f, 1f) == 16777216f;
-                    return authored.Value == 3 && checkedAuthored.Value == 4 && trace == 123124 && wraps && rounds;
+                    var fallback = CheckedAdd(new UncheckedNumber(2), new UncheckedNumber(3));
+                    return authored.Value == 3 && checkedAuthored.Value == 4 && fallback.Value == 5
+                        && trace == 123124 && wraps && rounds;
                 }
             }
             """;

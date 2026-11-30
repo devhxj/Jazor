@@ -709,6 +709,15 @@ public partial class Analyzer : DiagnosticAnalyzer
 		CheckDirectType(report, typeSymbol.OriginalDefinition, location);
 	}
 
+    private static ConstrainedOperatorWitness? GetModuleOperatorWitnesses(OperationAnalysisContext context)
+    {
+        for (var module = context.ContainingSymbol.ContainingType; module is not null; module = module.ContainingType)
+            if (HasECMAScriptModuleAttribute(module))
+                return new(context.Compilation, module);
+
+        return null;
+    }
+
 	private void AnalysisOperationAction(OperationAnalysisContext ctx)
 	{
 		if (ctx.Operation.Syntax.AncestorsAndSelf().Any(static syntax => syntax is AttributeSyntax))
@@ -783,6 +792,15 @@ public partial class Analyzer : DiagnosticAnalyzer
 			case OperationKind.Invocation:
 				{
 					var invocation = (IInvocationOperation)ctx.Operation;
+                    if (invocation.TargetMethod is { Arity: 1, DeclaredAccessibility: Accessibility.Private } target &&
+                        ConstrainedOperatorWitness.ContainsOpenOperatorType(target.TypeArguments[0]) &&
+                        GetModuleOperatorWitnesses(ctx) is { } witnesses &&
+                        !witnesses.GetSlots(target).IsDefaultOrEmpty &&
+                        witnesses.GetForwardingCaller(invocation) is null)
+                    {
+                        ctx.ReportDiagnostic(Diagnostic.Create(Rule, invocation.Syntax.GetLocation(), ConstrainedOperatorWitness.ClosedCallRequired));
+                        return;
+                    }
 					if (StructuralRecordEquality.Bind(invocation) is not null)
 						return;
 					if (ReportStructuralRecordRuntimeSemanticUse(ctx, invocation.TargetMethod))
@@ -846,6 +864,9 @@ public partial class Analyzer : DiagnosticAnalyzer
 				break;
 			case OperationKind.BinaryOperator:
 				var binary = (IBinaryOperation)ctx.Operation;
+				if (binary.ConstrainedToType is ITypeParameterSymbol &&
+                    GetModuleOperatorWitnesses(ctx)?.TryGetOperatorWitness(binary, out _) == true)
+                    break;
 				if (StructuralRecordEquality.Bind(binary) is not null)
 					break;
 				if (EventLowering.IsDelegateComposition(binary.OperatorKind, binary.Type))
@@ -961,6 +982,13 @@ public partial class Analyzer : DiagnosticAnalyzer
 					var operation = (IMethodReferenceOperation)ctx.Operation;
 					if (IsInsideNameOf(operation) || ReportStructuralRecordRuntimeSemanticUse(ctx, operation.Method))
 						return;
+                    if (operation.Method is { Arity: 1, DeclaredAccessibility: Accessibility.Private } target &&
+                        GetModuleOperatorWitnesses(ctx) is { } witnesses &&
+                        !witnesses.GetSlots(target).IsDefaultOrEmpty)
+                    {
+                        ctx.ReportDiagnostic(Diagnostic.Create(Rule, operation.Syntax.GetLocation(), ConstrainedOperatorWitness.DirectCallRequired));
+                        return;
+                    }
 					if (operation.Method.Parameters.Any(PropertyPathSelector.IsPathParameter))
 					{
 						ctx.ReportDiagnostic(Diagnostic.Create(InvalidPropertyPathRule, operation.Syntax.GetLocation(), PropertyPathSelector.DirectCallRequired));

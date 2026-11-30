@@ -103,7 +103,7 @@ public partial class SemanticWalker
             ICompoundAssignmentOperation { ConstrainedToType: not null } assignment => assignment.OperatorMethod,
             _ => null
         };
-        if (constrainedOperator is not null && !(operation is IBinaryOperation binaryOperation && TryGetOperatorWitness(binaryOperation, out _)))
+        if (constrainedOperator is not null && !(operation is IBinaryOperation binaryOperation && OperatorWitnesses?.TryGetOperatorWitness(binaryOperation, out _) == true))
             HandleTransformationFailure<Node>(operation,
                 $"Constrained operator '{constrainedOperator.ToDisplayString()}' requires a concrete generic runtime implementation. Erased type parameters cannot select an operator body.");
 
