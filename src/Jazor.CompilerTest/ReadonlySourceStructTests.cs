@@ -353,6 +353,57 @@ public sealed class ReadonlySourceStructTests
     }
 
     [TestMethod]
+    [DataRow("public static object Box<T>(T value) => value;", DisplayName = "Public generic method")]
+    [DataRow("private static System.Func<object> Box<T>(T value) => () => value;", DisplayName = "Returned expression lambda")]
+    [DataRow("private static System.Func<object> Box<T>(T value) { return () => { return value; }; }", DisplayName = "Returned block lambda")]
+    public async Task ConvertModule_GenericStructBoxing_ReportsPublicAndReturnedClosure(string helper)
+    {
+        var converter = Compile($$"""
+            public static class App
+            {
+                private readonly struct Value { public readonly int Number; }
+                {{helper}}
+                public static object Run()
+                {
+                    var value = new Value();
+                    return Box(value);
+                }
+            }
+            """);
+
+        var error = await Assert.ThrowsExactlyAsync<OperationTransformationException>(converter.Convert);
+
+        StringAssert.Contains(error.Message, "requires an independent CLR object identity", StringComparison.Ordinal);
+        Assert.AreEqual("Box(value)", error.SourceLocation.SourceTree!.GetText().ToString(error.SourceLocation.SourceSpan));
+    }
+
+    [TestMethod]
+    public async Task ConvertModule_GenericStructBoxing_PreservesUnusedClosures()
+    {
+        var converter = Compile("""
+            public static class App
+            {
+                private readonly struct Value
+                {
+                    public readonly int Number;
+                    public Value(int number) => Number = number;
+                }
+
+                private static T Keep<T>(T value)
+                {
+                    System.Func<object> unused = () => value;
+                    object Other<TInner>(TInner inner) => inner;
+                    return value;
+                }
+
+                public static int Run() => Keep(new Value(42)).Number;
+            }
+            """);
+
+        await RunOnNode(converter, 42);
+    }
+
+    [TestMethod]
     public async Task ConvertModule_GenericReferenceBoxing_PreservesForwardingAndMethodGroups()
     {
         var converter = Compile("""

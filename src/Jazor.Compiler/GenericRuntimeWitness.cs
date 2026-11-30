@@ -11,14 +11,13 @@ namespace Jazor.Compiler;
 
 internal sealed class GenericRuntimeWitness(Compilation compilation, INamedTypeSymbol module)
 {
-    private readonly ConcurrentDictionary<IMethodSymbol, Requirements> _requirements = new(SymbolEqualityComparer.Default);
+    private readonly ConcurrentDictionary<IMethodSymbol, ImmutableArray<Slot>> _slots = new(SymbolEqualityComparer.Default);
+    private readonly ConcurrentDictionary<IMethodSymbol, bool> _boxing = new(SymbolEqualityComparer.Default);
     private readonly ConcurrentDictionary<IMethodSymbol, Usage> _usage = new(SymbolEqualityComparer.Default);
 
     private readonly INamedTypeSymbol? _additionContract = compilation.GetTypeByMetadataName("System.Numerics.IAdditionOperators`3");
 
     private sealed record Usage(HashSet<IMethodSymbol> Contracts, HashSet<IMethodSymbol> ForwardedMethods, bool UsesDefault, bool BoxesTypeParameter);
-
-    private readonly record struct Requirements(ImmutableArray<Slot> Slots, bool BoxesTypeParameter);
 
     internal readonly record struct Slot(IMethodSymbol? Contract, BinaryOperatorKind Kind, string Name);
 
@@ -78,24 +77,42 @@ internal sealed class GenericRuntimeWitness(Compilation compilation, INamedTypeS
     internal const string DirectCallRequired = "Generic helpers that use runtime type witnesses require a direct call. Use an explicit lambda that calls the helper with a closed type.";
     internal const string ClosedCallRequired = "Generic calls that use runtime type witnesses require a closed type argument or an available forwarding witness.";
 
-    internal ImmutableArray<Slot> GetSlots(IMethodSymbol method)
-        => GetRequirements(method).Slots;
-
     internal bool BoxesTypeParameter(IMethodSymbol method)
-        => GetRequirements(method).BoxesTypeParameter;
+    {
+        method = (method.PartialDefinitionPart ?? method).OriginalDefinition;
+        return IsSameModuleGenericMethod(method) && _boxing.GetOrAdd(method, FindBoxing);
+    }
 
-    private Requirements GetRequirements(IMethodSymbol method)
+    private bool FindBoxing(IMethodSymbol method)
+    {
+        var visited = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default) { method };
+        var pending = new Queue<IMethodSymbol>();
+        pending.Enqueue(method);
+        while (pending.Count != 0)
+        {
+            var usage = GetUsage(pending.Dequeue());
+            if (usage.BoxesTypeParameter)
+                return true;
+
+            foreach (var target in usage.ForwardedMethods)
+                if (visited.Add(target))
+                    pending.Enqueue(target);
+        }
+
+        return false;
+    }
+
+    internal ImmutableArray<Slot> GetSlots(IMethodSymbol method)
     {
         method = (method.PartialDefinitionPart ?? method).OriginalDefinition;
         if (!IsEligible(method))
-            return new([], false);
+            return [];
 
-        if (_requirements.TryGetValue(method, out var requirements))
-            return requirements;
+        if (_slots.TryGetValue(method, out var cachedSlots))
+            return cachedSlots;
 
         var contracts = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default);
         var usesDefault = false;
-        var boxesTypeParameter = false;
         var visited = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default) { method };
         var pending = new Queue<IMethodSymbol>();
         pending.Enqueue(method);
@@ -105,11 +122,10 @@ internal sealed class GenericRuntimeWitness(Compilation compilation, INamedTypeS
             var usage = GetUsage(current);
             contracts.UnionWith(usage.Contracts);
             usesDefault |= usage.UsesDefault;
-            boxesTypeParameter |= usage.BoxesTypeParameter;
             // Follow only calls that pass the same open T. A closed call supplies its
             // own implementation. Visit each helper once, including recursive cycles.
             foreach (var target in usage.ForwardedMethods)
-                if (visited.Add(target))
+                if (IsEligible(target) && visited.Add(target))
                     pending.Enqueue(target);
         }
 
@@ -118,19 +134,26 @@ internal sealed class GenericRuntimeWitness(Compilation compilation, INamedTypeS
             .ToImmutableArray();
         if (usesDefault)
             slots = slots.Add(new Slot(null, default, DefaultSlotName));
-        requirements = new(slots, boxesTypeParameter);
-        _requirements.TryAdd(method, requirements);
-        return requirements;
+        _slots.TryAdd(method, slots);
+        return slots;
     }
 
     internal bool IsEligible(IMethodSymbol method)
     {
         method = method.OriginalDefinition;
-        return method is { IsStatic: true, DeclaredAccessibility: Accessibility.Private, Arity: 1, MethodKind: MethodKind.Ordinary } &&
-            SymbolEqualityComparer.Default.Equals(method.ContainingType, module) &&
-            method.DeclaringSyntaxReferences.Length > 0 &&
+        return IsSameModuleGenericMethod(method) && method.DeclaredAccessibility == Accessibility.Private &&
             !method.Parameters.Any(parameter => parameter.RefKind != RefKind.None || parameter.IsParams);
     }
+
+    private bool IsSameModuleGenericMethod(IMethodSymbol method)
+        => method is { IsStatic: true, Arity: 1, MethodKind: MethodKind.Ordinary } &&
+            SymbolEqualityComparer.Default.Equals(method.ContainingType, module) &&
+            method.DeclaringSyntaxReferences.Length > 0;
+
+    private static bool BoxesParameter(IOperation operation, ITypeParameterSymbol parameter)
+        => operation is IConversionOperation conversion &&
+            SymbolEqualityComparer.Default.Equals(conversion.Operand.Type, parameter) &&
+            conversion.GetConversion().IsBoxing;
 
     private Usage GetUsage(IMethodSymbol method)
     {
@@ -158,9 +181,13 @@ internal sealed class GenericRuntimeWitness(Compilation compilation, INamedTypeS
                     !parameter.IsReferenceType && SymbolEqualityComparer.Default.Equals(candidate.Type, parameter))
                     usesDefault = true;
 
-                if (candidate is IConversionOperation conversion &&
-                    SymbolEqualityComparer.Default.Equals(conversion.Operand.Type, parameter) &&
-                    conversion.GetConversion().IsBoxing)
+                // A directly returned delegate exposes its body at the closed call site.
+                // Other nested functions may be unused and remain outside this scan.
+                if (BoxesParameter(candidate, parameter) ||
+                    candidate is IReturnOperation
+                    {
+                        ReturnedValue: IDelegateCreationOperation { Target: IAnonymousFunctionOperation lambda }
+                    } && OperationTree.EnumerateInFunction(lambda.Body).Any(item => BoxesParameter(item, parameter)))
                     boxesTypeParameter = true;
 
                 if (candidate is IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, OperatorMethod: { } contract } binary &&
@@ -171,7 +198,7 @@ internal sealed class GenericRuntimeWitness(Compilation compilation, INamedTypeS
 
                 if (candidate is IInvocationOperation { TargetMethod.Arity: 1 } call &&
                     SymbolEqualityComparer.Default.Equals(call.TargetMethod.TypeArguments[0], parameter) &&
-                    IsEligible(call.TargetMethod))
+                    IsSameModuleGenericMethod(call.TargetMethod.OriginalDefinition))
                     forwardedMethods.Add(call.TargetMethod.OriginalDefinition);
             }
         }
