@@ -69,7 +69,7 @@ public partial class SemanticWalker
 			// A synthetic function cannot carry return/await/yield/loop transfers across
 			// its boundary. Keep these statements in the authored function's control flow.
 			if (OperationTree.ContainsOperation(operation, static child => child is IReturnOperation or IAwaitOperation ||
-				child is IBranchOperation { BranchKind: BranchKind.Continue } ||
+				child is IBranchOperation { BranchKind: BranchKind.Continue or BranchKind.GoTo } ||
 				child.Syntax is Microsoft.CodeAnalysis.CSharp.Syntax.BreakStatementSyntax { Name: not null }))
 				return BuildStructuredPatternSwitch(operation, argument);
 			return VisitSwitchPatternMatching(operation, argument);
@@ -186,9 +186,7 @@ public partial class SemanticWalker
 			!dispatch.Targets.TryGetValue(branch.Target, out var index))
 			return RejectSwitchTransfer(branch);
 
-		var select = new NonSpecialExpressionStatement(
-			new AssignmentExpression(Operator.Assignment, dispatch.State, SwitchSectionNumber(index)));
-		return new NestedBlockStatement(NodeList.From<Statement>(select, WithOrigin(new ContinueStatement(dispatch.Loop), branch)));
+		return BuildDispatchTransfer(branch, dispatch.State, dispatch.Loop, index);
 	}
 
 	private Node RejectSwitchTransfer(IBranchOperation branch)

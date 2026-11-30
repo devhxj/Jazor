@@ -553,10 +553,10 @@ public sealed class SemanticWalkerOrdinaryTest
   }
 
   /// <summary>
-  /// 测试 VisitBranch - Goto 操作应显式拒绝
+  /// 测试 VisitBranch - 独立的 Goto 操作需要所属标签块
   /// </summary>
   [TestMethod]
-  public void Visit_Branch_Goto_ThrowsOperationTransformationException()
+  public void Visit_Branch_GotoWithoutEnclosingBlock_ThrowsOperationTransformationException()
   {
     var block = GetBlockOperation(@"
             class TestClass
@@ -571,7 +571,7 @@ public sealed class SemanticWalkerOrdinaryTest
             ");
 
     var walker = new SemanticWalker(true);
-    var exception = Assert.Throws<OperationTransformationException>(() => walker.Visit(block, new()));
+    var exception = Assert.Throws<OperationTransformationException>(() => walker.Visit(block.Operations[0], new()));
     Assert.AreEqual(OperationKind.Branch, exception.Kind);
     StringAssert.Contains(exception.Message ?? string.Empty, "Goto statements are not supported");
   }

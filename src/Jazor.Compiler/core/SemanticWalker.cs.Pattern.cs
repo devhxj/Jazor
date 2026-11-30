@@ -2036,7 +2036,7 @@ public partial class SemanticWalker
 	///         break;
 	/// }
 	/// 跨循环/函数控制流使用原函数内 switch；简单路径保留 IIFE + if-else 链。
-	/// 注意：不支持 goto 语句，如需共享逻辑请提取为方法
+	/// 普通 goto 由所属标签块分派；模式 switch 内的 goto case/default 保留源码诊断。
 	/// </summary>
 	private NestedBlockStatement BuildStructuredPatternSwitch(ISwitchOperation operation, SenseArgument argument)
 	{

@@ -577,10 +577,8 @@ public sealed class SemanticWalkerLanguageProtocolScenarioTests
     }
 
     [TestMethod]
-    [DataRow("if (value > 0) goto done; value++; done: return value;", "goto done;", DisplayName = "Forward jump")]
-    [DataRow("retry: value++; if (value < 0) goto retry; return value;", "goto retry;", DisplayName = "Backward jump")]
-    [DataRow("{ if (value > 0) goto done; value++; } done: return value;", "goto done;", DisplayName = "Jump out of nested scope")]
-    [DataRow("try { if (value > 0) goto done; } finally { value++; } done: return value;", "goto done;", DisplayName = "Jump through finally")]
+    [DataRow("if (value > 0) goto done; int step = value; value += step; done: return value;", "goto done;", DisplayName = "Across local initialization")]
+    [DataRow("while (value-- > 0) { retry: if (value == 0) break; if (value > 2) goto retry; } return value;", "goto retry;", DisplayName = "Enclosing loop break")]
     public void Visit_LabelGoto_ReportsTheAuthoredJump(string body, string jump)
     {
         var block = GetBlock(

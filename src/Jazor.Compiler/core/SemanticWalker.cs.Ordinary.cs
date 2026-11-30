@@ -75,7 +75,7 @@ public partial class SemanticWalker
 		var ctx = scopedArgument.ScopeContext is not null && ReferenceEquals(scopedArgument.ScopeContext.Anchor, operation)
 			? scopedArgument
 			: scopedArgument.EnterScope(operation, ScopeSite.NestedBlock());
-		var pendingStatements = TranslateOperationsToStatements(operation.Operations, ctx);
+		var pendingStatements = LowerLabelDispatch(operation, ctx) ?? TranslateOperationsToStatements(operation.Operations, ctx);
 
 		// 所有 stmt 处理完后，将 out/pattern 变量声明集中提升到块顶
 		// C# 编译器保证同一作用域内不会有同名变量，提升是安全的
@@ -190,9 +190,7 @@ public partial class SemanticWalker
 		if (IsSwitchTransfer(operation))
 			return VisitSwitchTransfer(operation);
 
-		// Roslyn only models break, continue and goto through IBranchOperation. Goto remains an
-		// explicit product boundary because JavaScript has no equivalent structured target.
-		return HandleTransformationFailure<Node>(operation, "Goto statements are not supported in JavaScript.");
+		return VisitLabelTransfer(operation);
 	}
 
 	private Identifier? GetBranchLabel(IBranchOperation operation)

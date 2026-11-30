@@ -200,7 +200,7 @@
 
 模式 switch 的 return、await、yield、continue 和带标签的转移不能被额外函数截断；保留原函数控制流，并在执行 case 测试前声明测试需要的变量。额外临时变量是保真手段。
 
-普通 `goto label` 在跳转语句处报告不支持，包括前跳、回跳、离开嵌套块或经过 `finally` 的跳转。任意标签跳转需要先有能够保留作用域、确定赋值和清理顺序的控制流 lowering。
+普通 goto label 支持当前代码块中的标签，包括前跳、回跳、离开嵌套块和经过 finally。跳转前的普通局部变量可以保留在分派块外。分派区内需要跨段保留的局部变量、块级 using 声明、局部函数和会被生成控制流截获的外层 break / continue，均在 goto 处报告不支持。
 
 `goto case` / `goto default` 支持常量 switch 内的跳转。首次进入时只求值一次 switch 输入，后续根据 Roslyn 绑定的目标节继续执行，保留嵌套块和 `finally` 的清理顺序。模式 switch、跨节局部变量以及需要跨出 switch 的无标签 `continue` 在原 goto 处报告不支持。
 

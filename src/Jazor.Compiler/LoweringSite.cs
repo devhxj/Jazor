@@ -35,7 +35,8 @@ internal enum LoweringSiteKind
     BoundArgumentTemp,
     InterpolationValue,
     SwitchDispatch,
-    InterpolatedHandler
+    InterpolatedHandler,
+    LabelDispatch
 }
 
 /// <summary>
@@ -74,6 +75,7 @@ internal readonly record struct LoweringSite(LoweringSiteKind Kind, string Slot 
             LoweringSiteKind.InterpolationValue => "interp",
             LoweringSiteKind.SwitchDispatch => "swdispatch",
             LoweringSiteKind.InterpolatedHandler => "handler",
+            LoweringSiteKind.LabelDispatch => "gotodispatch",
             _ => "temp"
         };
 
@@ -151,6 +153,9 @@ internal readonly record struct LoweringSite(LoweringSiteKind Kind, string Slot 
 
     public static LoweringSite InterpolatedHandler(string slot)
         => new(LoweringSiteKind.InterpolatedHandler, slot);
+
+    public static LoweringSite LabelDispatch(string slot)
+        => new(LoweringSiteKind.LabelDispatch, slot);
 
     public static LoweringSite SwitchDispatch(string slot)
         => new(LoweringSiteKind.SwitchDispatch, slot);

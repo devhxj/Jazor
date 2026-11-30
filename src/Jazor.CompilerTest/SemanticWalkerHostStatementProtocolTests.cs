@@ -19,7 +19,9 @@ public sealed class SemanticWalkerHostStatementProtocolTests
             {
                 void TestMethod()
                 {
-                    goto Exit;
+                    if (System.DateTime.Now.Ticks > 0) goto Exit;
+                    int value = 0;
+                    value++;
                 Exit:
                     return;
                 }

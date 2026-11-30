@@ -67,6 +67,59 @@ public sealed class AstConverterSwitchTransferTests
                 return trace;
             }
             """);
+        await AssertMatchesClr(compilation, [0, 1, 2, 5, 10, 20, 42], "Run", "RunUnmatched");
+    }
+
+    [TestMethod]
+    public async Task Convert_LabelGoto_MatchesClrForwardBackwardAndCleanup()
+    {
+        var compilation = Compile("""
+            public static int Run(int input)
+            {
+                int trace = 0;
+                if (input < 0)
+                    goto done;
+                start:
+                    trace = trace * 10 + 1;
+                    input--;
+                while (input > 0)
+                {
+                    try { goto start; }
+                    finally { trace = trace * 10 + 2; }
+                }
+                switch (trace)
+                {
+                    case int n when n > 0:
+                        goto done;
+                    default:
+                        break;
+                }
+                trace = 5;
+                done:
+                finished:
+                    return trace * 10 + 3;
+            }
+
+            public static int RunInsideTry(int input)
+            {
+                int trace = 1;
+                try
+                {
+                    if (input > 0)
+                        goto done;
+                    trace *= 2;
+                    done:
+                        trace += 3;
+                }
+                finally { trace *= 10; }
+                return trace;
+            }
+            """);
+        await AssertMatchesClr(compilation, [-1, 0, 1, 3], "Run", "RunInsideTry");
+    }
+
+    private static async Task AssertMatchesClr(CSharpCompilation compilation, int[] inputs, params string[] methodNames)
+    {
         using var image = new MemoryStream();
         var result = compilation.Emit(image);
         Assert.IsTrue(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
@@ -75,9 +128,8 @@ public sealed class AstConverterSwitchTransferTests
         try
         {
             var type = context.LoadFromStream(image).GetType("Fixture")!;
-            var inputs = new[] { 0, 1, 2, 5, 10, 20, 42 };
             var assertions = new List<string>();
-            foreach (var methodName in new[] { "Run", "RunUnmatched" })
+            foreach (var methodName in methodNames)
             {
                 var method = type.GetMethod(methodName)!;
                 foreach (var input in inputs)
@@ -95,10 +147,10 @@ public sealed class AstConverterSwitchTransferTests
             {
                 await File.WriteAllTextAsync(Path.Combine(root, "app.mjs"), script);
                 var testPath = Path.Combine(root, "test.mjs");
-                await File.WriteAllTextAsync(testPath, """
-                    import { Run, RunUnmatched } from './app.mjs';
+                await File.WriteAllTextAsync(testPath, $$"""
+                    import { {{string.Join(", ", methodNames)}} } from './app.mjs';
                     import assert from 'node:assert/strict';
-                    globalThis.__jazorTest('CLR switch transfers', () => {
+                    globalThis.__jazorTest('CLR branch transfers', () => {
                     """ + Environment.NewLine + string.Join(Environment.NewLine, assertions) + Environment.NewLine + "});");
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
                 await NodeModuleRunner.RunAsync(root, testPath, cancellationToken: timeout.Token);
@@ -132,20 +184,11 @@ public sealed class AstConverterSwitchTransferTests
     }
 
     [TestMethod]
-    public async Task Convert_SwitchTransfer_AnchorsGeneratedContinueToGoto()
+    [DataRow("switch (input) { case 0: goto default; default: break; }", DisplayName = "Switch transfer origin")]
+    [DataRow("if (input == 0) goto done; input++; done: return;", DisplayName = "Label transfer origin")]
+    public async Task Convert_Transfer_AnchorsGeneratedContinueToGoto(string body)
     {
-        var compilation = Compile("""
-            public static void Run(int input)
-            {
-                switch (input)
-                {
-                    case 0:
-                        goto default;
-                    default:
-                        break;
-                }
-            }
-            """);
+        var compilation = Compile($"public static void Run(int input) {{ {body} }}");
         var module = await Convert(compilation);
         Assert.IsNotNull(module);
         var transfer = FindContinues(module).Single();

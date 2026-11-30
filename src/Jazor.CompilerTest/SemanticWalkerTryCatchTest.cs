@@ -2268,10 +2268,9 @@ catch (ex) {
         ");
 
         var walker = new SemanticWalker(true);
-        Assert.Throws<OperationTransformationException>(() =>
-        {
-            _ = walker.Visit(block, new());
-        });
+        var script = walker.Visit(block, new())!.ToKnRECMAScript();
+        StringAssert.Contains(script, "continue v$");
+        StringAssert.Contains(script, "catch");
     }
 
     #endregion

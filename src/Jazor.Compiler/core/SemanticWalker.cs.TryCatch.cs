@@ -41,7 +41,7 @@ public partial class SemanticWalker
 
         // try 体：隔离 scope，变量声明不泄漏到 try 外
         var tryCtx = scopedArgument.EnterScope(operation.Body, ScopeSite.TryBody());
-        var tryPending = TranslateOperationsToStatements(operation.Body.Operations, tryCtx);
+        var tryPending = LowerLabelDispatch(operation.Body, tryCtx) ?? TranslateOperationsToStatements(operation.Body.Operations, tryCtx);
 
         var tryBodyStatements = MaterializeScopedStatements(tryCtx, tryPending);
         var block = new NestedBlockStatement(NodeList.From(tryBodyStatements));
@@ -184,7 +184,7 @@ public partial class SemanticWalker
         {
             // finally 体：隔离 scope，变量声明不泄漏到 try 外
             var finallyCtx = scopedArgument.EnterScope(operation.Finally, ScopeSite.FinallyBody());
-            var finallyPending = TranslateOperationsToStatements(operation.Finally.Operations, finallyCtx);
+            var finallyPending = LowerLabelDispatch(operation.Finally, finallyCtx) ?? TranslateOperationsToStatements(operation.Finally.Operations, finallyCtx);
 
             var finallyBodyStatements = MaterializeScopedStatements(finallyCtx, finallyPending);
             finalizer = new NestedBlockStatement(NodeList.From(finallyBodyStatements));
@@ -343,7 +343,7 @@ public partial class SemanticWalker
         var catchContext = catchContextBase.ScopeContext is not null && ReferenceEquals(catchContextBase.ScopeContext.Anchor, operation)
             ? catchContextBase
             : catchContextBase.EnterScope(operation, ScopeSite.CatchBody());
-        var catchPending = TranslateOperationsToStatements(operation.Handler.Operations, catchContext);
+        var catchPending = LowerLabelDispatch(operation.Handler, catchContext) ?? TranslateOperationsToStatements(operation.Handler.Operations, catchContext);
 
         return MaterializeScopedStatements(catchContext, catchPending);
     }
