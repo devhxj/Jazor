@@ -381,7 +381,7 @@ public sealed class AstConverterConstructorRefOutScenarioTests
         var compilation = CSharpCompilation.Create(
             "CircularConstructorChain",
             [tree],
-            TestMetadataReferences.Net11,
+            TestMetadataReferences.Net11.Add(MetadataReference.CreateFromFile(typeof(ECMAScript.ECMAScriptModuleAttribute).Assembly.Location)),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         var errors = compilation.GetDiagnostics()
             .Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
@@ -585,6 +585,73 @@ public sealed class AstConverterConstructorRefOutScenarioTests
         }
     }
 
+    [TestMethod]
+    public async Task ConvertModule_CrossModuleRefConstructor_UsesProducerSelectorAndSharesLocation()
+    {
+        var fixture = CompileModule(
+            """
+            using ECMAScript;
+
+            [ECMAScriptModule("producer.mjs")]
+            public static class Producer
+            {
+                public sealed class Probe
+                {
+                    public int Value;
+                    public Probe() { }
+                    public Probe(ref int value, in int alias)
+                    {
+                        value += 3;
+                        Value = alias;
+                    }
+                }
+            }
+
+            [ECMAScriptModule("consumer.mjs")]
+            public static class TestModule
+            {
+                public static int Run(int value)
+                {
+                    var item = new Producer.Probe(ref value, in value);
+                    return item.Value * 10 + value;
+                }
+            }
+            """,
+            "ast-converter.cross-module-constructor-reference");
+        var producer = fixture.SemanticModel.Compilation.GetTypeByMetadataName("Producer")!;
+        var producerModule = await new AstConverter(producer, fixture.SemanticModel).Convert();
+        var consumerModule = await new AstConverter(fixture.Module, fixture.SemanticModel).Convert();
+        Assert.IsNotNull(producerModule);
+        Assert.IsNotNull(consumerModule);
+
+        var root = Path.Combine(RepositoryTemp.Root, "jazor-cross-module-constructor-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(root, "producer.mjs"), producerModule.ToKnRECMAScript());
+            await File.WriteAllTextAsync(Path.Combine(root, "consumer.mjs"), consumerModule.ToKnRECMAScript());
+            var testPath = Path.Combine(root, "cross-module-constructor.test.mjs");
+            await File.WriteAllTextAsync(
+                testPath,
+                """
+                import { Run } from "./consumer.mjs";
+
+                globalThis.__jazorTest("cross-module constructors share the selected argument location", () => {
+                  const result = Run(2);
+                  if (result !== 55)
+                    throw new Error(`cross-module constructor result: ${result}`);
+                });
+                """);
+
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await NodeModuleRunner.RunAsync(root, testPath, cancellationToken: timeout.Token);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     private static ConstructorFixture CompileModule(string source, string scenarioId)
     {
         var sourceTree = CSharpSyntaxTree.ParseText(
@@ -594,7 +661,7 @@ public sealed class AstConverterConstructorRefOutScenarioTests
         var compilation = CSharpCompilation.Create(
             "AstConverterConstructorRefOutScenarios_" + Guid.NewGuid().ToString("N"),
             [sourceTree],
-            TestMetadataReferences.Net11,
+            TestMetadataReferences.Net11.Add(MetadataReference.CreateFromFile(typeof(ECMAScript.ECMAScriptModuleAttribute).Assembly.Location)),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         var errors = compilation.GetDiagnostics()
             .Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
