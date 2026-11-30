@@ -166,6 +166,12 @@ public partial class SemanticWalker
 			Operator.Assignment,
 			sink,
 			new ArrayExpression(NodeList.Empty<Expression?>()));
+		// The sink follows every C# parameter, including omitted trailing defaults.
+		// Fill those slots with undefined so the emitted parameter defaults still run.
+		var parameterCount = operation.Constructor!.Parameters.Length +
+			(IsLoweredReadonlyStruct(operation.Type!) && ReadonlySourceStruct.NeedsZeroSelector((INamedTypeSymbol)operation.Type!) ? 1 : 0);
+		while (arguments.Count < parameterCount)
+			arguments.Add(CreateUndefined());
 		arguments.Add(sinkInitialization);
 
 		var expressions = new List<Expression>

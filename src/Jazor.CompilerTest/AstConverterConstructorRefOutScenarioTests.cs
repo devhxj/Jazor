@@ -36,7 +36,7 @@ public sealed class AstConverterConstructorRefOutScenarioTests
                 {
                     public int Marker;
 
-                    public Probe(ref int value, out int observed)
+                    public Probe(ref int value, out int observed, int marker = 1)
                     {
                         if (value < 0)
                         {
@@ -46,7 +46,7 @@ public sealed class AstConverterConstructorRefOutScenarioTests
                         }
 
                         value += 2;
-                        Marker = 1;
+                        Marker = marker;
                         observed = value;
                     }
                 }
@@ -58,7 +58,7 @@ public sealed class AstConverterConstructorRefOutScenarioTests
         var script = module?.ToKnRECMAScript();
 
         Assert.IsNotNull(script, scenarioId);
-        StringAssert.Contains(script, "constructor(value, observed, $jazorRefOut)", StringComparison.Ordinal, scenarioId);
+        StringAssert.Contains(script, "constructor(value, observed, marker = 1, $jazorRefOut)", StringComparison.Ordinal, scenarioId);
         _ = new Parser().ParseModule(script);
 
         var root = Path.Combine(
