@@ -20,6 +20,49 @@ public sealed class SharedCSharpSourcesTests
     }
 
     [TestMethod]
+    public async Task Compile_UsingInheritedExplicitDisposeIncludesCleanupDependency()
+    {
+        const string resource = """
+            public class ResourceBase : System.IDisposable
+            {
+                public void Dispose() { }
+                void System.IDisposable.Dispose() => CleanupSignal.Mark("explicit cleanup");
+            }
+
+            public sealed class Resource : ResourceBase { }
+            """;
+        const string cleanup = """
+            public sealed class CleanupSignal
+            {
+                public static string Last = "";
+                public static void Mark(string value) => Last = value;
+            }
+            """;
+        const string page = """
+            <p>@Run()</p>
+            @code {
+                private int Run()
+                {
+                    using var resource = new Resource();
+                    return 1;
+                }
+            }
+            """;
+
+        var result = await JoltProjectCompiler.CompileAsync([new("Page.jazor", page)],
+            new JoltCompileOptions { CSharpSources = [new("Resource.cs", resource), new("CleanupSignal.cs", cleanup)] });
+
+        Assert.IsEmpty(result.Diagnostics, string.Join(Environment.NewLine, result.Diagnostics));
+        var module = result.Modules.Single();
+        StringAssert.Contains(module.Content, "extends ResourceBase");
+        StringAssert.Contains(module.Content, "$jazor$Dispose()");
+        StringAssert.Contains(module.Content, "CleanupSignal.Mark(\"explicit cleanup\")");
+        StringAssert.Contains(module.Content, "resource.$jazor$Dispose()");
+        var map = new Jazor.Common.SourceMaps.SourceMapReader().Read(module.SourceMap);
+        Assert.AreEqual(cleanup, map.Sources.Single(source => source.Path == "CleanupSignal.cs").Content);
+    }
+
+    [TestMethod]
     public async Task GetGeneratedRoot_ReadsImportedJazorDirBeforeFirstBuild()
     {
         var fixture = Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, "jolt-direct-output-" + Guid.NewGuid()));

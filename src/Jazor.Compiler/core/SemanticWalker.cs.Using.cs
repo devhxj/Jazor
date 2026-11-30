@@ -171,7 +171,7 @@ public partial class SemanticWalker
 			{
 				var prefixStatements = new List<Statement>();
 				var resourceExpression = MaterializeUsingResourceExpression(resourcesOperation, context, prefixStatements);
-				var disposeMethod = ResolveUsingDisposeMethod(resourcesOperation, resourcesOperation.Type!, requireInterfaceFallback: true, disposalKind);
+				var disposeMethod = ResolveUsingDisposeMethod(resourcesOperation, resourcesOperation.Type!, disposalKind);
 				var hostType = resourcesOperation.Type!;
 				return [new UsingResourceBinding(resourceExpression, disposeMethod, hostType, disposalKind, resourcesOperation, PrefixStatements: prefixStatements)];
 			}
@@ -185,7 +185,7 @@ public partial class SemanticWalker
 	{
 		var variableDeclarator = Translate<VariableDeclarator>(declaratorOperation, context);
 		var identifier = (Identifier)variableDeclarator.Id;
-		var disposeMethod = ResolveUsingDisposeMethod(declaratorOperation, declaratorOperation.Symbol.Type, requireInterfaceFallback: false, disposalKind);
+		var disposeMethod = ResolveUsingDisposeMethod(declaratorOperation, declaratorOperation.Symbol.Type, disposalKind);
 		var hostType = declaratorOperation.Symbol.Type;
 		return new UsingResourceBinding(
 			identifier,
@@ -248,17 +248,27 @@ public partial class SemanticWalker
 
 	private Statement BuildUsingDisposeStatement(UsingResourceBinding resource, Expression resourceReference, SenseArgument context)
 	{
-		var callExpression = BuildMethodCallExpression(
-			resource.OriginOperation,
-			resource.DisposeMethod,
-			resource.OriginOperation.Syntax,
-			resource.OriginOperation.SemanticModel,
-			resourceReference,
-			[],
-			context,
-			resource.HostType,
-			allowIntrinsic: true,
-			invocationOperation: null);
+		var method = resource.DisposeMethod;
+		// Interface reimplementation can change the sync disposer through a base-class
+		// reference. Keep host/CLR mappings and the async pattern on their bound methods.
+		var useSourceInterfaceSlot = resource.DisposalKind == UsingDisposalKind.Synchronous &&
+			method.ContainingType.TypeKind == TypeKind.Class && method.DeclaringSyntaxReferences.Length != 0 &&
+			!Util.HasECMAScriptSupportMarker(method.ContainingType) &&
+			method.ContainingType.AllInterfaces.Any(static type => type.SpecialType == SpecialType.System_IDisposable);
+		var callExpression = useSourceInterfaceSlot
+			? new CallExpression(new MemberExpression(resourceReference, new Identifier(Util.DisposeSlot), false, false),
+				NodeList.Empty<Expression>(), optional: false)
+			: BuildMethodCallExpression(
+				resource.OriginOperation,
+				method,
+				resource.OriginOperation.Syntax,
+				resource.OriginOperation.SemanticModel,
+				resourceReference,
+				[],
+				context,
+				resource.HostType,
+				allowIntrinsic: true,
+				invocationOperation: null);
 
 		var finalizerExpression = resource.DisposalKind == UsingDisposalKind.Asynchronous
 			? new AwaitExpression(callExpression)
@@ -268,12 +278,12 @@ public partial class SemanticWalker
 
 	private static bool TryResolveUsingDisposeMethod(ITypeSymbol resourceType, string methodName, out IMethodSymbol disposeMethod)
 	{
-		if (resourceType is INamedTypeSymbol namedType)
+		for (var namedType = resourceType as INamedTypeSymbol; namedType is not null; namedType = namedType.BaseType)
 		{
 			foreach (var member in namedType.GetMembers(methodName).OfType<IMethodSymbol>())
 			{
-				if (!member.IsStatic &&
-					member.Parameters.Length == 0)
+				if (!member.IsStatic && member.Parameters.Length == 0 && member.Arity == 0 &&
+					member.DeclaredAccessibility == Accessibility.Public)
 				{
 					disposeMethod = member;
 					return true;
@@ -334,53 +344,33 @@ public partial class SemanticWalker
 	private IMethodSymbol ResolveUsingDisposeMethod(
 		IOperation originOperation,
 		ITypeSymbol resourceType,
-		bool requireInterfaceFallback,
 		UsingDisposalKind disposalKind)
 	{
 		var methodName = GetUsingDisposeMethodName(disposalKind);
 		var interfaceDisplayName = GetUsingDisposeInterfaceDisplayName(disposalKind);
 
-		if (TryResolveUsingDisposeMethod(resourceType, methodName, out var disposeMethod))
-			return disposeMethod;
-
 		if (resourceType is ITypeParameterSymbol typeParameter &&
-			TryResolveUsingTypeParameterDisposeMethod(
-				typeParameter,
-				interfaceDisplayName,
-				methodName,
-				out disposeMethod))
-		{
-			if (disposeMethod.MethodKind == MethodKind.ExplicitInterfaceImplementation)
-			{
-				return HandleTransformationFailure<IMethodSymbol>(
-					originOperation,
-					$"Using resource type '{resourceType.OriginalDefinition.ToDisplayString(Jazor.Common.Format.NameFormat)}' " +
-					$"resolves {methodName}() to an explicit interface implementation, which does not have a supported JavaScript runtime slot.");
-			}
-
+			TryResolveUsingTypeParameterDisposeMethod(typeParameter, interfaceDisplayName, methodName, out var disposeMethod))
 			return disposeMethod;
-		}
 
-		if (TryResolveUsingDisposeInterfaceImplementation(resourceType, interfaceDisplayName, methodName, out disposeMethod))
-		{
-			if (disposeMethod.MethodKind == MethodKind.ExplicitInterfaceImplementation)
-			{
-				return HandleTransformationFailure<IMethodSymbol>(
-					originOperation,
-					$"Using resource type '{resourceType.OriginalDefinition.ToDisplayString(Jazor.Common.Format.NameFormat)}' " +
-					$"resolves {methodName}() to an explicit interface implementation, which does not have a supported JavaScript runtime slot.");
-			}
-
-			return disposeMethod;
-		}
-
-		if (requireInterfaceFallback &&
-			TryResolveUsingDisposeMethodByInterface(resourceType, interfaceDisplayName, methodName, out disposeMethod))
+		if (TryResolveUsingResourceMethod(resourceType, interfaceDisplayName, methodName, out disposeMethod))
 			return disposeMethod;
 
 		return HandleTransformationFailure<IMethodSymbol>(
 			originOperation,
 			$"Using resource type '{resourceType.OriginalDefinition.ToDisplayString(Jazor.Common.Format.NameFormat)}' does not expose a supported {methodName}() member.");
+	}
+
+	private static bool TryResolveUsingResourceMethod(
+		ITypeSymbol type, string interfaceName, string methodName, out IMethodSymbol method)
+	{
+		// await using prefers the public DisposeAsync pattern. Synchronous using on
+		// a class binds IDisposable even when it also declares a public namesake.
+		if ((methodName == "DisposeAsync" || type.IsRefLikeType) && TryResolveUsingDisposeMethod(type, methodName, out method))
+			return true;
+		return TryResolveUsingDisposeInterfaceImplementation(type, interfaceName, methodName, out method) ||
+			TryResolveUsingDisposeMethodByInterface(type, interfaceName, methodName, out method) ||
+			TryResolveUsingDisposeMethod(type, methodName, out method);
 	}
 
 	private static bool TryResolveUsingTypeParameterDisposeMethod(
@@ -401,17 +391,7 @@ public partial class SemanticWalker
 				return true;
 			}
 
-			if (TryResolveUsingDisposeMethod(constraintType, methodName, out disposeMethod) ||
-				TryResolveUsingDisposeInterfaceImplementation(
-					constraintType,
-					interfaceDisplayName,
-					methodName,
-					out disposeMethod) ||
-				TryResolveUsingDisposeMethodByInterface(
-					constraintType,
-					interfaceDisplayName,
-					methodName,
-					out disposeMethod))
+			if (TryResolveUsingResourceMethod(constraintType, interfaceDisplayName, methodName, out disposeMethod))
 			{
 				return true;
 			}

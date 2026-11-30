@@ -419,7 +419,7 @@
       "type": "module",
       "files": [],
       "path": "clr/System/IAsyncDisposableModule.js",
-      "hash": "85113211d4827b702e6b6f23aec500b46bef8c5f6c77ee377cf8b2570ae910c5",
+      "hash": "36a7e00cbbf7a9d89c68e247e62963d1645f3be1798956fbb2b5079bffede9f8",
       "moduleDependencies": []
     },
     "clr/System/IComparableModule.js": {
@@ -444,7 +444,7 @@
       "type": "module",
       "files": [],
       "path": "clr/System/IDisposableModule.js",
-      "hash": "e06e53d261488766806b3f6141962f3d38522d03d4a8c984cc1ff0da7660a7c4",
+      "hash": "c8b0917320ba4229ddb25fdac33f531a1e7b117b0088a15bfd5fc625eb896151",
       "moduleDependencies": []
     },
     "clr/System/IndexModule.js": {

@@ -23,6 +23,8 @@ namespace Jazor.Compiler;
 /// </summary>
 public static class Util
 {
+    internal const string DisposeSlot = "$jazor$Dispose";
+    internal const string AsyncDisposeSlot = "$jazor$DisposeAsync";
     public const string ECMAScriptAttributeMetadataName = "ECMAScript.ECMAScriptAttribute";
     public const string ECMAScriptModuleAttributeMetadataName = "ECMAScript.ECMAScriptModuleAttribute";
     public const string StyleAttributeMetadataName = "ECMAScript.StyleAttribute";
@@ -335,6 +337,9 @@ public static class Util
     /// </summary>
     public static string GetConfigOrSymbolName(ISymbol symbol)
     {
+        if (symbol is IMethodSymbol method && GetExplicitDisposeSlot(method) is { } slot)
+            return slot;
+
         var name = GetSymbolConfigName(symbol);
         if (!string.IsNullOrEmpty(name))
             return name!;
@@ -358,6 +363,21 @@ public static class Util
 
         return AppendMethodOverloadSuffixIfNeeded(symbol, tupleFallbackName ?? symbol.Name);
     }
+
+    // The CLR interface adapters use these same slots. A public namesake remains
+    // independently callable, including when await using binds the public pattern.
+    internal static string? GetExplicitDisposeSlot(IMethodSymbol method)
+        => method.ExplicitInterfaceImplementations.Length == 1
+            ? GetDisposeInterfaceSlot(method.ExplicitInterfaceImplementations[0])
+            : null;
+
+    internal static string? GetDisposeInterfaceSlot(IMethodSymbol contract)
+        => contract is { IsStatic: false, Parameters.Length: 0 } ? contract.Name switch
+        {
+            "Dispose" when contract.ContainingType.SpecialType == SpecialType.System_IDisposable => DisposeSlot,
+            "DisposeAsync" when contract.ContainingType.ToDisplayString() == "System.IAsyncDisposable" => AsyncDisposeSlot,
+            _ => null
+        } : null;
 
     public static string GetMemberConstructorHelperName(IMethodSymbol symbol)
         => $"$ctor_{Format.HashName(symbol.OriginalDefinition.ToDisplayString(Format.NameFormat)).TrimStart('_')}";

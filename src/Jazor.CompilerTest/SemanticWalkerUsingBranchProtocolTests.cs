@@ -95,7 +95,7 @@ public sealed class SemanticWalkerUsingBranchProtocolTests
         Assert.IsNotNull(script);
         StringAssert.Contains(script, "left = 1, right = 2;", StringComparison.Ordinal);
         StringAssert.Contains(script, "console.log(left + right | 0);", StringComparison.Ordinal);
-        StringAssert.Contains(script, "resource.Dispose();", StringComparison.Ordinal);
+        StringAssert.Contains(script, "resource.$jazor$Dispose();", StringComparison.Ordinal);
         _ = new Parser().ParseScript(script);
     }
 
@@ -191,7 +191,7 @@ public sealed class SemanticWalkerUsingBranchProtocolTests
     }
 
     [TestMethod]
-    public void VisitUsing_ExplicitInterfaceDisposable_RejectsTheMissingRuntimeMemberSlot()
+    public void VisitUsing_ExplicitInterfaceDisposable_UsesTheBoundRuntimeSlot()
     {
         var block = GetBlockOperation(
             """
@@ -211,11 +211,11 @@ public sealed class SemanticWalkerUsingBranchProtocolTests
             }
             """);
 
-        var exception = Assert.ThrowsExactly<OperationTransformationException>(() =>
-            new SemanticWalker(true).Visit(block, new SenseArgument()));
+        var script = new SemanticWalker(true).Visit(block, new SenseArgument())?.ToKnRECMAScript();
 
-        StringAssert.Contains(exception.Message, "explicit interface implementation", StringComparison.Ordinal);
-        StringAssert.Contains(exception.Message, "runtime slot", StringComparison.Ordinal);
+        Assert.IsNotNull(script);
+        StringAssert.Contains(script, "resource.$jazor$Dispose();", StringComparison.Ordinal);
+        _ = new Parser().ParseScript(script);
     }
 
     [TestMethod]

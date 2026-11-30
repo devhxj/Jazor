@@ -2998,7 +2998,7 @@ AssertScriptEqual(@"{
       let content = reader.ReadToEnd();
     } finally {
       if (reader !== null)
-        reader.Dispose();
+        reader.$jazor$Dispose();
     }
   } catch {
     console.log(""error"");

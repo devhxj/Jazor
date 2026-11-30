@@ -583,7 +583,126 @@ public sealed class SyntaxAuditRegressionTests
             "public static class M{public static int Run(int value){switch(value){case 0:case >0:return 3;default:return 4;}}}",
             null, "[0]", "3"));
 
-    public sealed record AuditCase(int Issue, string Source, string? Failure, string Arguments = "[]", string Expected = "null", string? Error = null);
+    [TestMethod]
+    public Task UsingExplicitDisposable_PreservesDispatchAndLifetime()
+        => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(78, """
+            using System;
+
+            public static class M
+            {
+                private static string trace = "";
+
+                public sealed class Resource : IDisposable
+                {
+                    private readonly string name;
+
+                    public Resource(string name) { this.name = name; }
+                    public void Dispose() => trace += "public,";
+                    void IDisposable.Dispose() => trace += name;
+                }
+
+                private static IDisposable Acquire(string name)
+                {
+                    trace += "acquire,";
+                    return new Resource(name);
+                }
+
+                public class PublicBase : IDisposable { public void Dispose() => trace += "base,"; }
+                public sealed class Hides : PublicBase { public new void Dispose() => trace += "hidden,"; }
+                public sealed class Reimplements : PublicBase, IDisposable
+                {
+                    void IDisposable.Dispose() => trace += "derived,";
+                }
+                private static void CloseBase(PublicBase value) { using (value) { } }
+
+                private static int Leave(bool throws)
+                {
+                    using var first = new Resource("first,");
+                    using (Acquire("second,"))
+                    {
+                        trace += "body,";
+                        if (throws) throw new Exception("body failure");
+                        return 7;
+                    }
+                }
+
+                public static string Run()
+                {
+                    using (IDisposable empty = null) { trace += "null body,"; }
+                    CloseBase(new Hides());
+                    CloseBase(new Reimplements());
+                    using (IDisposable value = new Hides()) { }
+                    var result = Leave(false);
+                    trace += result + ",";
+                    try { Leave(true); }
+                    catch (Exception error) { trace += error.Message; }
+                    return trace;
+                }
+            }
+            """, null, Expected: "\"null body,base,derived,base,acquire,body,second,first,7,acquire,body,second,first,body failure\"",
+            RuntimeModule: "IDisposableModule.js"));
+
+    [TestMethod]
+    public Task AwaitUsingExplicitAsyncDisposable_AwaitsReverseCleanupAndPropagatesRejection()
+        => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(79, """
+            using System;
+            using System.Threading.Tasks;
+
+            public static class M
+            {
+                private static string trace = "";
+
+                public sealed class Resource : IAsyncDisposable
+                {
+                    async ValueTask IAsyncDisposable.DisposeAsync()
+                    {
+                        trace += "outer start,";
+                        await Task.Yield();
+                        trace += "outer done,";
+                    }
+                }
+
+                public sealed class RejectingResource : IAsyncDisposable
+                {
+                    public ValueTask DisposeAsync()
+                    {
+                        trace += "public,";
+                        return ValueTask.CompletedTask;
+                    }
+
+                    async ValueTask IAsyncDisposable.DisposeAsync()
+                    {
+                        trace += "inner start,";
+                        await Task.Yield();
+                        trace += "inner reject,";
+                        throw new Exception("cleanup failure");
+                    }
+                }
+
+                private static async Task Leave()
+                {
+                    await using var outer = new Resource();
+                    IAsyncDisposable inner = new RejectingResource();
+                    await using (inner)
+                    {
+                        trace += "body,";
+                        throw new Exception("body failure");
+                    }
+                }
+
+                public static async Task<string> Run()
+                {
+                    await using (IAsyncDisposable empty = null) { trace += "null body,"; }
+                    await using (new RejectingResource()) { trace += "pattern body,"; }
+                    try { await Leave(); }
+                    catch (Exception error) { trace += error.Message; }
+                    return trace;
+                }
+            }
+            """, null, Expected: "\"null body,pattern body,public,body,inner start,inner reject,outer start,outer done,cleanup failure\"",
+            RuntimeModule: "IAsyncDisposableModule.js"));
+
+    public sealed record AuditCase(int Issue, string Source, string? Failure, string Arguments = "[]", string Expected = "null", string? Error = null, string? RuntimeModule = null);
 
     // The independently authored reproducers preserve the issue's observed behavior. Runtime
     // cases assert values/errors; unsupported protocols assert a source-aware deliberate failure.
@@ -656,6 +775,8 @@ public sealed class SyntaxAuditRegressionTests
         try
         {
             await File.WriteAllTextAsync(Path.Combine(root, "app.mjs"), script);
+            if (test.RuntimeModule is { } runtimeModule)
+                CopyRuntimeModule(root, runtimeModule);
             var testPath = Path.Combine(root, "test.mjs");
             await File.WriteAllTextAsync(testPath, $$"""
                 import { Run } from './app.mjs';
@@ -676,6 +797,24 @@ public sealed class SyntaxAuditRegressionTests
             await NodeModuleRunner.RunAsync(root, testPath, cancellationToken: timeout.Token);
         }
         finally { Directory.Delete(root, recursive: true); }
+    }
+
+    private static void CopyRuntimeModule(string root, string module)
+    {
+        var relativePath = Path.Combine("clr", "System", module);
+        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+        {
+            var source = Path.Combine(directory.FullName, "src", "ECMAScript", relativePath);
+            if (!File.Exists(source))
+                continue;
+
+            var destination = Path.Combine(root, relativePath);
+            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+            File.Copy(source, destination);
+            return;
+        }
+
+        throw new FileNotFoundException($"The ECMAScript runtime module '{module}' was not found.");
     }
 
     private static async Task<string> Compile(string source)

@@ -5,8 +5,9 @@ export function EnsureDisposableInstance(instance) {
 /*jazor:clr-member System.IDisposable.Dispose()*/
 export function _6f97d94b6f2e4bc1(instance) {
   EnsureDisposableInstance(instance);
-  if (Reflect.has(instance, "dispose")) {
-    let dispose = Reflect.get(instance, "dispose");
+  let key = Reflect.has(instance, "$jazor$Dispose") ? "$jazor$Dispose" : "dispose";
+  if (Reflect.has(instance, key)) {
+    let dispose = Reflect.get(instance, key);
     Reflect.apply(dispose, instance, []);
   }
 }

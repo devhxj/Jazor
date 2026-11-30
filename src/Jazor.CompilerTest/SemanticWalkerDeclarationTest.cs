@@ -1520,7 +1520,7 @@ public sealed class SemanticWalkerDeclarationTest
     console.log(""test"");
   } finally {
     if (disposable !== null)
-      disposable.Dispose();
+      disposable.$jazor$Dispose();
   }
 }", script);
     }
@@ -1556,11 +1556,11 @@ public sealed class SemanticWalkerDeclarationTest
       console.log(""body"");
     } finally {
       if (second !== null)
-        second.Dispose();
+        second.$jazor$Dispose();
     }
   } finally {
     if (first !== null)
-      first.Dispose();
+      first.$jazor$Dispose();
   }
 }", script);
     }
@@ -1598,11 +1598,11 @@ public sealed class SemanticWalkerDeclarationTest
       console.log(""body"");
     } finally {
       if (second !== null)
-        second.Dispose();
+        second.$jazor$Dispose();
     }
   } finally {
     if (first !== null)
-      first.Dispose();
+      first.$jazor$Dispose();
   }
 }", script);
     }

@@ -1579,7 +1579,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                 case IMethodSymbol accessor when accessor.AssociatedSymbol is IEventSymbol:
                     break;
                 case IMethodSymbol explicitMethod when !explicitMethod.ExplicitInterfaceImplementations.IsEmpty:
-                    ValidateSourceCallable(explicitMethod);
+                    nodes.Add(ConvertMemberMethod(explicitMethod, cancellationToken));
                     break;
                 case IMethodSymbol func when func.MethodKind == MethodKind.Ordinary:
                     nodes.Add(ConvertMemberMethod(func, cancellationToken));
@@ -1609,6 +1609,31 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
 
         if (baseType is not null && !hasExplicitConstructor)
             nodes.Insert(0, CreateImplicitBaseConstructor(symbol, cancellationToken));
+
+        // Interface-typed calls use the same slot for explicit and public implementations.
+        // A derived class that reimplements the interface can change its binding even
+        // when the selected public method is inherited.
+        foreach (var (contract, implementation) in GetImplicitDisposeBindings(symbol))
+        {
+            var methodName = new Identifier(GetSymbolName(implementation));
+            // A nonvirtual implementation stays bound to its declaring prototype
+            // even if a derived class hides Dispose without reimplementing IDisposable.
+            Expression target = new MemberExpression(new ThisExpression(), methodName, false, false);
+            var arguments = NodeList.Empty<Expression>();
+            if (!implementation.IsVirtual && !implementation.IsOverride)
+            {
+                var owner = new Identifier(GetModuleDeclaredName(implementation.ContainingType));
+                var prototype = new MemberExpression(owner, new Identifier("prototype"), false, false);
+                var method = new MemberExpression(prototype, methodName, false, false);
+                target = new MemberExpression(method, new Identifier("call"), false, false);
+                arguments = NodeList.From<Expression>(new ThisExpression());
+            }
+            var call = new CallExpression(target, arguments, optional: false);
+            var body = new FunctionBody(NodeList.From<Statement>(new ReturnStatement(call)), strict: true);
+            nodes.Add(new MethodDefinition(PropertyKind.Method, new Identifier(Util.GetDisposeInterfaceSlot(contract)!),
+                new FunctionExpression(null, NodeList.Empty<Node>(), body, generator: false, async: false),
+                computed: false, isStatic: false, decorators: NodeList.Empty<Decorator>()));
+        }
 
         if (needsStaticInitializationBlock)
         {
@@ -1667,6 +1692,8 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         // `constructor` remains an ES class structural slot even when C# has no explicit
         // constructor. An ECMAScriptName alias must never redefine instance construction.
         instanceNames.Add("constructor", runtimeType);
+        foreach (var (contract, _) in GetImplicitDisposeBindings(runtimeType))
+            AddRuntimeClassJavaScriptName(instanceNames, contract, Util.GetDisposeInterfaceSlot(contract)!, runtimeType);
 
         foreach (var member in runtimeType.GetMembers())
         {
@@ -1760,7 +1787,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             }
 
             if (member is IMethodSymbol method &&
-                method.MethodKind == MethodKind.Ordinary &&
+                (method.MethodKind == MethodKind.Ordinary || Util.GetExplicitDisposeSlot(method) is not null) &&
                 method.AssociatedSymbol is not IEventSymbol)
             {
                 AddRuntimeClassJavaScriptName(
@@ -1795,6 +1822,24 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                         GetMemberConstructorHelperName(constructor),
                         runtimeType);
                 }
+            }
+        }
+    }
+
+    private IEnumerable<(IMethodSymbol Contract, IMethodSymbol Implementation)> GetImplicitDisposeBindings(INamedTypeSymbol type)
+    {
+        foreach (var contractType in type.AllInterfaces)
+        {
+            if (contractType.Name is not ("IDisposable" or "IAsyncDisposable"))
+                continue;
+            foreach (var contract in contractType.GetMembers().OfType<IMethodSymbol>())
+            {
+                if (Util.GetDisposeInterfaceSlot(contract) is null ||
+                    type.FindImplementationForInterfaceMember(contract) is not IMethodSymbol implementation ||
+                    !implementation.ExplicitInterfaceImplementations.IsEmpty || !ShouldIncludeMemberClassMember(implementation))
+                    continue;
+                if (!SymbolEqualityComparer.Default.Equals(implementation, type.BaseType?.FindImplementationForInterfaceMember(contract)))
+                    yield return (contract, implementation);
             }
         }
     }
@@ -2746,7 +2791,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         if (symbol.ReturnsByRef || symbol.ReturnsByRefReadonly)
             throw new SyntaxNodeTransformationException(Microsoft.CodeAnalysis.CSharp.SyntaxKind.RefExpression,
                 "Source ref returns require a storage-location protocol; a JavaScript value return cannot preserve the writable reference.", symbol.Locations[0]);
-        if (!hasHostImplementation && !symbol.ExplicitInterfaceImplementations.IsEmpty)
+        if (!hasHostImplementation && !symbol.ExplicitInterfaceImplementations.IsEmpty && Util.GetExplicitDisposeSlot(symbol) is null)
             throw new SyntaxNodeTransformationException(Microsoft.CodeAnalysis.CSharp.SyntaxKind.MethodDeclaration,
                 "Explicit interface methods require a bound runtime implementation slot. Provide a public implementation until this dispatch protocol is supported.", symbol.Locations[0]);
     }

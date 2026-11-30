@@ -17,16 +17,17 @@ public static class IAsyncDisposableModule
 
 	/// <summary>
 	/// C#: disposable.DisposeAsync()
-	/// JS: 运行时优先调用实例的 disposeAsync 方法；没有该方法则返回已完成 Promise。
+	/// 源码类的接口槽由编译器命名；宿主资源沿用其 disposeAsync 方法。
 	/// </summary>
 	[Jazor(Op.Import, "System.IAsyncDisposable.DisposeAsync()")]
 	public static object _d17f7fbf9eb14eef(object instance)
 	{
 		EnsureDisposableInstance(instance);
 
-		if (Reflect.Has(instance, "disposeAsync"))
+		var key = Reflect.Has(instance, "$jazor$DisposeAsync") ? "$jazor$DisposeAsync" : "disposeAsync";
+		if (Reflect.Has(instance, key))
 		{
-			var disposeAsync = Reflect.Get(instance, "disposeAsync");
+			var disposeAsync = Reflect.Get(instance, key);
 			var result = Reflect.Apply(disposeAsync!, instance, []);
 			return Promise.Resolve(result);
 		}

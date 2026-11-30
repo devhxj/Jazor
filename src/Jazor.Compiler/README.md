@@ -22,6 +22,7 @@
 - interface 只作为编译期契约，不发射 runtime declaration；enum、tuple、record、`ref/out` 等按照各自已实现的擦除或协议语义处理。
 - 模块或成员类内的委托声明保留编译期签名。普通 lambda 和方法组转为 JavaScript 函数，委托调用沿用函数调用 lowering。`ref` / `ref readonly` 返回需要可持久引用的存储位置，编译器在 lambda、方法组绑定或委托调用处报告源码诊断。
 - CLR 终结器（`~C()`）超出 JavaScript 产物的支持范围，编译器在原声明处报错。JavaScript 的垃圾回收时机、`FinalizationRegistry` 回调和 Vue 的组件卸载各有独立的生命周期，无法保留 CLR 终结器语义。需要确定性清理时，用 `IDisposable` 配合 `using`，或在应用明确拥有资源的生命周期中调用清理方法。
+- 源码类可以显式实现 `IDisposable.Dispose` 和 `IAsyncDisposable.DisposeAsync`。同步 `using` 按接口实现清理，即使类另有同名公开方法。`await using` 优先调用静态资源类型上受支持的公开 `DisposeAsync()`，通过 `IAsyncDisposable` 使用时调用接口实现。多资源逆序清理，每次异步清理完成后再释放下一个资源。
 - temp 名、import alias、helper 名、声明排序和 source-origin 锚点都是长期输出契约。
 - 内建整数算术遵守声明位宽：除法向零截断，零除和有符号除法溢出抛错，`checked` 检查范围，`unchecked` 回绕；显式整数转换、复合赋值和更新复用同一数值规则。浮点到整数先截断，非有限值转换显式抛错；这不扩展 decimal、Int128 或完整 CLR 异常类型体系。
 - `checked((char)value)` 支持定宽整数、`float` 和 `double`。浮点数先向零截断，结果必须在 `0` 到 `65535` 之间。非有限值或越界值触发溢出。`long` 和 `ulong` 在 BigInt 上检查范围，`unchecked` 转换则取低 16 位。涉及可空数值或 `char?` 的数值转换请显式处理空值，对非空数值转换到 `char`。

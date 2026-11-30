@@ -314,7 +314,7 @@ internal static class UsingLifetimeScenarioCatalog
                 }
             }
             """,
-            [Member("first", "Dispose"), Member("second", "Dispose")]),
+            [Member("first", "$jazor$Dispose"), Member("second", "$jazor$Dispose")]),
         Success(
             "statement-multiple-async",
             "async-statement-declarators-nest-for-reverse-disposal",
@@ -381,7 +381,7 @@ internal static class UsingLifetimeScenarioCatalog
                 }
             }
             """,
-            [Member("resource", "Dispose")]),
+            [Member("resource", "$jazor$Dispose")]),
         Success(
             "inherited-interface-async",
             "inherited-iasyncdisposable-implementation",
@@ -415,7 +415,7 @@ internal static class UsingLifetimeScenarioCatalog
                 }
             }
             """,
-            [ThisMember("Dispose")]),
+            [ThisMember("$jazor$Dispose")]),
         Success(
             "this-expression-async",
             "this-async-resource-reused-without-temp",
@@ -447,7 +447,7 @@ internal static class UsingLifetimeScenarioCatalog
                 }
             }
             """,
-            [Member("resource", "Dispose")],
+            [Member("resource", "$jazor$Dispose")],
             expectedProtectedCall: "Touch"),
         Success(
             "declaration-prefix-and-tail",
@@ -467,7 +467,7 @@ internal static class UsingLifetimeScenarioCatalog
                 }
             }
             """,
-            [Member("resource", "Dispose")],
+            [Member("resource", "$jazor$Dispose")],
             expectedLeadingCall: "Before",
             expectedProtectedCall: "After"),
         Success(
@@ -495,7 +495,7 @@ internal static class UsingLifetimeScenarioCatalog
                 }
             }
             """,
-            [Member("resource", "Dispose")],
+            [Member("resource", "$jazor$Dispose")],
             expectedReturn: true,
             expectedProtectedCall: "After"),
         Success(
@@ -513,7 +513,7 @@ internal static class UsingLifetimeScenarioCatalog
                 }
             }
             """,
-            [Member("first", "Dispose"), Member("second", "Dispose")]),
+            [Member("first", "$jazor$Dispose"), Member("second", "$jazor$Dispose")]),
         Success(
             "declaration-return",
             "return-remains-inside-protected-body",
@@ -529,7 +529,7 @@ internal static class UsingLifetimeScenarioCatalog
                 }
             }
             """,
-            [Member("resource", "Dispose")],
+            [Member("resource", "$jazor$Dispose")],
             expectedReturn: true),
         Success(
             "declaration-throw",
@@ -546,7 +546,7 @@ internal static class UsingLifetimeScenarioCatalog
                 }
             }
             """,
-            [Member("resource", "Dispose")],
+            [Member("resource", "$jazor$Dispose")],
             expectedThrow: true),
         Success(
             "conditional-expression-once",
@@ -564,7 +564,7 @@ internal static class UsingLifetimeScenarioCatalog
                 }
             }
             """,
-            [TemporaryMember("Dispose")],
+            [TemporaryMember("$jazor$Dispose")],
             expectedSingleEvaluationCalls: ["CreateFirst", "CreateSecond"]),
         Success(
             "coalesce-expression-once",
@@ -581,7 +581,7 @@ internal static class UsingLifetimeScenarioCatalog
                 }
             }
             """,
-            [TemporaryMember("Dispose")],
+            [TemporaryMember("$jazor$Dispose")],
             expectedSingleEvaluationCalls: ["CreateFallback"]),
         Success(
             "interface-declarator-sync",
@@ -701,7 +701,7 @@ internal static class UsingLifetimeScenarioCatalog
                 }
             }
             """,
-            [Member("resource", "Dispose")]),
+            [Member("resource", "$jazor$Dispose")]),
         Success(
             "generic-interface-statement-async",
             "generic-iasyncdisposable-constraint-statement",
@@ -750,7 +750,7 @@ internal static class UsingLifetimeScenarioCatalog
                 }
             }
             """,
-            [Member("resource", "Dispose_ab2ea3c0f2bf66a0")]),
+            [Member("resource", "$jazor$Dispose")]),
         Success(
             "nested-sync-and-async",
             "nested-mixed-disposal-kinds",
@@ -770,7 +770,7 @@ internal static class UsingLifetimeScenarioCatalog
                 }
             }
             """,
-            [Member("sync", "Dispose"), Member("asyncResource", "DisposeAsync", awaited: true)]),
+            [Member("sync", "$jazor$Dispose"), Member("asyncResource", "DisposeAsync", awaited: true)]),
         Failure(
             "nullable-struct",
             "nullable-struct-runtime-shape-is-rejected",
@@ -786,9 +786,9 @@ internal static class UsingLifetimeScenarioCatalog
             }
             """,
             "System.Nullable<T>"),
-        Failure(
+        Success(
             "explicit-interface-sync",
-            "explicit-dispose-without-runtime-slot-is-rejected",
+            "explicit-dispose-declaration-uses-runtime-slot",
             """
             class TestClass
             {
@@ -803,10 +803,10 @@ internal static class UsingLifetimeScenarioCatalog
                 }
             }
             """,
-            "explicit interface implementation"),
-        Failure(
+            [Member("resource", "$jazor$Dispose")]),
+        Success(
             "explicit-interface-async",
-            "explicit-dispose-async-without-runtime-slot-is-rejected",
+            "explicit-dispose-async-declaration-awaits-runtime-slot",
             """
             class TestClass
             {
@@ -821,10 +821,10 @@ internal static class UsingLifetimeScenarioCatalog
                 }
             }
             """,
-            "explicit interface implementation"),
-        Failure(
+            [Member("resource", "$jazor$DisposeAsync", awaited: true)]),
+        Success(
             "generic-class-explicit-interface-sync",
-            "generic-class-constraint-preserves-explicit-dispose-rejection",
+            "generic-class-constraint-uses-explicit-dispose-runtime-slot",
             """
             class TestClass
             {
@@ -839,7 +839,7 @@ internal static class UsingLifetimeScenarioCatalog
                 }
             }
             """,
-            "explicit interface implementation"),
+            [Member("resource", "$jazor$Dispose")]),
         Failure(
             "direct-declaration-visitor",
             "declaration-requires-sequential-statement-lowering",

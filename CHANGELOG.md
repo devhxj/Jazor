@@ -10,6 +10,7 @@
 
 #### 体验优化
 
+- 源码类可以显式实现 `IDisposable` 和 `IAsyncDisposable`。在 C# 模块和 Jolt 组件中，`using` 和 `await using` 会调用对应的清理方法，包括经由接口或基类引用使用的资源。by @codex
 - C# 快速入门分别演示用 F5 或 `dotnet watch` 调试 Vue 页面，以及在 JavaScript 中调用 C# 方法。每个示例都给出了可检查的运行结果。by @codex
 - 对源码接口使用 `is`、声明模式和 `as` 时，编译器支持由具体类型或泛型约束确定的判断，并在无法确定结果时标出源类型和目标接口。by @codex
 - `checked((char)value)` 现在支持定宽整数、`float` 和 `double`，越界时抛出溢出错误。`long` 和 `ulong` 的 `unchecked` 转换能保留正确的低 16 位。by @codex
@@ -29,6 +30,7 @@
 
 Improvements
 
+- Source classes can implement `IDisposable` and `IAsyncDisposable` explicitly. C# modules and Jolt components honor those implementations in `using` and `await using`, including when a resource is accessed through an interface or base class. by @codex
 - The C# quickstarts show how to debug a Vue page with F5 or `dotnet watch` and how to call a C# method from JavaScript. Each example includes the expected result. by @codex
 - `is`, declaration patterns, and `as` support source interfaces when concrete types or generic constraints establish compatibility. Diagnostics identify both types when the result cannot be determined. by @codex
 - `checked((char)value)` supports fixed-width integers, `float`, and `double`, and throws on overflow. Unchecked casts from `long` and `ulong` preserve the low 16 bits. by @codex
