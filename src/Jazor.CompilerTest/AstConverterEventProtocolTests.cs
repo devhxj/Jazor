@@ -289,6 +289,96 @@ public sealed class AstConverterEventProtocolTests
     }
 
     [TestMethod]
+    public async Task Convert_DelegateEquality_UsesOrderedCallbackReceiverPairsAndEvaluatesOperandsOnce()
+    {
+        const string source = """
+            using System;
+            public static class Owner
+            {
+                public sealed class Runtime
+                {
+                    public event Action? Changed;
+                    private void Record() { }
+                    private static void StaticRecord() { }
+                    public void Subscribe() => Changed += Record;
+                    public bool SameSnapshot() => Changed == Changed;
+                    public bool SameStatic() => (Action)StaticRecord == (Action)StaticRecord;
+                    public bool SameGroup(Runtime other)
+                    {
+                        Action left = Record;
+                        Action right = other.Record;
+                        return left == right;
+                    }
+                    public bool SnapshotMatchesGroup() => Changed == (Action)Record;
+                    public bool DifferentLambdas()
+                    {
+                        Action first = () => { };
+                        Action second = () => { };
+                        return first != second && first == first;
+                    }
+                    public bool SameOrderedList(Action one, Action two)
+                        => one + two == one + two && one + two != two + one && one + one != one;
+                    public bool Read(Func<Runtime> left, Func<Runtime> right)
+                        => left().Changed == right().Changed;
+                }
+            }
+            """;
+        await RunScenarioAsync(source, """
+            import assert from "node:assert/strict";
+            import { Runtime } from "./owner.mjs";
+            globalThis.__jazorTest("delegate equality compares ordered callback and receiver pairs", () => {
+                const first = new Runtime(), second = new Runtime();
+                assert.equal(first.SameSnapshot(), true);
+                assert.equal(first.SameStatic(), true);
+                assert.equal(first.SameGroup(first), true);
+                assert.equal(first.SameGroup(second), false);
+                assert.equal(first.DifferentLambdas(), true);
+                assert.equal(first.SameOrderedList(() => {}, () => {}), true);
+                assert.equal(first.SnapshotMatchesGroup(), false);
+                first.Subscribe();
+                second.Subscribe();
+                assert.equal(first.SnapshotMatchesGroup(), true);
+                assert.equal(first.SameSnapshot(), true);
+                const order = [];
+                assert.equal(first.Read(() => { order.push("left"); return first; },
+                    () => { order.push("right"); return second; }), false);
+                assert.deepEqual(order, ["left", "right"]);
+            });
+            """, ("Owner", "owner.mjs"));
+    }
+
+    [TestMethod]
+    public async Task Convert_DelegateEquality_AnchorsComparisonToItsAuthoredSpan()
+    {
+        const string source = """
+            using System;
+            public static class Owner
+            {
+                public static bool Same(Action left, Action right) => left != right;
+            }
+            """;
+        var compilation = CompileSource(source, out var tree);
+        var owner = compilation.GetTypeByMetadataName("Owner");
+        Assert.IsNotNull(owner);
+        var module = await new AstConverter(owner, compilation.GetSemanticModel(tree)).Convert();
+        Assert.IsNotNull(module);
+        var comparison = tree.GetRoot().DescendantNodes()
+            .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax>().Single();
+        var span = comparison.GetLocation().GetMappedLineSpan();
+        Assert.Contains(new SourceOrigin(span.Path, span.StartLinePosition.Line, span.StartLinePosition.Character,
+            span.EndLinePosition.Line, span.EndLinePosition.Character), Origins(module));
+
+        static IEnumerable<SourceOrigin> Origins(Acornima.Ast.Node node)
+        {
+            if (node.UserData is SourceOrigin origin)
+                yield return origin;
+            foreach (var child in node.ChildNodes)
+                foreach (var childOrigin in Origins(child))
+                    yield return childOrigin;
+        }
+    }
+
+    [TestMethod]
     public async Task Convert_FieldLikeEventAssignment_ReportsAuthoredWrite()
     {
         const string source = """

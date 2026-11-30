@@ -2563,7 +2563,9 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 				new MemberExpression(localFunction, new Identifier("bind"), computed: false, optional: false),
 				NodeList.From(capturedInstance),
 				optional: false);
-			return WithOriginIfMissing(boundLocalFunction, operation);
+			return WithOriginIfMissing(_moduleDeclaredNames is null
+				? boundLocalFunction
+				: EventDelegateProtocol.KeepMethodIdentity(boundLocalFunction, localFunction, capturedInstance), operation);
 		}
 
 		// 如果是白名单方法调用，需要生成本地代理方法
@@ -2680,11 +2682,14 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 					.Select(static parameter => (Expression)parameter)
 					.ToList();
 				var baseMethod = new MemberExpression(new Super(), new Identifier(methodName!), computed: false, optional: false);
-				return new ArrowFunctionExpression(
+				var forward = new ArrowFunctionExpression(
 					NodeList.From<Node>(forwardedParameters),
 					new CallExpression(baseMethod, NodeList.From(forwardedArguments), optional: false),
 					expression: true,
 					async: false);
+				return IsModuleDeclaredEventHandlerMethod(operation.Method)
+					? EventDelegateProtocol.KeepMethodIdentity(forward, baseMethod, new ThisExpression())
+					: forward;
 			}
 
 			if (!operation.Method.IsStatic)
@@ -2707,16 +2712,22 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 			}
 			else
 			{
-				callee = BuildAliasedPropertyAccess(instance, methodName!, optional: false);
+				var member = (MemberExpression)BuildAliasedPropertyAccess(instance, methodName!, optional: false);
 				// 实例方法组必须绑定到实际接收者，而不是当前 lexical this。
 				callee = new CallExpression(
-					callee: new MemberExpression(callee, new Identifier("bind"), computed: false, optional: false),
+					callee: new MemberExpression(member, new Identifier("bind"), computed: false, optional: false),
 					args: NodeList.From<Expression>(instance),
 					false);
+				if (IsModuleDeclaredEventHandlerMethod(operation.Method) ||
+				    operation.Method.IsExtern && HasEcmascriptSupportMarker(operation.Method))
+					callee = EventDelegateProtocol.BindSavedMethodGroup(instance, member.Property, member.Computed);
 			}
 		}
 
 		callee = NormalizeRuntimeReceiverHostCallee(callee, operation.Method);
+		if (operation.Method.IsStatic && operation.Method.IsExtern && HasEcmascriptSupportMarker(operation.Method) &&
+		    callee is MemberExpression staticMember && operation.Parent is IDelegateCreationOperation)
+			callee = EventDelegateProtocol.BindMethodGroup(staticMember.Object, staticMember.Property, staticMember.Computed);
 		if (initializations.Count > 0)
 		{
 			var expressions = new List<Expression>(initializations.Count + 1);

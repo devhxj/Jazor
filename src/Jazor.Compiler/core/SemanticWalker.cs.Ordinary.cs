@@ -944,8 +944,15 @@ public partial class SemanticWalker
 		{
 			if (EventLowering.GetBinaryOperationError(operation) is { } error)
 				return HandleTransformationFailure<Node>(operation, error);
-			return new NonLogicalBinaryExpression(CSharpBinaryOperators[operation.OperatorKind],
-				Translate<Expression>(operation.LeftOperand, argument), Translate<Expression>(operation.RightOperand, argument));
+			if (EventLowering.IsNullComparison(operation))
+				return WithOriginIfMissing(new NonLogicalBinaryExpression(CSharpBinaryOperators[operation.OperatorKind],
+					Translate<Expression>(operation.LeftOperand, argument), Translate<Expression>(operation.RightOperand, argument)), operation);
+
+			var equal = EventDelegateProtocol.Equal(BuildEventDelegateValue(operation.LeftOperand, argument),
+				BuildEventDelegateValue(operation.RightOperand, argument));
+			return WithOriginIfMissing(operation.OperatorKind == BinaryOperatorKind.Equals
+				? equal
+				: new NonUpdateUnaryExpression(Operator.LogicalNot, equal), operation);
 		}
 
 		var left = Translate<Expression>(operation.LeftOperand, argument);

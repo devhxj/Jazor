@@ -37,17 +37,34 @@ internal static class EventLowering
         return IsEventReference(operation.LeftOperand) || IsEventReference(operation.RightOperand);
     }
 
+    public static bool IsNullComparison(IBinaryOperation operation)
+        // Inspect the converted constant. A user-defined conversion can turn null into a handler.
+        => operation.LeftOperand.ConstantValue is { HasValue: true, Value: null } ||
+           operation.RightOperand.ConstantValue is { HasValue: true, Value: null };
+
     public static string? GetBinaryOperationError(IBinaryOperation operation)
     {
         if (operation.OperatorKind is not (BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals))
             return "Only comparisons with null are supported for field-like event values.";
 
-        // Use the converted constant: a user-defined conversion may turn null into a handler.
-        if (operation.LeftOperand.ConstantValue is { HasValue: true, Value: null } ||
-            operation.RightOperand.ConstantValue is { HasValue: true, Value: null })
+        if (IsNullComparison(operation))
             return null;
 
-        return "Delegate equality requires comparing invocation lists. Only comparisons with a compile-time null are supported.";
+        var left = GetEqualityDelegateType(operation.LeftOperand);
+        var right = GetEqualityDelegateType(operation.RightOperand);
+        if (left?.TypeKind == TypeKind.Delegate && SymbolEqualityComparer.Default.Equals(left, right))
+            return null;
+
+        return "Delegate equality requires a known common delegate type to compare invocation lists. Only comparisons with a compile-time null are supported for erased delegate types.";
+    }
+
+    private static ITypeSymbol? GetEqualityDelegateType(IOperation operation)
+    {
+        while (operation is IConversionOperation conversion && conversion.IsImplicit && conversion.Conversion.IsReference &&
+               conversion.Type?.TypeKind != TypeKind.Delegate)
+            operation = conversion.Operand;
+
+        return operation.Type;
     }
 
     private static bool IsDelegateType(ITypeSymbol? type)

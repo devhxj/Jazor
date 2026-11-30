@@ -1775,7 +1775,10 @@ export class NestedClass extends BaseClass {
     super();
   }
   Get() {
-    return value => super.Value(value);
+    return ((bound, callback, receiver) => {
+      bound.$jazorEventEntries = [[callback, receiver]];
+      return bound;
+    })(value => super.Value(value), super.Value, this);
   }
 }
 ", script);

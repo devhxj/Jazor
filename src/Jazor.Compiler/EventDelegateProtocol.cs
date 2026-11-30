@@ -13,12 +13,16 @@ internal static class EventDelegateProtocol
             handler == null ? [] : handler.$jazorEventEntries ?? [[handler, receiver ?? undefined]];
         """;
 
+    private const string MatchesAt = """
+        const matchesAt = (list, entries, index) => entries.every(([callback, target], offset) =>
+            list[index + offset][0] === callback && list[index + offset][1] === target);
+        """;
+
     private const string LastMatch = """
         const lastMatch = (list, entries) => {
             if (!entries.length) return -1;
             for (let index = list.length - entries.length; index >= 0; index--) {
-                if (entries.every(([callback, target], offset) =>
-                    list[index + offset][0] === callback && list[index + offset][1] === target))
+                if (matchesAt(list, entries, index))
                     return index;
             }
             return -1;
@@ -51,7 +55,7 @@ internal static class EventDelegateProtocol
                 for (const entry of entriesOf(handler, receiver)) storage.push(entry);
                 }
                 """, storage, handler, receiver)
-            : Call("(storage, handler, receiver) => {" + Entries + LastMatch + """
+            : Call("(storage, handler, receiver) => {" + Entries + MatchesAt + LastMatch + """
                 const entries = entriesOf(handler, receiver);
                 const index = lastMatch(storage, entries);
                 if (index >= 0) storage.splice(index, entries.length);
@@ -69,7 +73,7 @@ internal static class EventDelegateProtocol
                 return makeDelegate(entriesOf(left).concat(entriesOf(right)));
                 }
                 """, left, right)
-            : Call("(left, right) => {" + Entries + LastMatch + MakeDelegate + """
+            : Call("(left, right) => {" + Entries + MatchesAt + LastMatch + MakeDelegate + """
                 if (left == null || right == null) return left;
                 const entries = entriesOf(right);
                 const list = entriesOf(left);
@@ -78,6 +82,38 @@ internal static class EventDelegateProtocol
                 return makeDelegate(list.slice(0, index).concat(list.slice(index + entries.length)));
                 }
                 """, left, right);
+
+    public static Expression Equal(Expression left, Expression right)
+        => Call("(left, right) => {" + Entries + MatchesAt + """
+            if (left === right) return true;
+            const list = entriesOf(left);
+            const entries = entriesOf(right);
+            return list.length === entries.length && matchesAt(list, entries, 0);
+            }
+            """, left, right);
+
+    public static Expression KeepMethodIdentity(Expression bound, Expression callback, Expression receiver)
+        => Call("""
+            (bound, callback, receiver) => {
+                bound.$jazorEventEntries = [[callback, receiver]];
+                return bound;
+            }
+            """, bound, callback, receiver);
+
+    public static Expression BindSavedMethodGroup(Expression receiver, Expression member, bool computed)
+        => Call("""
+            (receiver, key) => {
+                const callback = receiver[key];
+                const bound = callback.bind(receiver);
+                bound.$jazorEventEntries = [[callback, receiver]];
+                return bound;
+            }
+            """, receiver, computed ? member : JavaScriptAstFactory.CreateStringLiteral(((Identifier)member).Name));
+
+    public static Expression BindMethodGroup(Expression receiver, Expression member, bool computed)
+        => JavaScriptAstFactory.CreateSingleEvaluationArrowInvocation(
+            [("$delegateReceiver", receiver)],
+            targets => RestoreHandler(new MemberExpression(targets[0], member, computed, optional: false), targets[0]));
 
     private static CallExpression Call(string template, params Expression[] arguments)
         => new(new Parser().ParseExpression(template), NodeList.From(arguments), optional: false);

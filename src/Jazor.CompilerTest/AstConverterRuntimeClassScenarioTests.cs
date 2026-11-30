@@ -4108,14 +4108,9 @@ public sealed class AstConverterRuntimeClassScenarioTests
     }
 
     [TestMethod]
-    [DataRow("", "Changed == handler")]
-    [DataRow("Changed += Record; var first = Changed; var again = Changed;", "first == again")]
-    [DataRow("Changed += Record; var first = Changed; Changed += other.Record; var second = Changed;", "first != second")]
-    [DataRow("Changed += Record; other.Changed += other.Record;", "Changed == other.Changed")]
     [DataRow("Delegate? first = Changed; Delegate? second = other.Changed;", "first == second")]
     [DataRow("static bool Same<T>(T? first, T? second) where T : Delegate => first == second;", "Same(Changed, other.Changed)", "first == second")]
-    [DataRow("", "Changed == (Action?)(Factory?)null")]
-    public void ConvertRuntimeClass_FieldLikeEventDelegateEquality_RejectsUnsoundFunctionIdentityFallback(
+    public void ConvertRuntimeClass_FieldLikeEventDelegateEquality_RejectsErasedDelegateTypes(
         string setup, string comparison, string? expectedSource = null)
     {
         const string scenarioId = "ast-converter-runtime-class.field-like-event-delegate-equality-rejected";
@@ -4125,11 +4120,6 @@ public sealed class AstConverterRuntimeClassScenarioTests
 
             public static class TestModule
             {
-                public sealed class Factory
-                {
-                    public static implicit operator Action?(Factory? value) => () => { };
-                }
-
                 public sealed class Widget
                 {
                     public event Action? Changed;
@@ -4415,6 +4405,17 @@ public sealed class AstConverterRuntimeClassScenarioTests
                     public void AddStatic() { Changed += EventHost.Tick; Changed += EventHost.Record; }
                     public void RemoveStatic() { Changed -= EventHost.Tick; Changed -= EventHost.Record; }
                     public void AddImport() => Changed += EventHost.Record;
+                    public bool SameImport() { Action<int> saved = EventHost.Record; return Changed == saved; }
+                    public bool SameAliasedInstance(Listener first, Listener second)
+                    {
+                        Action<int> saved = first.Read;
+                        return saved == (Action<int>)second.Read;
+                    }
+                    public bool SameAliasedStatic()
+                    {
+                        Action<int> saved = EventHost.Tick;
+                        return saved == (Action<int>)EventHost.Tick;
+                    }
                     public void RemoveSavedImport() { Action<int> saved = EventHost.Record; Changed -= saved; }
                     public void Add(Func<Emitter> target, Func<Listener> receiver) => target().Changed += receiver().Read;
                     public void Remove(Func<Emitter> target, Func<Listener> receiver) => target().Changed -= receiver().Read;
@@ -4471,6 +4472,10 @@ public sealed class AstConverterRuntimeClassScenarioTests
                     assert.deepEqual(order, ["event", "a", "event", "b", "event", "a", "event", "a"]);
                     const imported = new Emitter();
                     imported.AddImport();
+                    assert.equal(imported.SameImport(), true);
+                    assert.equal(imported.SameAliasedStatic(), true);
+                    assert.equal(imported.SameAliasedInstance(a, a), true);
+                    assert.equal(imported.SameAliasedInstance(a, b), false);
                     imported.RemoveSavedImport();
                     imported.Raise(3);
                     assert.deepEqual(trace, ["a:2", "b:2"]);

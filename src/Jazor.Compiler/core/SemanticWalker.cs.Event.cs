@@ -201,10 +201,7 @@ public sealed partial class SemanticWalker
         if (!handler.CallbackUsesReceiver)
             return EventDelegateProtocol.RestoreHandler(handler.Callback, handler.Receiver);
 
-        return JavaScriptAstFactory.CreateSingleEvaluationArrowInvocation(
-            [("$eventHandlerTarget", handler.Receiver)],
-            targets => EventDelegateProtocol.RestoreHandler(
-                new MemberExpression(targets[0], handler.Callback, computed: handler.Computed, optional: false), targets[0]));
+        return EventDelegateProtocol.BindMethodGroup(handler.Receiver, handler.Callback, handler.Computed);
     }
 
     private static IOperation UnwrapEventHandlerValue(IOperation operation)
@@ -213,6 +210,9 @@ public sealed partial class SemanticWalker
         {
             switch (operation)
             {
+                case IConversionOperation conversion when conversion.IsImplicit && conversion.Conversion.IsReference:
+                    operation = conversion.Operand;
+                    continue;
                 case IDelegateCreationOperation delegateCreation:
                     operation = delegateCreation.Target;
                     continue;
