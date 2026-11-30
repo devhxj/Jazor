@@ -303,4 +303,29 @@ public sealed partial class SyntaxAuditRegressionTests
                 public static void Run() { _ = {{call}}(default, default); }
             }
             """, "requires a concrete generic runtime implementation"));
+
+    [TestMethod]
+    public Task SourceCheckedOperators_UseTheBoundCheckedDeclarations()
+        => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(60, """
+            public static class M
+            {
+                public sealed class Number
+                {
+                    public static int operator +(Number a, Number b) => 1;
+                    public static int operator checked +(Number a, Number b) => 2;
+                    public static int operator -(Number value) => 3;
+                    public static int operator checked -(Number value) => 4;
+                    public static explicit operator int(Number value) => 5;
+                    public static explicit operator checked int(Number value) => 6;
+                }
+
+                public static int Run()
+                {
+                    var value = new Number();
+                    return (value + value) + checked(value + value) * 10 +
+                        (-value) * 100 + checked(-value) * 1000 +
+                        ((int)value) * 10000 + checked((int)value) * 100000;
+                }
+            }
+            """, null, Expected: "654321"));
 }
