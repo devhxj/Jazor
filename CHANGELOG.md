@@ -10,6 +10,7 @@
 
 #### 体验优化
 
+- 源码抽象类现在支持实例方法和属性。基类引用与方法组会调用派生类的重写，分别在不同层级实现的 getter 和 setter 也能一起使用。by @codex
 - 源码类可以显式实现 `IDisposable` 和 `IAsyncDisposable`。在 C# 模块和 Jolt 组件中，`using` 和 `await using` 会调用对应的清理方法，包括经由接口或基类引用使用的资源。by @codex
 - C# 快速入门分别演示用 F5 或 `dotnet watch` 调试 Vue 页面，以及在 JavaScript 中调用 C# 方法。每个示例都给出了可检查的运行结果。by @codex
 - 对源码接口使用 `is`、声明模式和 `as` 时，编译器支持由具体类型或泛型约束确定的判断，并在无法确定结果时标出源类型和目标接口。by @codex
@@ -30,6 +31,7 @@
 
 Improvements
 
+- Source abstract classes support instance methods and properties. Calls and method groups bound through a base reference reach the concrete override, including properties whose getter and setter are implemented at different levels of the hierarchy. by @codex
 - Source classes can implement `IDisposable` and `IAsyncDisposable` explicitly. C# modules and Jolt components honor those implementations in `using` and `await using`, including when a resource is accessed through an interface or base class. by @codex
 - The C# quickstarts show how to debug a Vue page with F5 or `dotnet watch` and how to call a C# method from JavaScript. Each example includes the expected result. by @codex
 - `is`, declaration patterns, and `as` support source interfaces when concrete types or generic constraints establish compatibility. Diagnostics identify both types when the result cannot be determined. by @codex

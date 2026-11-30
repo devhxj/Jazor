@@ -1880,7 +1880,7 @@ export class NestedClass extends BaseClass {
     }
 
     [TestMethod]
-    public async Task Convert_ClassWithNestedAbstractMethod_ThrowsNotSupportedException()
+    public async Task Convert_ClassWithNestedAbstractMethod_OmitsAbstractDeclaration()
     {
         var code = """
             public static class TestClass
@@ -1895,13 +1895,13 @@ export class NestedClass extends BaseClass {
         var (classSymbol, semanticModel) = CompileAndGetSymbol(code);
         var converter = new AstConverter(classSymbol, semanticModel);
 
-        var exception = await Assert.ThrowsAsync<NotSupportedException>(converter.Convert);
+        var module = await converter.Convert();
 
-        Assert.AreEqual("Jazor member class does not support abstract method Compute.", exception.Message);
+        AssertScriptEqual("export class NestedClass { }\n", module?.ToKnRECMAScript());
     }
 
     [TestMethod]
-    public async Task Convert_ClassWithNestedAbstractProperty_ThrowsNotSupportedException()
+    public async Task Convert_ClassWithNestedAbstractProperty_OmitsAbstractDeclaration()
     {
         var code = """
             public static class TestClass
@@ -1916,13 +1916,13 @@ export class NestedClass extends BaseClass {
         var (classSymbol, semanticModel) = CompileAndGetSymbol(code);
         var converter = new AstConverter(classSymbol, semanticModel);
 
-        var exception = await Assert.ThrowsAsync<NotSupportedException>(converter.Convert);
+        var module = await converter.Convert();
 
-        Assert.AreEqual("Jazor member class does not support abstract property Value.", exception.Message);
+        AssertScriptEqual("export class NestedClass { }\n", module?.ToKnRECMAScript());
     }
 
     [TestMethod]
-    public async Task Convert_ClassWithNestedSetterOnlyAbstractProperty_ThrowsNotSupportedException()
+    public async Task Convert_ClassWithNestedSetterOnlyAbstractProperty_OmitsAbstractDeclaration()
     {
         var code = """
             public static class TestClass
@@ -1937,9 +1937,9 @@ export class NestedClass extends BaseClass {
         var (classSymbol, semanticModel) = CompileAndGetSymbol(code);
         var converter = new AstConverter(classSymbol, semanticModel);
 
-        var exception = await Assert.ThrowsAsync<NotSupportedException>(converter.Convert);
+        var module = await converter.Convert();
 
-        Assert.AreEqual("Jazor member class does not support abstract property Value.", exception.Message);
+        AssertScriptEqual("export class NestedClass { }\n", module?.ToKnRECMAScript());
     }
 
     [TestMethod]

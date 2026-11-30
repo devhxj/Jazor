@@ -920,9 +920,6 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
 
         ValidateSourceCallable(symbol);
 
-        if (symbol.IsAbstract)
-            throw new NotSupportedException($"Jazor member class does not support abstract method {symbol.Name}.");
-
         IOperation operation = null!;
         var isExpressionBody = false;
         foreach (var reference in symbol.DeclaringSyntaxReferences)
@@ -1067,10 +1064,16 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             throw new SyntaxNodeTransformationException(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PropertyDeclaration,
                 "Explicit interface properties require a bound runtime implementation slot; a qualified C# name is not a JavaScript accessor.", symbol.Locations[0]);
 
-        if ((symbol.GetMethod?.IsAbstract ?? false) || (symbol.SetMethod?.IsAbstract ?? false))
-            throw new NotSupportedException($"Jazor member class does not support abstract property {symbol.Name}.");
-
         var properties = new List<ClassProperty>();
+        if (symbol.IsAbstract)
+        {
+            // Abstract accessors reserve the dispatch name without creating a JS
+            // descriptor or storage. Keep signature diagnostics on the declaration.
+            if (symbol.GetMethod is { } getter)
+                ValidateSourceCallable(getter);
+            return properties;
+        }
+
         // 找出BackingField
         var backName = $"<{symbol.Name}>k__BackingField";
         var backingFieldSymbol = symbol.ContainingType
@@ -1100,7 +1103,38 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             }
         }
 
+        if (properties.OfType<MethodDefinition>().Any() && !symbol.IsIndexer && symbol.IsOverride &&
+            (symbol.GetMethod is null || symbol.SetMethod is null))
+        {
+            // A JS property descriptor hides both inherited accessors. When C#
+            // overrides only one, forward its implemented counterpart through super.
+            var needsGetter = symbol.GetMethod is null;
+            for (var parent = symbol.OverriddenProperty; parent is not null; parent = parent.OverriddenProperty)
+            {
+                var inherited = needsGetter ? parent.GetMethod : parent.SetMethod;
+                if (inherited is null)
+                    continue;
+                if (!inherited.IsAbstract && !Util.IsBodylessInitAccessor(inherited) &&
+                    (_options.RuntimeMemberFilter?.Invoke(inherited) ?? true))
+                    properties.Add(CreateInheritedPropertyAccessor(symbol, needsGetter));
+                break;
+            }
+        }
         return properties;
+    }
+
+    private static MethodDefinition CreateInheritedPropertyAccessor(IPropertySymbol property, bool getter)
+    {
+        var key = new Identifier(Util.GetConfigOrSymbolName(property));
+        var target = new MemberExpression(new Super(), key, computed: false, optional: false);
+        var value = new Identifier("value");
+        Statement forward = getter
+            ? new ReturnStatement(target)
+            : new NonSpecialExpressionStatement(new AssignmentExpression(Operator.Assignment, target, value));
+        return new MethodDefinition(getter ? PropertyKind.Get : PropertyKind.Set, key,
+            new FunctionExpression(null, getter ? NodeList.Empty<Node>() : NodeList.From<Node>(value),
+                new FunctionBody(NodeList.From(forward), strict: true), generator: false, async: false),
+            computed: false, isStatic: false, decorators: NodeList.Empty<Decorator>());
     }
 
     private IEnumerable<Node> ConvertMemberEvent(IEventSymbol symbol)
@@ -1582,7 +1616,10 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                     nodes.Add(ConvertMemberMethod(explicitMethod, cancellationToken));
                     break;
                 case IMethodSymbol func when func.MethodKind == MethodKind.Ordinary:
-                    nodes.Add(ConvertMemberMethod(func, cancellationToken));
+                    if (func.IsAbstract)
+                        ValidateSourceCallable(func);
+                    else
+                        nodes.Add(ConvertMemberMethod(func, cancellationToken));
                     break;
                 case INamedTypeSymbol nestedEnum when nestedEnum.TypeKind == TypeKind.Enum:
                     // enum 在成员类内同样仅保留编译期值域角色，运行时声明擦除。
@@ -1620,7 +1657,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             // even if a derived class hides Dispose without reimplementing IDisposable.
             Expression target = new MemberExpression(new ThisExpression(), methodName, false, false);
             var arguments = NodeList.Empty<Expression>();
-            if (!implementation.IsVirtual && !implementation.IsOverride)
+            if (!implementation.IsAbstract && !implementation.IsVirtual && !implementation.IsOverride)
             {
                 var owner = new Identifier(GetModuleDeclaredName(implementation.ContainingType));
                 var prototype = new MemberExpression(owner, new Identifier("prototype"), false, false);
@@ -1692,6 +1729,16 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         // `constructor` remains an ES class structural slot even when C# has no explicit
         // constructor. An ECMAScriptName alias must never redefine instance construction.
         instanceNames.Add("constructor", runtimeType);
+        // Inherited abstract contracts reserve prototype names even when their
+        // declarations have no JavaScript body in the base.
+        for (var parent = runtimeType.BaseType; parent is not null && parent.SpecialType != SpecialType.System_Object; parent = parent.BaseType)
+        {
+            foreach (var member in parent.GetMembers())
+            {
+                if (member.IsAbstract && member is IMethodSymbol { MethodKind: MethodKind.Ordinary } or IPropertySymbol { IsIndexer: false })
+                    AddRuntimeClassJavaScriptName(instanceNames, member, Util.GetConfigOrSymbolName(member), runtimeType);
+            }
+        }
         foreach (var (contract, _) in GetImplicitDisposeBindings(runtimeType))
             AddRuntimeClassJavaScriptName(instanceNames, contract, Util.GetDisposeInterfaceSlot(contract)!, runtimeType);
 
@@ -1723,6 +1770,8 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
 
             if (!ShouldIncludeMemberClassMember(member))
                 continue;
+
+            Util.ValidateRuntimeClassOverrideName(member);
 
             if (member is IFieldSymbol field)
             {
@@ -1866,16 +1915,19 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         INamedTypeSymbol runtimeType)
     {
         if (!names.TryGetValue(name, out var existingSymbol) ||
-            SymbolEqualityComparer.Default.Equals(existingSymbol, symbol))
+            SymbolEqualityComparer.Default.Equals(Util.GetRuntimeClassMemberSlot(existingSymbol).OriginalDefinition,
+                Util.GetRuntimeClassMemberSlot(symbol).OriginalDefinition))
         {
             names[name] = symbol;
             return;
         }
 
-        throw new NotSupportedException(
-            $"Jazor runtime class '{runtimeType.ToDisplayString(Format.NameFormat)}' has duplicate JavaScript member name '{name}' for '" +
+        var message = $"Jazor runtime class '{runtimeType.ToDisplayString(Format.NameFormat)}' has duplicate JavaScript member name '{name}' for '" +
             $"{existingSymbol.ToDisplayString(Format.NameFormat)}' and '{symbol.ToDisplayString(Format.NameFormat)}'. " +
-            "Use unique member names or explicit ECMAScriptName mappings.");
+            "Use unique member names or explicit ECMAScriptName mappings.";
+        if (existingSymbol.IsAbstract && !SymbolEqualityComparer.Default.Equals(existingSymbol.ContainingType, runtimeType))
+            throw new SymbolTransformationException(symbol.Kind, message, symbol.Locations[0]);
+        throw new NotSupportedException(message);
     }
 
     private List<MemberConstructorLowering> GetMemberConstructorLowerings(

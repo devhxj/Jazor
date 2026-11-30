@@ -41,6 +41,8 @@ var options = new JsOptions("release");
 
 类型已知时，可以直接赋值，或用已知成员构造新的 record。需要在运行时区分不同类型的值时，使用普通源码 class。
 
+在同一生成模块内，源码抽象类可以声明实例方法和属性。通过基类变量调用方法、绑定方法组或读写属性时，执行具体派生类的重写。重写沿用基类成员的 JavaScript 名称。如果基类使用了 `[ECMAScriptName]`，派生类可以省略该标注。直接在 C# 中构造抽象类会收到 Roslyn 的 `CS0144` 诊断。
+
 ## 元组与位置模式
 
 如果参数声明为 `(int Left, int Right)`，`value is (1, 2)` 会按位置比较两个元素。可空元组 `(int Left, int Right)?` 也支持这种写法，空值匹配失败。对于声明了 `Deconstruct(out int x, out int y)` 的普通源码类，同一个模式会调用一次该方法，再匹配两个输出。如果输入声明为 `object`，可以显式写出具体类名，例如 `value is Point(1, 2)`。

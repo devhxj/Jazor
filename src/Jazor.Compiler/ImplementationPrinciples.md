@@ -424,6 +424,7 @@ JavaScript 原生支持 `class extends`、`super(...)` 和 prototype dispatch。
 - `base.Property` / `base.Property = value` -> `super.Property` / `super.Property = value`；
 - `base.Method` 方法组引用可通过局部 forwarder 保留“调用基类实现”的语义；
 - override 后的普通实例方法沿 JS prototype dispatch 运行。
+- 抽象实例方法和属性只声明调用契约。方法调用、方法组和属性访问沿用引入该成员的基类名称或重载标识。抽象声明不生成方法体、访问器或存储字段。只重写一个访问器时，派生属性通过 `super` 转发另一侧已有的实现；普通索引器的两个访问器分别沿各自的重写链分派。
 
 当前必须继续显式拒绝的路径是：
 

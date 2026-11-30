@@ -35,6 +35,10 @@ public static class Util
 
     internal static bool IsBodylessInitAccessor(IMethodSymbol method)
     {
+        // An init accessor in a virtual slot must dispatch on the actual receiver,
+        // even from a base constructor. Only nonvirtual auto-properties can bypass it.
+        if (method.IsVirtual || method.IsAbstract || method.IsOverride)
+            return false;
         var isInitOnly = method.IsInitOnly;
         foreach (var reference in method.DeclaringSyntaxReferences)
         {
@@ -331,12 +335,14 @@ public static class Util
     /// 获取最终用于输出的符号名。
     ///
     /// 规则顺序：
-    /// 1. 优先使用显式配置名。
+    /// 1. Override 使用基类引入的槽位名称，优先使用槽位的显式配置名。
     /// 2. Roslyn 隐式 backing field 改写为稳定哈希名，避免泄漏 CLR 内部格式。
     /// 3. 普通方法仅在确实存在重载时追加哈希后缀。
     /// </summary>
     public static string GetConfigOrSymbolName(ISymbol symbol)
     {
+        symbol = GetRuntimeClassMemberSlot(symbol);
+
         if (symbol is IMethodSymbol method && GetExplicitDisposeSlot(method) is { } slot)
             return slot;
 
@@ -362,6 +368,55 @@ public static class Util
         }
 
         return AppendMethodOverloadSuffixIfNeeded(symbol, tupleFallbackName ?? symbol.Name);
+    }
+
+    internal static ISymbol GetRuntimeClassMemberSlot(ISymbol symbol)
+    {
+        // The slot introducer owns the JS name for every override. Roslyn can bind a
+        // call through any class in the chain, each with a different set of overloads.
+        while (symbol.IsOverride)
+        {
+            var overridden = symbol switch
+            {
+                IMethodSymbol method => (ISymbol?)method.OverriddenMethod,
+                IPropertySymbol property => property.OverriddenProperty,
+                _ => null
+            };
+
+            if (symbol.ContainingType is not { TypeKind: TypeKind.Class } type ||
+                !type.Locations.Any(static location => location.IsInSource) ||
+                IsRuntimeMarkerType(type) ||
+                overridden is not { ContainingType: { } baseType } ||
+                !baseType.Locations.Any(static location => location.IsInSource) ||
+                IsRuntimeMarkerType(baseType))
+                break;
+
+            symbol = overridden;
+        }
+
+        return symbol;
+    }
+
+    internal static void ValidateRuntimeClassOverrideName(ISymbol symbol)
+    {
+        var slot = GetRuntimeClassMemberSlot(symbol);
+        if (SymbolEqualityComparer.Default.Equals(slot, symbol))
+            return;
+
+        var configuredName = GetSymbolConfigName(symbol);
+        if (string.IsNullOrEmpty(configuredName))
+            return;
+
+        var slotName = GetConfigOrSymbolName(slot);
+        if (configuredName == slotName)
+            return;
+
+        throw new SymbolTransformationException(
+            symbol.Kind,
+            $"Jazor override '{symbol.ToDisplayString(Format.NameFormat)}' " +
+            $"specifies JavaScript name '{configuredName}' but must use dispatch slot '{slotName}' " +
+            $"introduced by '{slot.ToDisplayString(Format.NameFormat)}'.",
+            symbol.Locations.FirstOrDefault(static location => location.IsInSource) ?? Location.None);
     }
 
     // The CLR interface adapters use these same slots. A public namesake remains
@@ -396,7 +451,8 @@ public static class Util
             _ => throw new ArgumentException("A runtime-class indexer helper requires a property getter or setter accessor.", nameof(symbol))
         };
 
-        return prefix + Format.HashName(symbol.OriginalDefinition.ToDisplayString(Format.NameFormat)).TrimStart('_');
+        var slot = GetRuntimeClassMemberSlot(symbol);
+        return prefix + Format.HashName(slot.OriginalDefinition.ToDisplayString(Format.NameFormat)).TrimStart('_');
     }
 
     private static string AppendMethodOverloadSuffixIfNeeded(ISymbol symbol, string name)
@@ -420,7 +476,7 @@ public static class Util
                 hasOverloadCollision = overloads!.Count(static method => GetSymbolConfigName(method) is null) > 1;
             }
 
-            if (hasOverloadCollision)
+            if (hasOverloadCollision || UsesInheritedMethodName(methodSymbol, name))
             {
                 var displayString = symbol.OriginalDefinition.ToDisplayString(Format.NameFormat);
                 return $"{name}{Format.HashName(displayString)}";
@@ -428,6 +484,30 @@ public static class Util
         }
 
         return name;
+    }
+
+    private static bool UsesInheritedMethodName(IMethodSymbol method, string name)
+    {
+        if (method is not { IsStatic: false, MethodKind: MethodKind.Ordinary, ContainingType.TypeKind: TypeKind.Class } ||
+            IsRuntimeMarkerType(method.ContainingType))
+            return false;
+
+        // A new overload can be the only member with this name declared in its
+        // class. Its bare name still competes with inherited prototype methods.
+        for (var baseType = method.ContainingType.BaseType;
+             baseType is not null && baseType.Locations.Any(static location => location.IsInSource) && !IsRuntimeMarkerType(baseType);
+             baseType = baseType.BaseType)
+        {
+            foreach (var candidate in baseType.GetMembers(method.Name).OfType<IMethodSymbol>())
+            {
+                if (candidate is { IsStatic: false, MethodKind: MethodKind.Ordinary } &&
+                    candidate.DeclaredAccessibility != Accessibility.Private &&
+                    GetConfigOrSymbolName(candidate) == name)
+                    return true;
+            }
+        }
+
+        return false;
     }
 
     public static bool IsECMAScriptSupportMarkerAttribute(INamedTypeSymbol? symbol)

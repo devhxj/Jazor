@@ -2994,9 +2994,9 @@ public sealed class AstConverterRuntimeClassScenarioTests
     }
 
     [TestMethod]
-    public void ConvertRuntimeClass_AbstractProperty_RejectsMissingRuntimeAccessor()
+    public void ConvertRuntimeClass_AbstractMembers_EmitNoMethodsAccessorsOrBackingFields()
     {
-        const string scenarioId = "ast-converter-runtime-class.abstract-property-rejected";
+        const string scenarioId = "ast-converter-runtime-class.abstract-members-no-runtime-slots";
         var fixture = CompileModule(
             """
             public static class TestModule
@@ -3004,17 +3004,183 @@ public sealed class AstConverterRuntimeClassScenarioTests
                 public abstract class Widget
                 {
                     public abstract int Value { get; }
+                    public abstract int Total { get; protected set; }
+                    public abstract void Update();
                 }
             }
             """,
             scenarioId);
         var converter = new AstConverter(fixture.Module, fixture.SemanticModel);
 
-        var exception = Assert.ThrowsExactly<NotSupportedException>(
-            () => converter.ConvertRuntimeClass(fixture.GetType("Widget")),
-            scenarioId);
+        var declaration = converter.ConvertRuntimeClass(fixture.GetType("Widget"));
 
-        StringAssert.Contains(exception.Message, "does not support abstract property Value", StringComparison.Ordinal, scenarioId);
+        Assert.IsEmpty(declaration.Body.Body, scenarioId);
+    }
+
+    [TestMethod]
+    public async Task ConvertModule_AbstractMembers_DispatchToInheritedOverridesOnNodeApi()
+    {
+        const string scenarioId = "ast-converter-runtime-class.abstract-member-dispatch";
+        var fixture = CompileModule(
+            """
+            public static class TestModule
+            {
+                public abstract class Base
+                {
+                    public abstract int Apply(int value);
+                    public abstract int ReadOnly { get; }
+                    public abstract int ReadWrite { get; set; }
+                    public abstract int Restricted { get; protected set; }
+
+                    public void SetRestricted(int value) => Restricted = value;
+                }
+
+                public class Implementation : Base
+                {
+                    private int total = 3;
+                    public override int Apply(int value) => total += value;
+                    public override int ReadOnly => total;
+                    public override int ReadWrite
+                    {
+                        get => total;
+                        set => total = value * 2;
+                    }
+                    public override int Restricted
+                    {
+                        get => total;
+                        protected set => total = value + 10;
+                    }
+                }
+
+                public sealed class Leaf : Implementation { }
+
+                public abstract class InitBase
+                {
+                    protected int Stored { get; set; }
+                    protected InitBase() { Value = 13; }
+                    public abstract int Value { get; init; }
+                }
+
+                public sealed class InitLeaf : InitBase
+                {
+                    public override int Value { get => Stored; init => Stored = value; }
+                }
+
+                public static int RunInit() => new InitLeaf().Value;
+
+                public abstract class SplitBase
+                {
+                    public int total = 3;
+                    public abstract int GetterFirst { get; set; }
+                    public abstract int SetterFirst { get; set; }
+                }
+
+                public abstract class SplitMiddle : SplitBase
+                {
+                    public override int GetterFirst => total += 2;
+                    public override int SetterFirst { set => total = value * 5; }
+                }
+
+                public sealed class SplitLeaf : SplitMiddle
+                {
+                    public override int GetterFirst { set => total = value * 7; }
+                    public override int SetterFirst => total += 3;
+                }
+
+                public static int Run()
+                {
+                    Base value = new Leaf();
+                    System.Func<int, int> bound = value.Apply;
+                    int direct = value.Apply(2);
+                    int fromDelegate = bound(4);
+                    return direct * 100 + fromDelegate * 10 + value.ReadOnly;
+                }
+
+                public static int RunProperties()
+                {
+                    Base value = new Leaf();
+                    value.ReadWrite = 4;
+                    int readWrite = value.ReadWrite;
+                    value.SetRestricted(5);
+                    return readWrite * 1000 + value.Restricted * 10 + value.ReadOnly;
+                }
+
+                public static int RunSplitAccessors()
+                {
+                    SplitBase value = new SplitLeaf();
+                    value.GetterFirst = 4;
+                    int afterLeafSetter = value.GetterFirst;
+                    value.SetterFirst = 3;
+                    int afterMiddleSetter = value.SetterFirst;
+                    return afterLeafSetter * 10000 + afterMiddleSetter * 100 + value.GetterFirst;
+                }
+            }
+            """,
+            scenarioId);
+        var converter = new AstConverter(fixture.Module, fixture.SemanticModel);
+        var module = await converter.Convert();
+        Assert.IsNotNull(module, scenarioId);
+
+        var root = Path.Combine(RepositoryTemp.Root, "jazor-abstract-members-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var testPath = Path.Combine(root, "test.mjs");
+            await File.WriteAllTextAsync(Path.Combine(root, "classes.mjs"), module.ToKnRECMAScript());
+            await File.WriteAllTextAsync(testPath, """
+                import { Run, RunProperties, RunSplitAccessors, RunInit } from './classes.mjs';
+
+                globalThis.__jazorTest('abstract method dispatch and bound receiver', () => {
+                    const actual = Run();
+                    if (actual !== 599) throw new Error(`expected 599 from method dispatch, got ${actual}`);
+                });
+                globalThis.__jazorTest('abstract getter and setter dispatch', () => {
+                    const actual = RunProperties();
+                    if (actual !== 8165) throw new Error(`expected 8165 from property dispatch, got ${actual}`);
+                });
+                globalThis.__jazorTest('getter and setter overrides split across classes', () => {
+                    const actual = RunSplitAccessors();
+                    if (actual !== 301820) throw new Error(`expected 301820 from split accessor dispatch, got ${actual}`);
+                });
+                globalThis.__jazorTest('abstract init setter called from a base constructor', () => {
+                    const actual = RunInit();
+                    if (actual !== 13) throw new Error(`expected 13, got ${actual}`);
+                });
+                """);
+
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await NodeModuleRunner.RunAsync(root, testPath, cancellationToken: timeout.Token);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public void Roslyn_AbstractClassCreation_ReportsAuthoredType()
+    {
+        var tree = CSharpSyntaxTree.ParseText(
+            """
+            public static class TestModule
+            {
+                public abstract class Base
+                {
+                    public abstract int Value { get; }
+                }
+
+                public static Base Create() => new Base();
+            }
+            """,
+            TestMetadataReferences.PreviewParseOptions);
+        var compilation = CSharpCompilation.Create("AbstractClassCreation", [tree], TestMetadataReferences.Net11,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+        var diagnostic = compilation.GetDiagnostics().Single(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+
+        Assert.AreEqual("CS0144", diagnostic.Id);
+        var creation = tree.GetRoot().DescendantNodes().OfType<ObjectCreationExpressionSyntax>().Single();
+        Assert.IsTrue(creation.Span.Contains(diagnostic.Location.SourceSpan), diagnostic.ToString());
     }
 
     [TestMethod]
