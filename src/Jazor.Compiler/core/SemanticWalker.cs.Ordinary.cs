@@ -1885,6 +1885,8 @@ public partial class SemanticWalker
 			"System.TimeOnly" or
 			"System.TimeSpan" or
 			"System.Guid" or
+			// The parameterless ValueTask mapping already creates a completed Promise with no result.
+			"System.Threading.Tasks.ValueTask" or
 			// default(CancellationToken) 必须与 CancellationToken.None 引用相同（CLR 保证两者相等且永不取消），
 			// 因此走无参构造映射拿到那个共享的 never-abort signal，而不是发射一个新的空值。
 			"System.Threading.CancellationToken";

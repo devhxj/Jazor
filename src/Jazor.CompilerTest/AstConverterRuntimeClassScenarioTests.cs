@@ -1292,6 +1292,67 @@ public sealed class AstConverterRuntimeClassScenarioTests
     }
 
     [TestMethod]
+    public async Task ConvertModule_AwaitUsing_ConsumesCompletedValueTaskDefaults()
+    {
+        const string scenarioId = "await-using-completed-value-task-defaults";
+        var fixture = CompileModule(
+            """
+            using System;
+            using System.Threading.Tasks;
+
+            public static class TestModule
+            {
+                private static int trace;
+                public sealed class Resource(bool explicitConstructor) : IAsyncDisposable
+                {
+                    public ValueTask DisposeAsync()
+                    {
+                        trace = trace * 10 + (explicitConstructor ? 2 : 1);
+                        return explicitConstructor ? new ValueTask() : default;
+                    }
+                }
+
+                public static ValueTask ExplicitDefault() => default(ValueTask);
+
+                public static async Task<int> Run()
+                {
+                    await using (var first = new Resource(false))
+                    await using (var second = new Resource(true))
+                        trace = 3;
+                    await ExplicitDefault();
+                    return trace;
+                }
+            }
+            """,
+            scenarioId);
+        var module = await new AstConverter(fixture.Module, fixture.SemanticModel).Convert();
+        Assert.IsNotNull(module, scenarioId);
+
+        var root = RepositoryTemp.CreateDirectory("jazor-completed-valuetask-");
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(root, "app.mjs"), module.ToKnRECMAScript());
+            var testPath = Path.Combine(root, "runtime.test.mjs");
+            await File.WriteAllTextAsync(testPath, """
+                import { ExplicitDefault, Run } from "./app.mjs";
+                import assert from "node:assert/strict";
+                globalThis.__jazorTest("completed ValueTask defaults can be awaited", async () => {
+                    const completed = ExplicitDefault();
+                    assert.ok(completed instanceof Promise);
+                    assert.equal(await completed, undefined);
+                    assert.equal(await Run(), 321);
+                });
+                """);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await NodeModuleRunner.RunAsync(root, testPath, cancellationToken: timeout.Token);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
     public async Task ConvertModule_UsingExpression_DisposesSingleFactoryResultAcrossReturnAndThrowOnNodeApi()
     {
         const string scenarioId = "ast-converter-runtime-class.using-expression-return-throw";
