@@ -208,6 +208,8 @@ public sealed class ReadonlySourceStructTests
     [TestMethod]
     [DataRow("value.Number = 1;", "value.Number")]
     [DataRow("value.Number++;", "value.Number")]
+    [DataRow("System.Action change = () => value.Number = 1; change();", "value.Number")]
+    [DataRow("Value[] values = [value]; values[0].Number = 1;", "values[0].Number")]
     [DataRow("(value.Number, _) = (1, 2);", "value.Number")]
     [DataRow("Change(ref value.Number);", "value.Number")]
     [DataRow("value = new Value { Number = 1 };", "Number")]
@@ -233,9 +235,62 @@ public sealed class ReadonlySourceStructTests
     }
 
     [TestMethod]
+    public async Task ConvertModule_MutableScalarStruct_RejectsRefLocalAlias()
+    {
+        var converter = Compile("""
+            public static class App
+            {
+                public struct Value { public int Number; }
+
+                public static int Run()
+                {
+                    Value value = default;
+                    Value copy = value;
+                    ref int alias = ref value.Number;
+                    alias = 1;
+                    return copy.Number;
+                }
+            }
+            """);
+
+        var error = await Assert.ThrowsExactlyAsync<OperationTransformationException>(converter.Convert);
+        StringAssert.Contains(error.Message, "Reference aliases", StringComparison.Ordinal);
+        Assert.AreEqual("alias = ref value.Number",
+            error.SourceLocation.SourceTree!.GetText().ToString(error.SourceLocation.SourceSpan));
+    }
+
+    [TestMethod]
+    public async Task ConvertModule_MutableScalarStruct_RejectsConstructorReceiverEscape()
+    {
+        var converter = Compile("""
+            public static class App
+            {
+                public struct Value
+                {
+                    public int Number;
+                    public Value(int number)
+                    {
+                        Save(this);
+                        Number = number;
+                    }
+                }
+
+                private static Value saved;
+                private static void Save(Value value) => saved = value;
+                public static int Run() => new Value(1).Number + saved.Number;
+            }
+            """);
+
+        var error = await Assert.ThrowsExactlyAsync<OperationTransformationException>(converter.Convert);
+        StringAssert.Contains(error.Message, "cannot expose its receiver", StringComparison.Ordinal);
+        Assert.AreEqual("this", error.SourceLocation.SourceTree!.GetText().ToString(error.SourceLocation.SourceSpan));
+    }
+
+    [TestMethod]
     [DataRow("struct Value { private int Number; }", "requires value copies and zero initialization")]
     [DataRow("struct Value { public int Number; public void Deconstruct(out int value) => value = Number++; }", "requires value copies and zero initialization")]
     [DataRow("readonly struct Value { public readonly int[] Numbers; }", "requires value copies and zero initialization")]
+    [DataRow("struct Value { public Nested Item; public struct Nested { public int Number; } }", "requires value copies and zero initialization")]
     public async Task ConvertModule_UnsupportedStruct_ReportsDeclaration(string declaration, string message)
     {
         var converter = Compile("public static class App { private " + declaration + " }");
