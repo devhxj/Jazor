@@ -16,6 +16,7 @@ public sealed class StructuralRecordBoundaryTests
         var converter = CreateConverter("""
             public record Open(int Value);
             public sealed record Scalar(string? Text, double Value);
+            public sealed record Envelope(Scalar? Item, Scalar? Other);
             private static int trace;
             private static Scalar? Read(int digit, Scalar? value)
             {
@@ -32,7 +33,10 @@ public sealed class StructuralRecordBoundaryTests
                 if (Read(1, left) != Read(2, right) || !left.Equals(right) || left.Equals(null)
                     || new Open(1) != new Open(1) || new Open(1) == new Open(2)
                     || new Scalar("same", -0.0) != new Scalar("same", 0.0)
-                    || (Scalar?)null != null || left == null || trace != 12)
+                    || (Scalar?)null != null || left == null || trace != 12 ||
+                    new Envelope(left, null) != new Envelope(right, null) ||
+                    !new Envelope(left, right).Equals(new Envelope(right, left)) ||
+                    new Envelope(null, left) == new Envelope(right, left))
                     return false;
 
                 try
@@ -73,6 +77,8 @@ public sealed class StructuralRecordBoundaryTests
     [DataRow("public sealed record Unsupported(int Value) { private int extra; }", "left == right")]
     [DataRow("public sealed record Unsupported(int Value) { public bool Equals(Unsupported? other) => false; }", "left == right")]
     [DataRow("public sealed record Unsupported(string toString);", "left == right")]
+    [DataRow("public sealed record Unsupported(Unsupported? Next, int Value);", "left == right")]
+    [DataRow("public sealed record Custom(int Value) { public bool Equals(Custom? other) => false; } public sealed record Unsupported(Custom Item);", "left == right")]
     public async Task Convert_RecordEquality_RejectsUnprovedValueSemantics(string declaration, string expression)
     {
         var converter = CreateConverter($$"""
@@ -240,7 +246,6 @@ public sealed class StructuralRecordBoundaryTests
     [DataRow("System.Func<object, bool>", "((object)row).Equals", "Equals", DisplayName = "Bound boxed receiver")]
     [DataRow("System.Func<Row, Row, bool>", "object.Equals", "Equals", DisplayName = "Object equality bound to record parameters")]
     [DataRow("bool", "((System.IEquatable<Row>)row).Equals(row)", "Equals", DisplayName = "Generated record equality through interface")]
-    [DataRow("bool", "new Nested(row) == new Nested(row)", "operator ==", DisplayName = "Nested record fields")]
     [DataRow("bool", "parent != derived", "operator !=", DisplayName = "Base and derived record equality")]
     public async Task Convert_RecordEquality_ReportsAuthoredUse(string resultType, string expression, string member)
     {

@@ -24,6 +24,11 @@ public sealed class RecordEqualityAnalyzerTests
                 }
                 public static bool Direct(Item left, Item right) => left.Equals(right);
                 public static Func<Item?, bool> Bound(Item left) => left.Equals;
+                public record Open(int Value);
+                public sealed record Leaf(int Value);
+                public sealed record Envelope(Leaf? Item);
+                public static bool Exact() => new Open(1) == new Open(1);
+                public static bool Nested(Envelope left, Envelope right) => left == right;
                 public static bool Generated(Item left, Item right) => left == right;
             }
             """;
@@ -41,5 +46,6 @@ public sealed class RecordEqualityAnalyzerTests
         var diagnostic = diagnostics.Single();
         Assert.AreEqual("JAZOR001", diagnostic.Id);
         Assert.AreEqual("left == right", tree.GetText().ToString(diagnostic.Location.SourceSpan));
+        Assert.AreEqual(source.LastIndexOf("left == right", StringComparison.Ordinal), diagnostic.Location.SourceSpan.Start);
     }
 }

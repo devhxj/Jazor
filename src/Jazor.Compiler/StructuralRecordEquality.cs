@@ -6,7 +6,8 @@ namespace Jazor.Compiler;
 
 internal static class StructuralRecordEquality
 {
-    internal sealed record Comparison(IOperation Left, IOperation Right, (string Key, SpecialType Type)[] Fields, bool InstanceCall, bool Negated);
+    internal sealed record Field(string Key, SpecialType Type, Field[]? Children);
+    internal sealed record Comparison(IOperation Left, IOperation Right, Field[] Fields, bool InstanceCall, bool Negated);
 
     public static bool IsCandidate(IMethodSymbol? method)
         => method is { ContainingType.IsRecord: true } &&
@@ -26,11 +27,19 @@ internal static class StructuralRecordEquality
         };
 
         if (!IsCandidate(method) || method is not { IsImplicitlyDeclared: true } ||
-            method.ContainingType is not { TypeKind: TypeKind.Class, IsGenericType: false, BaseType.SpecialType: SpecialType.System_Object } record ||
+            !IsExact(left!, method.ContainingType) || !IsExact(right!, method.ContainingType) ||
+            BindFields(method.ContainingType, new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default)) is not { } fields)
+            return null;
+
+        return new Comparison(left!, right!, fields, operation is IInvocationOperation, negated);
+    }
+
+    private static Field[]? BindFields(INamedTypeSymbol record, HashSet<INamedTypeSymbol> ancestors)
+    {
+        if (record is not { TypeKind: TypeKind.Class, IsGenericType: false, BaseType.SpecialType: SpecialType.System_Object } ||
             record.DeclaringSyntaxReferences.Length != 1 ||
             record.DeclaringSyntaxReferences[0].GetSyntax() is not RecordDeclarationSyntax { ParameterList: { } positional } ||
-            Util.IsExternalECMAScriptImport(record) ||
-            !IsExact(left!, record) || !IsExact(right!, record))
+            Util.IsExternalECMAScriptImport(record) || !ancestors.Add(record))
             return null;
 
         // Even the synthesized equality operator delegates to Equals(R). Custom
@@ -44,7 +53,7 @@ internal static class StructuralRecordEquality
         if (fields.Length != positional.Parameters.Count || fields.Length == 0)
             return null;
 
-        var comparedFields = new (string Key, SpecialType Type)[fields.Length];
+        var comparedFields = new Field[fields.Length];
         var usedKeys = new HashSet<string>(StringComparer.Ordinal);
         for (var index = 0; index < fields.Length; index++)
         {
@@ -53,8 +62,7 @@ internal static class StructuralRecordEquality
                 record.GetMembers(parameter.Identifier.ValueText).OfType<IPropertySymbol>().SingleOrDefault() is not { } property ||
                 !property.DeclaringSyntaxReferences.Any(propertyReference => propertyReference.GetSyntax() is ParameterSyntax) ||
                 property.GetAttributes().Length != 0 ||
-                !fields.Any(field => SymbolEqualityComparer.Default.Equals(field.AssociatedSymbol, property)) ||
-                !IsScalar(property.Type))
+                !fields.Any(field => SymbolEqualityComparer.Default.Equals(field.AssociatedSymbol, property)))
                 return null;
 
             var key = Util.GetConfigOrSymbolName(property);
@@ -65,10 +73,18 @@ internal static class StructuralRecordEquality
                 "__defineSetter__" or "__lookupGetter__" or "__lookupSetter__" || !usedKeys.Add(key))
                 return null;
 
-            comparedFields[index] = (key, property.Type.SpecialType);
+            // Sealing proves that a nested slot cannot contain derived record state.
+            Field[]? children = null;
+            if (!IsScalar(property.Type) &&
+                (property.Type is not INamedTypeSymbol { IsRecord: true, IsSealed: true } nested ||
+                 (children = BindFields(nested, ancestors)) is null))
+                return null;
+
+            comparedFields[index] = new Field(key, property.Type.SpecialType, children);
         }
 
-        return new Comparison(left!, right!, comparedFields, operation is IInvocationOperation, negated);
+        ancestors.Remove(record);
+        return comparedFields;
     }
 
     private static bool IsExact(IOperation operand, INamedTypeSymbol record)
