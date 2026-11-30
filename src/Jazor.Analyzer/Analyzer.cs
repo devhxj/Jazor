@@ -176,7 +176,7 @@ public partial class Analyzer : DiagnosticAnalyzer
 		context.RegisterCompilationStartAction(compilationContext =>
 		{
             var session = new Analyzer();
-            var operatorWitnesses = new ConcurrentDictionary<INamedTypeSymbol, ConstrainedOperatorWitness>(SymbolEqualityComparer.Default);
+            var runtimeWitnesses = new ConcurrentDictionary<INamedTypeSymbol, GenericRuntimeWitness>(SymbolEqualityComparer.Default);
             session._libraryImports = new Lazy<OrdinaryLibraryImportPlan?>(() =>
             {
                 LibraryImportContext.Configure(compilationContext.Compilation,
@@ -234,7 +234,7 @@ public partial class Analyzer : DiagnosticAnalyzer
                 if ((symbol.TypeKind != TypeKind.Class && !StructuralRecordSupport.IsStructuralRecordType(symbol)) ||
                     !InScope(symbol))
                     return;
-                startContext.RegisterOperationAction(ctx => session.AnalysisOperationAction(ctx, operatorWitnesses), AnalysisOperationKindArray);
+                startContext.RegisterOperationAction(ctx => session.AnalysisOperationAction(ctx, runtimeWitnesses), AnalysisOperationKindArray);
                 startContext.RegisterSymbolEndAction(session.AnalysisSymbolEndAction);
             }, SymbolKind.NamedType);
 
@@ -711,18 +711,18 @@ public partial class Analyzer : DiagnosticAnalyzer
 		CheckDirectType(report, typeSymbol.OriginalDefinition, location);
 	}
 
-    private static ConstrainedOperatorWitness? GetModuleOperatorWitnesses(OperationAnalysisContext context,
-        ConcurrentDictionary<INamedTypeSymbol, ConstrainedOperatorWitness> operatorWitnesses)
+    private static GenericRuntimeWitness? GetModuleRuntimeWitnesses(OperationAnalysisContext context,
+        ConcurrentDictionary<INamedTypeSymbol, GenericRuntimeWitness> runtimeWitnesses)
     {
         for (var module = context.ContainingSymbol.ContainingType; module is not null; module = module.ContainingType)
             if (HasECMAScriptModuleAttribute(module))
-                return operatorWitnesses.GetOrAdd(module, symbol => new(context.Compilation, symbol));
+                return runtimeWitnesses.GetOrAdd(module, symbol => new(context.Compilation, symbol));
 
         return null;
     }
 
 	private void AnalysisOperationAction(OperationAnalysisContext ctx,
-        ConcurrentDictionary<INamedTypeSymbol, ConstrainedOperatorWitness> operatorWitnesses)
+        ConcurrentDictionary<INamedTypeSymbol, GenericRuntimeWitness> runtimeWitnesses)
 	{
 		if (ctx.Operation.Syntax.AncestorsAndSelf().Any(static syntax => syntax is AttributeSyntax))
 			return;
@@ -797,12 +797,12 @@ public partial class Analyzer : DiagnosticAnalyzer
 				{
 					var invocation = (IInvocationOperation)ctx.Operation;
                     if (invocation.TargetMethod is { Arity: 1, DeclaredAccessibility: Accessibility.Private } target &&
-                        ConstrainedOperatorWitness.ContainsOpenOperatorType(target.TypeArguments[0]) &&
-                        GetModuleOperatorWitnesses(ctx, operatorWitnesses) is { } witnesses &&
+                        GenericRuntimeWitness.ContainsOpenType(target.TypeArguments[0]) &&
+                        GetModuleRuntimeWitnesses(ctx, runtimeWitnesses) is { } witnesses &&
                         !witnesses.GetSlots(target).IsDefaultOrEmpty &&
                         witnesses.GetForwardingCaller(invocation) is null)
                     {
-                        ctx.ReportDiagnostic(Diagnostic.Create(Rule, invocation.Syntax.GetLocation(), ConstrainedOperatorWitness.ClosedCallRequired));
+                        ctx.ReportDiagnostic(Diagnostic.Create(Rule, invocation.Syntax.GetLocation(), GenericRuntimeWitness.ClosedCallRequired));
                         return;
                     }
 					if (StructuralRecordEquality.Bind(invocation) is not null)
@@ -869,7 +869,7 @@ public partial class Analyzer : DiagnosticAnalyzer
 			case OperationKind.BinaryOperator:
 				var binary = (IBinaryOperation)ctx.Operation;
 				if (binary.ConstrainedToType is ITypeParameterSymbol &&
-                    GetModuleOperatorWitnesses(ctx, operatorWitnesses)?.TryGetOperatorWitness(binary, out _) == true)
+                    GetModuleRuntimeWitnesses(ctx, runtimeWitnesses)?.TryGetOperatorWitness(binary, out _) == true)
                     break;
 				if (StructuralRecordEquality.Bind(binary) is not null)
 					break;
@@ -987,10 +987,10 @@ public partial class Analyzer : DiagnosticAnalyzer
 					if (IsInsideNameOf(operation) || ReportStructuralRecordRuntimeSemanticUse(ctx, operation.Method))
 						return;
                     if (operation.Method is { Arity: 1, DeclaredAccessibility: Accessibility.Private } target &&
-                        GetModuleOperatorWitnesses(ctx, operatorWitnesses) is { } witnesses &&
+                        GetModuleRuntimeWitnesses(ctx, runtimeWitnesses) is { } witnesses &&
                         !witnesses.GetSlots(target).IsDefaultOrEmpty)
                     {
-                        ctx.ReportDiagnostic(Diagnostic.Create(Rule, operation.Syntax.GetLocation(), ConstrainedOperatorWitness.DirectCallRequired));
+                        ctx.ReportDiagnostic(Diagnostic.Create(Rule, operation.Syntax.GetLocation(), GenericRuntimeWitness.DirectCallRequired));
                         return;
                     }
 					if (operation.Method.Parameters.Any(PropertyPathSelector.IsPathParameter))
