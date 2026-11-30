@@ -764,7 +764,7 @@ public sealed class AstConverterConstructorRefOutScenarioTests
     }
 
     [TestMethod]
-    public async Task ConvertModule_CrossModuleRefConstructor_UsesProducerSelectorAndSharesLocation()
+    public async Task ConvertModule_CrossModuleReferenceConstructors_UsesProducerSelectorAndSharesLocation()
     {
         var fixture = CompileModule(
             """
@@ -782,6 +782,11 @@ public sealed class AstConverterConstructorRefOutScenarioTests
                         value += 3;
                         Value = alias;
                     }
+                    public Probe(out int value, in int alias, int digit)
+                    {
+                        value = digit;
+                        Value = alias;
+                    }
                 }
             }
 
@@ -791,7 +796,11 @@ public sealed class AstConverterConstructorRefOutScenarioTests
                 public static int Run(int value)
                 {
                     var item = new Producer.Probe(ref value, in value);
-                    return item.Value * 10 + value;
+                    var values = new[] { value };
+                    var next = 0;
+                    var written = new Producer.Probe(out values[next++], in values[0], next + 6);
+                    return item.Value * 10000 + value * 1000 + written.Value * 100
+                        + values[0] * 10 + next;
                 }
             }
             """,
@@ -816,7 +825,7 @@ public sealed class AstConverterConstructorRefOutScenarioTests
 
                 globalThis.__jazorTest("cross-module constructors share the selected argument location", () => {
                   const result = Run(2);
-                  if (result !== 55)
+                  if (result !== 55771)
                     throw new Error(`cross-module constructor result: ${result}`);
                 });
                 """);
