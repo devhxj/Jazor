@@ -442,16 +442,17 @@ public sealed class AstConverterConstructorRefOutScenarioTests
     }
 
     [TestMethod]
-    [DataRow("in Values[0]")]
-    [DataRow("Values[0]")]
+    [DataRow("in Alias()")]
+    [DataRow("Alias()")]
     public async Task ConvertModule_InConstructorOverload_UnsupportedStorageArgumentHasSourceDiagnostic(string argument)
     {
         var fixture = CompileModule(
             $$"""
             public static class TestModule
             {
-                private static int[] Values = [1];
                 public static Probe Run() => new Probe({{argument}});
+                private static int[] Values = [1];
+                private static ref int Alias() => ref Values[0];
                 public class Probe
                 {
                     public Probe() { }
@@ -483,13 +484,18 @@ public sealed class AstConverterConstructorRefOutScenarioTests
                     var derived = new Derived(shared);
                     var singleRef = new SingleRefDerived(ref shared);
                     var singleOut = new SingleOutDerived(out var singleOutValue);
+                    var array = new[] { 8 };
+                    var index = 0;
+                    var arrayProbe = new Probe(ref array[index++], in array[0]);
+                    var fieldProbe = new Probe(ref first.Value, in first.Value);
                     try
                     {
                         _ = new Probe(ref shared, true);
                     }
                     catch (Exception) { }
                     return first.Value * 10000000 + shared * 100000 + captured * 10000 + second.Value * 1000
-                        + derived.Value * 100 + singleRef.Value * 10 + singleOutValue + singleOut.Value;
+                        + derived.Value * 100 + singleRef.Value * 10 + singleOutValue + singleOut.Value
+                        + arrayProbe.Value + array[0] + fieldProbe.Value + index;
                 }
 
                 public class Probe
@@ -565,7 +571,7 @@ public sealed class AstConverterConstructorRefOutScenarioTests
 
                 globalThis.__jazorTest("constructor references reflect writes immediately", () => {
                   const result = Run(2);
-                  if (result !== 40835325)
+                  if (result !== 60835352)
                     throw new Error(`constructor reference result: ${result}`);
                 });
                 """);

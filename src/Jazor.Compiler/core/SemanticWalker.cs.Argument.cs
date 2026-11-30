@@ -56,7 +56,7 @@ public partial class SemanticWalker
             {
                 var reference = argument.Parameter.RefKind == RefKind.In && !IsReadonlyConstructorLocation(argument)
                     ? CreateConstructorTemporary(LowerBoundArgument(owner, argument, context).Value)
-                    : LowerConstructorReference(argument, context);
+                    : LowerConstructorReference(argument, context, writable: refKind != RefKind.In);
                 lowered.Add(new LoweredBoundArgument(argument, reference, null));
                 continue;
             }
@@ -66,30 +66,67 @@ public partial class SemanticWalker
         return CanonicalizeBoundArguments(owner, lowered, context);
     }
 
-    private Expression LowerConstructorReference(IArgumentOperation argument, SenseArgument context)
+    private Expression LowerConstructorReference(IArgumentOperation argument, SenseArgument context, bool writable)
     {
         var target = UnwrapImplicitConversions(argument.Value);
+        while (target is IParenthesizedOperation parenthesized)
+            target = UnwrapImplicitConversions(parenthesized.Operand);
         switch (target)
         {
             case IDiscardOperation:
                 return new ObjectExpression(NodeList.Empty<Node>());
             case IParameterReferenceOperation parameter:
-                return CreateConstructorReference(Translate<Expression>(parameter, context));
+                return CreateConstructorReference(Translate<Expression>(parameter, context), writable);
             case IDeclarationExpressionOperation declaration:
-                return CreateConstructorReference(Translate<Expression>(declaration, context.With(Sense.OutParameter)));
+                return CreateConstructorReference(Translate<Expression>(declaration, context.With(Sense.OutParameter)), writable);
             case ILocalReferenceOperation { Local.RefKind: RefKind.None } local:
-                return CreateConstructorReference(Translate<Expression>(local, context));
+                return CreateConstructorReference(Translate<Expression>(local, context), writable);
+            case IFieldReferenceOperation field when field.Instance?.Type?.IsValueType != true:
+                if (writable)
+                    RejectImportedFieldWrite(field, context);
+                var fieldLocation = Translate<Expression>(field, context);
+                return fieldLocation is MemberExpression fieldMember
+                    ? CaptureConstructorMemberReference(fieldMember, writable)
+                    : CreateConstructorReference(fieldLocation, writable);
+            case IArrayElementReferenceOperation element:
+                var initializations = new List<Expression>();
+                var arrayLocation = BuildArrayElementMutationTarget(
+                    element, context, initializations, cacheForRepeatedReadWrite: true);
+                var reference = CaptureConstructorMemberReference((MemberExpression)arrayLocation, writable);
+                if (initializations.Count == 0)
+                    return reference;
+                initializations.Add(reference);
+                return new SequenceExpression(NodeList.From(initializations));
         }
 
         return HandleTransformationFailure<Expression>(argument,
-            "This constructor reference argument requires a supported live location. Pass a local or parameter.");
+            "This constructor reference argument requires a supported live location. Pass a local, parameter, field or array element.");
+    }
+
+    private static Expression CaptureConstructorMemberReference(MemberExpression member, bool writable)
+    {
+        var receiver = new Identifier("$receiver");
+        var key = new Identifier("$key");
+        var access = new MemberExpression(receiver, member.Computed ? key : member.Property,
+            member.Computed, optional: false);
+        var parameters = member.Computed
+            ? NodeList.From<Node>(receiver, key)
+            : NodeList.From<Node>(receiver);
+        var arguments = member.Computed
+            ? NodeList.From<Expression>((Expression)member.Object, (Expression)member.Property)
+            : NodeList.From<Expression>((Expression)member.Object);
+        // The IIFE captures each evaluated receiver and key before subsequent arguments.
+        // Array lowering can reuse its scratch variables after this cell has been created.
+        return new CallExpression(
+            new ArrowFunctionExpression(parameters, CreateConstructorReference(access, writable), expression: true, async: false),
+            arguments, optional: false);
     }
 
     internal static ObjectExpression CreateConstructorTemporary(Expression value)
         => new(NodeList.From<Node>(new ObjectProperty(
             PropertyKind.Init, new Identifier("value"), value, computed: false, shorthand: false, method: false)));
 
-    private static ObjectExpression CreateConstructorReference(Expression target)
+    private static ObjectExpression CreateConstructorReference(Expression target, bool writable)
     {
         // Accessors preserve aliasing and writes before throws without replacing the constructed
         // instance. Each argument captures the original binding rather than a copied value.
@@ -97,12 +134,17 @@ public partial class SemanticWalker
         var getter = new FunctionExpression(null, NodeList.Empty<Node>(),
             new FunctionBody(NodeList.From<Statement>(new ReturnStatement(target)), strict: true),
             generator: false, async: false);
+        var getProperty = new ObjectProperty(PropertyKind.Get, new Identifier("value"), getter,
+            computed: false, shorthand: false, method: false);
+        if (!writable)
+            return new ObjectExpression(NodeList.From<Node>(getProperty));
+
         var setter = new FunctionExpression(null, NodeList.From<Node>(value),
             new FunctionBody(NodeList.From<Statement>(new NonSpecialExpressionStatement(
                 new AssignmentExpression(Operator.Assignment, target, value))), strict: true),
             generator: false, async: false);
         return new ObjectExpression(NodeList.From<Node>(
-            new ObjectProperty(PropertyKind.Get, new Identifier("value"), getter, computed: false, shorthand: false, method: false),
+            getProperty,
             new ObjectProperty(PropertyKind.Set, new Identifier("value"), setter, computed: false, shorthand: false, method: false)));
     }
 
