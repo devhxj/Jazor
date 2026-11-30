@@ -252,6 +252,7 @@ public partial class SemanticWalker
 	private Expression BuildStructuralLiteral(IObjectCreationOperation operation, SenseArgument argument)
 	{
 		var namedType = (INamedTypeSymbol)operation.Type!;
+		ValidateStructuralPositionalMembers(operation, namedType, operation.Constructor!);
 		var suppliedNames = new HashSet<string>(StringComparer.Ordinal);
 		foreach (var suppliedArgument in operation.Arguments)
 		{
@@ -371,9 +372,7 @@ public partial class SemanticWalker
 		{
 			foreach (var property in current.GetMembers()
 					 .OfType<IPropertySymbol>()
-					 .Where(property => !property.IsStatic &&
-										 !property.IsIndexer &&
-										 IsStructuralMember(property))
+					 .Where(property => !property.IsStatic && !property.IsIndexer)
 					 .OrderBy(GetStructuralMemberSourceOrder, StringComparer.Ordinal))
 			{
 				// The option literal is part of the host contract and must survive
@@ -389,11 +388,16 @@ public partial class SemanticWalker
 					members.Add((node, key, GetRecordStructuralMemberOrder(memberOrder, key)));
 					continue;
 				}
-				foreach (var reference in property.DeclaringSyntaxReferences
+				var implementation = property.PartialImplementationPart ?? property;
+				foreach (var reference in implementation.DeclaringSyntaxReferences
 							 .OrderBy(static reference => reference.Span.Start))
 				{
 					if (reference.GetSyntax() is not PropertyDeclarationSyntax { Initializer: { } syntaxInitializer })
 						continue;
+
+					if (!IsStructuralMember(property))
+						HandleTransformationFailure<Node>(ownerOperation,
+							$"Structural record construction cannot discard the initializer of '{property.ToDisplayString()}'. Use an auto-property for data or a class for accessor behavior.");
 
 					var name = Util.GetConfigOrSymbolName(property);
 					if (overriddenNames.Contains(name))
@@ -501,6 +505,19 @@ public partial class SemanticWalker
 		member = property is not null ? property : parameter;
 		memberName = Util.GetConfigOrSymbolName(member);
 		memberType = property?.Type ?? parameter.Type;
+	}
+
+	private void ValidateStructuralPositionalMembers(IOperation operation, INamedTypeSymbol type, IMethodSymbol method)
+	{
+		// The synthesized Deconstruct reads every positional property, even discarded
+		// outputs. Object creation uses the same slots as plain JavaScript data keys.
+		foreach (var parameter in method.Parameters)
+		{
+			var property = ResolveStructuralRuntimeProperty(type, parameter);
+			if (property is not null && !IsStructuralMember(property) && !Util.IsECMAScriptRecordProxyMember(property, type))
+				HandleTransformationFailure<Node>(operation,
+					$"Structural record positional member '{property.ToDisplayString()}' requires an accessor body. Use an auto-property for data or a class for accessor behavior.");
+		}
 	}
 
 	private static int GetRecordStructuralMemberOrder(IReadOnlyDictionary<string, int> memberOrder, string memberName)
@@ -1584,14 +1601,15 @@ public partial class SemanticWalker
 					AppendKeyedMember(indexerProperty, omitNull);
 					continue;
 				}
-				if (omitNull)
-					continue;
-
-				target = CreateObjectPropertyKey(ResolveInitializerAssignmentMemberName(
+				var memberName = ResolveInitializerAssignmentMemberName(
 					simpleAssignmentOp,
 					memberReference.Member,
 					"object literal member initialization",
-					hostType));
+					hostType);
+				// Omitting a null data key must not silently skip an authored setter.
+				if (omitNull)
+					continue;
+				target = CreateObjectPropertyKey(memberName);
 				if (expandRecordMembers &&
 					orderSymbol is IPropertySymbol propertySymbol &&
 					TryGetSpreadAttribute(propertySymbol, out _))
@@ -1606,7 +1624,7 @@ public partial class SemanticWalker
 			{
 				var memberReference = (IMemberReferenceOperation)memberInitializerOp.InitializedMember;
 				orderSymbol = memberReference.Member;
-				target = CreateObjectPropertyKey(ResolveInitializerAssignmentMemberName(
+				target = CreateObjectPropertyKey(ResolveInitializerAccessMemberName(
 					memberInitializerOp,
 					memberReference.Member,
 					"object literal member initialization",

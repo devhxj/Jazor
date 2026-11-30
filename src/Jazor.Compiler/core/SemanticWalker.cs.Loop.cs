@@ -138,6 +138,9 @@ public partial class SemanticWalker
 			return HandleTransformationFailure<Node>(targetTuple,
 				$"Authored Deconstruct method on structural record '{sourceType}' requires a runtime method body. Use a positional record or an ordinary class.");
 
+		if (namedType is { IsRecord: true } && method is { IsExtensionMethod: false })
+			ValidateStructuralPositionalMembers(targetTuple, namedType, method);
+
 		var requiresCall = !isPair && !useProperties;
 		if (requiresCall && !extension && sourceType.IsValueType)
 			return HandleTransformationFailure<Node>(targetTuple,

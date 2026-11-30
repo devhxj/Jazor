@@ -31,8 +31,34 @@ public sealed class StructuralInitializerAnalyzerTests
                 }
             }
             """;
-        var tree = CSharpSyntaxTree.ParseText(source, path: "Keys.cs");
-        var compilation = CSharpCompilation.Create("Keys", [tree],
+        var diagnostic = await GetSingleDiagnostic(source);
+        Assert.AreEqual("JAZOR001", diagnostic.Id);
+        Assert.AreEqual("bag.Add(key, 2)", diagnostic.Location.SourceTree!.GetText().ToString(diagnostic.Location.SourceSpan));
+    }
+
+    [TestMethod]
+    public async Task Analyze_CustomRecordGetter_ReportsOnlyTheExecutableProperty()
+    {
+        var diagnostic = await GetSingleDiagnostic("""
+            using ECMAScript;
+            public sealed record Options(int Id)
+            {
+                public int Next { get => ++field; }
+            }
+            [ECMAScriptModule("options.mjs")]
+            public static class Reader
+            {
+                public static int Read(Options row) => row.Id + row.Next;
+            }
+            """);
+        Assert.AreEqual("JAZOR001", diagnostic.Id);
+        Assert.AreEqual("row.Next", diagnostic.Location.SourceTree!.GetText().ToString(diagnostic.Location.SourceSpan));
+    }
+
+    private static async Task<Diagnostic> GetSingleDiagnostic(string source)
+    {
+        var tree = CSharpSyntaxTree.ParseText(source, path: "fixture.cs");
+        var compilation = CSharpCompilation.Create("Fixture", [tree],
             Net110.References.All.Cast<MetadataReference>().Concat([
                 MetadataReference.CreateFromFile(typeof(ECMAScriptModuleAttribute).Assembly.Location),
                 MetadataReference.CreateFromFile(typeof(Number).Assembly.Location)
@@ -41,8 +67,6 @@ public sealed class StructuralInitializerAnalyzerTests
         Assert.IsEmpty(errors, string.Join(Environment.NewLine, errors.Select(d => d.ToString())));
 
         var diagnostics = await compilation.WithAnalyzers([new Jazor.Analyzer.Analyzer()]).GetAnalyzerDiagnosticsAsync();
-        var diagnostic = Assert.ContainsSingle(diagnostics, string.Join(Environment.NewLine, diagnostics));
-        Assert.AreEqual("JAZOR001", diagnostic.Id);
-        Assert.AreEqual("bag.Add(key, 2)", tree.GetText().ToString(diagnostic.Location.SourceSpan));
+        return Assert.ContainsSingle(diagnostics, string.Join(Environment.NewLine, diagnostics));
     }
 }

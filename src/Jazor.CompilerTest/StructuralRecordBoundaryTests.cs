@@ -3,12 +3,110 @@ using Jazor.ComplierTest;
 using Jazor.NodeHost;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Emit;
 
 namespace Jazor.CompilerTest;
 
 [TestClass]
 public sealed class StructuralRecordBoundaryTests
 {
+    [TestMethod]
+    [DataRow("row.Next", "Next", "row.Next", DisplayName = "Getter mutates synthesized backing field")]
+    [DataRow("row.Size = 3", "Size", "row.Size", DisplayName = "Setter transforms stored value")]
+    [DataRow("new Options { Text = null }", "Text", "Text = null", DisplayName = "Null initializer calls setter")]
+    [DataRow("row with { Size = 3 }", "Size", "Size = 3", DisplayName = "With initializer calls setter")]
+    [DataRow("row is { Next: 1 }", "Next", "Next", DisplayName = "Property pattern calls getter")]
+    [DataRow("new Options { Child = { Value = 1 } }", "Child", "Child = { Value = 1 }", DisplayName = "Nested initializer calls getter")]
+    public async Task Convert_CustomRecordAccessor_ReportsAuthoredUse(string expression, string member, string expectedSource)
+    {
+        var converter = CreateConverter($$"""
+            public sealed record Options
+            {
+                public int Next { get => ++field; }
+                public int Size { get; set => field = value * 2; }
+                private string? text;
+                public string? Text { get => text; set => text = value ?? "default"; }
+                public ChildData Child => new ChildData();
+            }
+            public sealed record ChildData { public int Value { get; set; } }
+            public static object Run(Options row) => {{expression}};
+            """);
+        var failure = await Assert.ThrowsExactlyAsync<OperationTransformationException>(async () => await converter.Convert());
+        Assert.Contains($"Structural record property 'Fixture.Options.{member}'", failure.Message);
+        var location = failure.SourceLocation;
+        Assert.AreEqual("structural-record.cs", location.SourceTree!.FilePath);
+        Assert.AreEqual(expectedSource, location.SourceTree.GetText().ToString(location.SourceSpan));
+    }
+
+    [TestMethod]
+    [DataRow("return new Sample(1, 2);", "new Sample(1, 2)", DisplayName = "Construction with computed positional property")]
+    [DataRow("return row is Sample(_, 2);", "Sample(_, 2)", DisplayName = "Discarded positional pattern still calls getter")]
+    [DataRow("var (_, y) = row; return y;", "var (_, y)", DisplayName = "Discarded deconstruction output still calls getter")]
+    [DataRow("foreach (var (_, y) in rows) return y; return 0;", "(_, y)", DisplayName = "Foreach deconstructs each record")]
+    public async Task Convert_CustomPositionalRecordAccessor_ReportsAuthoredUse(string body, string expectedSource)
+    {
+        var converter = CreateConverter($$"""
+            public sealed record Sample(int X, int Y)
+            {
+                public int X => ++reads + Y;
+                private int reads;
+            }
+            public static object Run(Sample row, Sample[] rows) { {{body}} }
+            """);
+        var failure = await Assert.ThrowsExactlyAsync<OperationTransformationException>(async () => await converter.Convert());
+        Assert.Contains("Sample.X", failure.Message);
+        var location = failure.SourceLocation;
+        Assert.AreEqual(expectedSource, location.SourceTree!.GetText().ToString(location.SourceSpan));
+    }
+
+    [TestMethod]
+    public async Task Convert_CustomRecordPropertyInitializer_ReportsConstructionThatWouldLoseSideEffect()
+    {
+        var converter = CreateConverter("""
+            private static int count;
+            public sealed record Counted
+            {
+                public int Value { get => field * 2; } = ++count;
+            }
+            public static Counted Run() => new Counted();
+            """);
+        var failure = await Assert.ThrowsExactlyAsync<OperationTransformationException>(async () => await converter.Convert());
+        Assert.Contains("Counted.Value", failure.Message);
+        var location = failure.SourceLocation;
+        Assert.AreEqual("new Counted()", location.SourceTree!.GetText().ToString(location.SourceSpan));
+    }
+
+    [TestMethod]
+    [DataRow(false, DisplayName = "Implementation assembly")]
+    [DataRow(true, DisplayName = "Public reference assembly")]
+    public async Task Convert_MetadataRecordAccessors_DistinguishesCustomBodiesFromAutoProperties(bool referenceAssembly)
+    {
+        var library = CSharpCompilation.Create("OptionsLibrary",
+            [CSharpSyntaxTree.ParseText("""
+                public sealed record Options(int Id)
+                {
+                    public int Size { get; set => field = value * 2; }
+                    public int Count { get; init; }
+                }
+                """, TestMetadataReferences.PreviewParseOptions)], TestMetadataReferences.Net11,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = library.Emit(image, options: new EmitOptions(metadataOnly: referenceAssembly, includePrivateMembers: !referenceAssembly));
+        Assert.IsTrue(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        var reference = MetadataReference.CreateFromImage(image.ToArray());
+
+        var converter = CreateConverter("public static void Run(Options row) { row.Size = 3; }", reference);
+        var failure = await Assert.ThrowsExactlyAsync<OperationTransformationException>(async () => await converter.Convert());
+        Assert.Contains("Options.Size", failure.Message);
+        var location = failure.SourceLocation;
+        Assert.AreEqual("row.Size", location.SourceTree!.GetText().ToString(location.SourceSpan));
+
+        var control = CreateConverter("public static Options Run() => new Options(7) { Count = 3 };", reference);
+        var script = (await control.Convert())!.ToKnRECMAScript();
+        Assert.Contains("Id: 7", script);
+        Assert.Contains("Count: 3", script);
+    }
+
     [TestMethod]
     [DataRow("object? value", "value is Row", "value is Row", false, DisplayName = "Bare type test on nullable input")]
     [DataRow("object? value", "value is Row row", "Row row", false, DisplayName = "Declaration pattern on nullable input")]
@@ -85,7 +183,7 @@ public sealed class StructuralRecordBoundaryTests
         }
     }
 
-    private static AstConverter CreateConverter(string declaration)
+    private static AstConverter CreateConverter(string declaration, params MetadataReference[] references)
     {
         var tree = CSharpSyntaxTree.ParseText($$"""
             public static class Fixture
@@ -101,7 +199,7 @@ public sealed class StructuralRecordBoundaryTests
                 {{declaration}}
             }
             """, TestMetadataReferences.PreviewParseOptions, "structural-record.cs");
-        var compilation = CSharpCompilation.Create("StructuralRecord", [tree], TestMetadataReferences.Net11,
+        var compilation = CSharpCompilation.Create("StructuralRecord", [tree], TestMetadataReferences.Net11.AddRange(references),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
         var errors = compilation.GetDiagnostics().Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ToArray();
         Assert.IsEmpty(errors, string.Join(Environment.NewLine, errors.Select(error => error.ToString())));

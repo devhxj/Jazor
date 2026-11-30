@@ -314,6 +314,11 @@ public sealed partial class SemanticWalker : OperationVisitor<SenseArgument, Nod
         if (IsSupportedExternalMember(operation, symbol, hostType))
             return;
 
+        var property = symbol as IPropertySymbol ?? (symbol as IMethodSymbol)?.AssociatedSymbol as IPropertySymbol;
+        if (property is { IsStatic: false, IsIndexer: false, ContainingType.IsRecord: true })
+            HandleTransformationFailure<Node>(operation,
+                $"Structural record property '{property.ToDisplayString()}' cannot be lowered as a data field for {usage}. Use an auto-property, move the computation to a helper, or use a class for accessor behavior.");
+
         var unsupportedType = FindFirstUnsupportedExternalType(operation, hostType);
         if (unsupportedType is not null)
         {

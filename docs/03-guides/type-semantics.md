@@ -39,6 +39,8 @@ var options = new JsOptions("release");
 
 需要 Vue 深层响应式跟踪的数据仍可保留可写属性。这不扩展为任意 CLR 结构体复制或 record 构造协议。
 
+结构化 record 的位置属性和自动属性可以读写。带访问器方法体的属性（例如 `get => ++field` 或 `set => field = value * 2`）需要执行 C# 代码，编译器会在使用处报告该属性。对象初始化器、`with` 和位置解构同样遵循这条边界，即使赋值为 `null` 或解构到弃元。可以把派生值的计算移到接收 record 的辅助方法中；需要在每次读写时执行逻辑时，使用普通源码 class。
+
 结构化 record 没有用于类型判别的 JavaScript 构造器。`value is JsOptions`、`value is JsOptions options` 和需要运行时判别的 `value as JsOptions` 会收到诊断。给变量或参数声明 record 类型后，可用 `value is { Title: "release" }` 或 `value is JsOptions("release")` 匹配数据。对于装在 `object` 中的值，写上 `JsOptions` 类型前缀仍然需要运行时类型判别，即使对象恰好有同名属性。
 
 类型已知时，可以直接赋值，或用已知成员构造新的 record。需要在运行时区分不同类型的值时，使用普通源码 class。

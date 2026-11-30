@@ -26,6 +26,7 @@
 
 #### 问题修复
 
+- 结构化 record 的自定义属性访问器现在会在读写、初始化或解构处报告错误，避免静默跳过 `field` 的更新及其他副作用。by @codex
 - 把另一模块导出的静态字段作为 `ref` 或 `out` 实参时，编译器现在会在字段引用处报告只读绑定。可通过声明模块的属性 setter 或方法更新该字段。by @codex
 - 字段式事件委托使用按引用参数或返回值时，编译错误现在标出事件名称，区分参数修饰符，并解释处理程序之间的共享位置或引用返回要求。by @codex
 - 没有订阅者时，取值表达式 `Changed?.Invoke(...)` 现在返回 C# 的 `null`，并跳过实参求值。by @codex
@@ -55,6 +56,7 @@ Improvements
 
 Bug Fixes
 
+- Structural record reads, writes, initializers and deconstruction now diagnose custom property accessors that would skip backing-field updates or other side effects. by @codex
 - Passing a static field exported by another module as a `ref` or `out` argument now reports the read-only binding at the field reference. Use a setter or method on the declaring module to update the field. by @codex
 - Field-like events with by-reference delegate signatures now report the event name and identify the parameter modifier or the reference returned by the last handler. by @codex
 - A value-returning `Changed?.Invoke(...)` now yields C# `null` when the event has no subscribers and skips argument evaluation. by @codex

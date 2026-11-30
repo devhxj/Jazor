@@ -2,7 +2,6 @@ using Jazor.Npm;
 using System.Globalization;
 using System.Text;
 using Jolt.Syntax;
-using Jazor.Common;
 using Jazor.Compiler;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -271,7 +270,7 @@ internal sealed partial class Projection(JoltDocument document, string name, str
         for (var current = record; current is { IsRecord: true }; current = current.BaseType)
         foreach (var member in current.GetMembers())
         {
-            if (!StructuralRecordSupport.IsStructuralRecordMember(member) ||
+            if (!JoltTypeScriptType.IsRecordField(member) ||
                 Util.GetConfigOrSymbolName(member) != name)
                 continue;
             if (member.DeclaredAccessibility != Accessibility.Public)

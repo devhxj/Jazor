@@ -16,6 +16,10 @@ internal static class JoltTypeScriptType
 
     internal static string ReturnType(IMethodSymbol method) => ReturnType(method, new(SymbolEqualityComparer.Default));
 
+    internal static bool IsRecordField(ISymbol member) => StructuralRecordSupport.IsStructuralRecordMember(member) ||
+        member is IPropertySymbol { IsStatic: false, IsIndexer: false, SetMethod: not null } property &&
+        Util.IsECMAScriptRecordProxyMember(property);
+
     private static string Parameters(IMethodSymbol method, HashSet<ITypeSymbol> recordPath) =>
         string.Join(", ", method.Parameters.Select((parameter, index) =>
             $"arg{index}{(parameter.HasExplicitDefaultValue ? "?" : "")}: {Map(parameter.Type, recordPath)}"));
@@ -91,7 +95,7 @@ internal static class JoltTypeScriptType
         {
             foreach (var member in current.GetMembers())
             {
-                if (member.DeclaredAccessibility != Accessibility.Public || !StructuralRecordSupport.IsStructuralRecordMember(member))
+                if (member.DeclaredAccessibility != Accessibility.Public || !IsRecordField(member))
                     continue;
 
                 var name = Util.GetConfigOrSymbolName(member);

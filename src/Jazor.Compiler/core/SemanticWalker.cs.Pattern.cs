@@ -1929,6 +1929,8 @@ public partial class SemanticWalker
 		SenseArgument argument)
 	{
 		Identifier? deconstructResultId = null;
+		if (positionalType is { IsRecord: true } && operation.DeconstructSymbol is IMethodSymbol positionalMethod)
+			ValidateStructuralPositionalMembers(operation, positionalType, positionalMethod);
 		if (operation.DeconstructSymbol is IMethodSymbol deconstructMethod && !IsStructuralType(positionalType))
 		{
 			deconstructResultId = new Identifier(AllocateUniqueName(operation, argument, LoweringSite.DeconstructResult()));

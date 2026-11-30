@@ -6,6 +6,28 @@ namespace Jolt.Compiler.Test;
 public sealed class TypeScriptDeclarationTests
 {
     [TestMethod]
+    public async Task Compile_RecordProps_ExposeDataAndNamedHostSlots()
+    {
+        const string source = """
+            <div />
+            @code {
+                public sealed record Options(int Id)
+                {
+                    public int Next { get => ++field; }
+                }
+                [Parameter] public Options? Data { get; set; }
+                [Parameter] public ECMAScript.Vue.VueScopedSlots<string>? SlotsBag { get; set; }
+            }
+            """;
+        var result = await JoltProjectCompiler.CompileAsync([new("RecordProps.jazor", source)]);
+        Assert.IsEmpty(result.Diagnostics, string.Join(Environment.NewLine, result.Diagnostics));
+        var declaration = result.Modules.Single().TypeScriptDeclaration;
+        Assert.Contains("\"Id\": number", declaration);
+        Assert.DoesNotContain("\"Next\"", declaration);
+        Assert.Contains("\"default\"?:", declaration);
+    }
+
+    [TestMethod]
     [DataRow("<slot />")]
     [DataRow("<slot caption=\"hello\" selected />")]
     [DataRow("<slot value=\"@Value\" />")]

@@ -1,4 +1,5 @@
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace Jazor.Common;
@@ -44,10 +45,25 @@ public static class StructuralRecordSupport
 			attribute.AttributeClass?.ToDisplayString() == FixedBooleanAttribute))
 			return true;
 
-		if (!IsSourceDeclaredProperty(property) &&
-			IsMetadataStructuralSettableProperty(property))
+		// A field-backed accessor can execute arbitrary C# even though Roslyn gives
+		// it the same backing field as an auto-property (including on a partial record).
+		if (IsSourceDeclaredProperty(property))
 		{
-			return true;
+			var implementation = property.PartialImplementationPart ?? property;
+			if (implementation.DeclaringSyntaxReferences.Any(reference =>
+				reference.GetSyntax() is PropertyDeclarationSyntax declaration &&
+				(declaration.ExpressionBody is not null || declaration.AccessorList?.Accessors.Any(
+					accessor => accessor.Body is not null || accessor.ExpressionBody is not null) == true)))
+				return false;
+		}
+		else
+		{
+			// Reference assemblies omit private storage. Auto-accessors retain their
+			// CompilerGenerated attribute, including when only the setter is an init accessor.
+			if (!IsGeneratedOrAbsent(property.GetMethod) || !IsGeneratedOrAbsent(property.SetMethod))
+				return false;
+			if (property.SetMethod is { IsExtern: false })
+				return true;
 		}
 
 		foreach (var member in containingType.GetMembers())
@@ -65,13 +81,9 @@ public static class StructuralRecordSupport
 	private static bool IsSourceDeclaredProperty(IPropertySymbol property)
 		=> property.Locations.Any(static location => location.IsInSource);
 
-	private static bool IsMetadataStructuralSettableProperty(IPropertySymbol property)
-	{
-		var setMethod = property.SetMethod;
-		return setMethod is not null &&
-			   !setMethod.IsExtern &&
-			   property.Parameters.Length == 0;
-	}
+	private static bool IsGeneratedOrAbsent(IMethodSymbol? accessor)
+		=> accessor is null || accessor.GetAttributes().Any(attribute =>
+			attribute.AttributeClass?.ToDisplayString() == "System.Runtime.CompilerServices.CompilerGeneratedAttribute");
 
 	private static bool IsBackingFieldForProperty(IFieldSymbol field, IPropertySymbol property)
 	{

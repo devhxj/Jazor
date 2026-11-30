@@ -756,6 +756,7 @@ public partial class SemanticWalker
 					 ShouldLowerStructurally(recordType) &&
 					 bindingInfo?.Method is { IsExtensionMethod: false } structuralDeconstructMethod)
 			{
+				ValidateStructuralPositionalMembers(target, recordType, structuralDeconstructMethod);
 				var isDeclarationExpressionTarget = target is IDeclarationExpressionOperation;
 				var tupleResult = isDeclarationExpressionTarget
 					? (ITupleOperation)((IDeclarationExpressionOperation)target).Expression

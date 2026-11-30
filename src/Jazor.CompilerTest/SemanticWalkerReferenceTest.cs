@@ -4658,8 +4658,7 @@ public sealed class SemanticWalkerReferenceTest
 			_ = walker.Visit(block, new());
 		});
 
-		StringAssert.Contains(exception.Message, "External member");
-		StringAssert.Contains(exception.Message, "PersonProps.UpperName");
+		StringAssert.Contains(exception.Message, "Structural record property 'PersonProps.UpperName'");
 	}
 
 	[TestMethod]
