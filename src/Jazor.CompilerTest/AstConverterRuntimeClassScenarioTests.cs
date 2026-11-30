@@ -3122,6 +3122,149 @@ public sealed class AstConverterRuntimeClassScenarioTests
     }
 
     [TestMethod]
+    public async Task ConvertModule_AsyncSourceForEach_RejectsOptionalCancellationTokenAtLoop()
+    {
+        var fixture = CompileModule("""
+            using System.Threading;
+            using System.Threading.Tasks;
+            public static class TestModule
+            {
+                public async static Task Run() { await foreach (var item in new Cursor()) { } }
+                public sealed class Cursor
+                {
+                    public Cursor GetAsyncEnumerator(CancellationToken token = default) => this;
+                    public int Current => 1;
+                    public Task<bool> MoveNextAsync() => Task.FromResult(false);
+                }
+            }
+            """, "ast-converter.async-source-foreach-token");
+        var failure = await Assert.ThrowsExactlyAsync<OperationTransformationException>(
+            new AstConverter(fixture.Module, fixture.SemanticModel).Convert);
+        Assert.Contains("parameterless instance members", failure.Message);
+        Assert.Contains("await foreach (var item in new Cursor())",
+            fixture.SemanticModel.SyntaxTree.GetText().ToString(failure.SourceLocation.SourceSpan));
+    }
+
+    [TestMethod]
+    public async Task ConvertModule_AsyncSourceForEach_MatchesClrCursorAndDisposalOrder()
+    {
+        var fixture = CompileModule("""
+            using System;
+            using System.Threading.Tasks;
+            public static class TestModule
+            {
+                private static string trace = "";
+                private static int mode;
+                public sealed class Source
+                {
+                    public Cursor GetAsyncEnumerator()
+                    {
+                        trace += "G";
+                        if (mode == 4) throw new Exception();
+                        return new Cursor();
+                    }
+                }
+                public sealed class Cursor : IAsyncDisposable
+                {
+                    private int index;
+                    public int Current
+                    {
+                        get { trace += "C"; if (mode == 6) throw new Exception(); return index; }
+                    }
+                    public Task<bool> MoveNextAsync()
+                    {
+                        trace += "M";
+                        if (mode == 5) throw new Exception();
+                        return Task.FromResult(++index <= 2);
+                    }
+                    async ValueTask IAsyncDisposable.DisposeAsync()
+                    {
+                        trace += "D";
+                        await Task.CompletedTask;
+                        trace += "F";
+                    }
+                }
+                public sealed class Bare
+                {
+                    private bool started;
+                    public Bare GetAsyncEnumerator() => this;
+                    public bool Current => true;
+                    public async ValueTask<bool> MoveNextAsync()
+                    {
+                        await Task.CompletedTask;
+                        trace += "V";
+                        var next = !started;
+                        started = true;
+                        return next;
+                    }
+                }
+                public static async Task<string> Run(int selection)
+                {
+                    trace = "";
+                    mode = selection;
+                    try
+                    {
+                        if (mode == 7)
+                        {
+                            await foreach (var item in new Bare()) if (item) trace += "N";
+                        }
+                        else
+                        {
+                            await foreach (var item in new Source())
+                            {
+                                trace += "B" + item;
+                                if (mode == 1) break;
+                                if (mode == 2) return trace + "R";
+                                if (mode == 3) throw new Exception();
+                            }
+                        }
+                    }
+                    catch { trace += "X"; }
+                    return trace + "Z";
+                }
+            }
+            """, "ast-converter.async-source-foreach");
+        using var image = new MemoryStream();
+        var emit = fixture.SemanticModel.Compilation.Emit(image);
+        Assert.IsTrue(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics));
+        image.Position = 0;
+        var loadContext = new System.Runtime.Loader.AssemblyLoadContext(null, isCollectible: true);
+        var expected = new List<string>();
+        try
+        {
+            var method = loadContext.LoadFromStream(image).GetType("TestModule")!.GetMethod("Run")!;
+            for (var mode = 0; mode < 8; mode++)
+                expected.Add(await (Task<string>)method.Invoke(null, [mode])!);
+        }
+        finally
+        {
+            loadContext.Unload();
+        }
+
+        var module = await new AstConverter(fixture.Module, fixture.SemanticModel).Convert();
+        var root = Path.Combine(RepositoryTemp.Root, "jazor-async-source-foreach-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(root, "module.mjs"), module!.ToKnRECMAScript());
+            var test = Path.Combine(root, "module.test.mjs");
+            await File.WriteAllTextAsync(test, """
+                import assert from "node:assert/strict";
+                import { Run } from "./module.mjs";
+                globalThis.__jazorTest("async cursor ordering", async () => {
+                """ + string.Join(Environment.NewLine, expected.Select((value, index) =>
+                    FormattableString.Invariant($"assert.equal(await Run({index}), {System.Text.Json.JsonSerializer.Serialize(value)});")))
+                + "\n});");
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await NodeModuleRunner.RunAsync(root, test, cancellationToken: timeout.Token);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
     public async Task ConvertModule_SourceForEach_MatchesClrCursorAndDisposalOrder()
     {
         const string scenario = "source-foreach";

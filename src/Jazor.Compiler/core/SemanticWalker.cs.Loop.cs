@@ -67,8 +67,7 @@ public partial class SemanticWalker
 	{
 		var model = operation.SemanticModel!;
 		var info = model.GetForEachStatementInfo((CommonForEachStatementSyntax)operation.Syntax);
-		if (operation.IsAsynchronous ||
-			info.GetEnumeratorMethod is not { Parameters.Length: 0, IsStatic: false } getEnumerator ||
+		if (info.GetEnumeratorMethod is not { Parameters.Length: 0, IsStatic: false } getEnumerator ||
 			getEnumerator.ReturnType is not INamedTypeSymbol { TypeKind: TypeKind.Class, IsRecord: false } cursorType ||
 			info.MoveNextMethod is not { Parameters.Length: 0 } moveNext ||
 			info.CurrentProperty is not { ReturnsByRef: false, ReturnsByRefReadonly: false } current ||
@@ -76,7 +75,20 @@ public partial class SemanticWalker
 			!info.CurrentConversion.IsIdentity ||
 			!(info.ElementConversion.IsIdentity || info.ElementConversion is { IsImplicit: true, IsReference: true }))
 			return HandleTransformationFailure<Statement>(operation,
-				"Source enumerator patterns require synchronous GetEnumerator/MoveNext/Current on emitted classes, with by-value Current and an identity or implicit reference element conversion.");
+				"Source enumerator patterns require parameterless instance members on emitted classes, with by-value Current and an identity or implicit reference element conversion.");
+
+		var asynchronous = operation.IsAsynchronous;
+		var disposeMethod = info.DisposeMethod;
+		var usesAsyncDisposeSlot = disposeMethod is not null &&
+			SymbolEqualityComparer.Default.Equals(disposeMethod.ContainingType,
+				model.Compilation.GetTypeByMetadataName("System.IAsyncDisposable"));
+		if (asynchronous &&
+			(!IsPromiseCursorResult(moveNext.ReturnType, model.Compilation, returnsBoolean: true) ||
+			 (disposeMethod is null ? !cursorType.IsSealed :
+				!IsPromiseCursorResult(disposeMethod.ReturnType, model.Compilation, returnsBoolean: false) ||
+				!usesAsyncDisposeSlot && !IsSourceCursorMember(disposeMethod))))
+			return HandleTransformationFailure<Statement>(operation,
+				"Async source enumerator patterns require Task<bool> or ValueTask<bool> for MoveNextAsync, and a bound Task or ValueTask DisposeAsync or a sealed cursor with no cleanup.");
 
 		var collection = Translate<Expression>(UnwrapImplicitConversions(operation.Collection), argument);
 		var cursor = new Identifier(AllocateUniqueName(operation, argument, LoweringSite.UsingResourceTemp("enumerator")));
@@ -91,22 +103,45 @@ public partial class SemanticWalker
 			operation.LoopControlVariable);
 		var bind = WithOrigin(new VariableDeclaration(binding.Kind,
 			NodeList.From(new VariableDeclarator(binding.Declarations[0].Id, read))), operation.LoopControlVariable);
-		var loop = LabelDispatchTarget(operation, new WhileStatement(Call(moveNext, cursor),
+		var advance = Call(moveNext, cursor);
+		var loop = LabelDispatchTarget(operation, new WhileStatement(asynchronous ? new AwaitExpression(advance) : advance,
 			new NestedBlockStatement(NodeList.From<Statement>(bind, body))));
 
-		if (cursorType.IsSealed &&
+		if (asynchronous ? disposeMethod is null : cursorType.IsSealed &&
 			!cursorType.AllInterfaces.Any(static type => type.SpecialType == SpecialType.System_IDisposable))
 			return new NestedBlockStatement(NodeList.From<Statement>(acquire, loop));
 
-		// For a nonsealed class the runtime subtype can implement IDisposable even when the
-		// static enumerator type does not. Source classes expose the same slot used by using.
-		var dispose = new MemberExpression(cursor, new Identifier(Util.DisposeSlot), computed: false, optional: true);
-		var cleanup = new NonSpecialExpressionStatement(new ChainExpression(
-			new CallExpression(dispose, NodeList.Empty<Expression>(), optional: true)));
+		Statement cleanup;
+		if (asynchronous)
+		{
+			var disposeCall = usesAsyncDisposeSlot
+				? new CallExpression(new MemberExpression(cursor, new Identifier(Util.AsyncDisposeSlot), false, false),
+					NodeList.Empty<Expression>(), optional: false)
+				: Call(disposeMethod!, cursor);
+			// Null cursors skip disposal without introducing an extra await suspension.
+			cleanup = new IfStatement(new NonLogicalBinaryExpression(Operator.Inequality, cursor, Null),
+				new NonSpecialExpressionStatement(new AwaitExpression(disposeCall)), null);
+		}
+		else
+		{
+			// For a nonsealed class the runtime subtype can implement IDisposable even when the
+			// static enumerator type does not. Source classes expose the same slot used by using.
+			var dispose = new MemberExpression(cursor, new Identifier(Util.DisposeSlot), computed: false, optional: true);
+			cleanup = new NonSpecialExpressionStatement(new ChainExpression(
+				new CallExpression(dispose, NodeList.Empty<Expression>(), optional: true)));
+		}
 		return new NestedBlockStatement(NodeList.From<Statement>(acquire, new TryStatement(
 			new NestedBlockStatement(NodeList.From(loop)), handler: null,
 			finalizer: new NestedBlockStatement(NodeList.From<Statement>(cleanup)))));
 	}
+
+	private static bool IsPromiseCursorResult(ITypeSymbol result, Compilation compilation, bool returnsBoolean)
+		=> result is INamedTypeSymbol named &&
+			(!returnsBoolean || (named.TypeArguments.Length == 1 && named.TypeArguments[0].SpecialType == SpecialType.System_Boolean)) &&
+			(SymbolEqualityComparer.Default.Equals(named.OriginalDefinition, compilation.GetTypeByMetadataName(
+				returnsBoolean ? "System.Threading.Tasks.Task`1" : "System.Threading.Tasks.Task")) ||
+			 SymbolEqualityComparer.Default.Equals(named.OriginalDefinition, compilation.GetTypeByMetadataName(
+				returnsBoolean ? "System.Threading.Tasks.ValueTask`1" : "System.Threading.Tasks.ValueTask")));
 
 	private bool IsSourceCursorMember(ISymbol member)
 		=> member.ContainingType is { TypeKind: TypeKind.Class, IsRecord: false } owner &&

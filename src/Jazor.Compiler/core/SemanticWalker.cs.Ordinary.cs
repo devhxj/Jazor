@@ -326,6 +326,7 @@ public partial class SemanticWalker
 	private static bool ContainsAwaitOperation(IOperation operation)
 		=> OperationTree.ContainsOperation(operation, static op =>
 				op.Kind == OperationKind.Await ||
+				op is IForEachLoopOperation { IsAsynchronous: true } ||
 				op is IUsingOperation { IsAsynchronous: true } ||
 				op is IUsingDeclarationOperation { IsAsynchronous: true });
 
