@@ -874,7 +874,9 @@ public partial class SemanticWalker
 		var operand = Translate<Expression>(operation.Operand, argument);
 		if (operation.OperatorMethod is not null)
 		{
-			var mapped = TryBuildBoundOperatorCall(operation.OperatorMethod, operation, argument, [operand]);
+			var mapped = operation.IsLifted
+				? TryBuildLiftedOperatorCall(operation.OperatorMethod, operation, argument, [operand])
+				: TryBuildBoundOperatorCall(operation.OperatorMethod, operation, argument, [operand]);
 			if (mapped is not null)
 				return mapped;
 
@@ -953,7 +955,9 @@ public partial class SemanticWalker
 				HasEmittedSourceOperator(operation.OperatorMethod))
 				return BuildSourceConditionalOperator(operation, argument, left, right);
 
-			var mapped = TryBuildBoundOperatorCall(operation.OperatorMethod, operation, argument, [left, right]);
+			var mapped = operation.IsLifted
+				? TryBuildLiftedOperatorCall(operation.OperatorMethod, operation, argument, [left, right])
+				: TryBuildBoundOperatorCall(operation.OperatorMethod, operation, argument, [left, right]);
 			if (mapped is not null)
 				return mapped;
 

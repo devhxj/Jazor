@@ -1,3 +1,5 @@
+using Acornima;
+
 namespace Jazor.CompilerTest;
 
 public sealed partial class SyntaxAuditRegressionTests
@@ -226,4 +228,42 @@ public sealed partial class SyntaxAuditRegressionTests
                 }
             }
             """, null, Expected: "\"0t1t2f0f3&1t0t4|\""));
+
+    [TestMethod]
+    public async Task LiftedMappedOperators_GuardUnaryAndBinaryImportsWithNullableBranches()
+    {
+        var script = await Compile("""
+            using System;
+            public static class M
+            {
+                public static TimeSpan? Negate(TimeSpan? value) => -value;
+                public static TimeSpan? Run(TimeSpan? a, TimeSpan? b) => a + b;
+                public static bool Equal(TimeSpan? a, TimeSpan? b) => a == b;
+                public static bool Less(TimeSpan? a, TimeSpan? b) => a < b;
+            }
+            """);
+
+        _ = new Parser().ParseModule(script);
+        Assert.Contains("./clr/System/TimeSpanModule.js", script);
+        Assert.Contains("=== null ?", script);
+        Assert.Contains("? null :", script);
+        Assert.Contains("? false :", script);
+        Assert.Contains("_e8e884a7b14ce4b4", script);
+    }
+
+    [TestMethod]
+    [DataRow("-value")]
+    [DataRow("value + value")]
+    public Task LiftedSourceValueTypeOperators_ReportUnsupportedCarrierAtExpression(string expression)
+        => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(60, $$"""
+            public static class M
+            {
+                public static Number? Run(Number? value) => {{expression}};
+            }
+            public readonly struct Number
+            {
+                public static Number operator -(Number value) => value;
+                public static Number operator +(Number left, Number right) => left;
+            }
+            """, "requires an explicit whitelist/ECMAScript mapping"));
 }

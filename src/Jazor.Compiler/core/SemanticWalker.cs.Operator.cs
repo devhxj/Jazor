@@ -1,6 +1,6 @@
 using Acornima;
-using System.Collections.Generic;
 using Acornima.Ast;
+using System.Collections.Generic;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Operations;
@@ -19,7 +19,7 @@ public partial class SemanticWalker
             return mapped;
 
         // Source syntax alone does not guarantee that the class will have a runtime artifact.
-        if (!HasEmittedSourceOperator(method) || !TryGetCurrentModuleDeclaredName(method.ContainingType, out var name))
+        if (!Util.IsSourceRuntimeOperator(method) || !TryGetCurrentModuleDeclaredName(method.ContainingType, out var name))
             return null;
 
         var callee = new MemberExpression(new Identifier(name),
@@ -29,6 +29,47 @@ public partial class SemanticWalker
 
     private bool HasEmittedSourceOperator(IMethodSymbol method)
         => Util.IsSourceRuntimeOperator(method) && TryGetCurrentModuleDeclaredName(method.ContainingType, out _);
+
+    private Expression? TryBuildLiftedOperatorCall(
+        IMethodSymbol method,
+        IOperation operation,
+        SenseArgument argument,
+        List<Expression> operands)
+    {
+        // Cache both operands before the null test: lifting skips the operator body,
+        // but each operand still evaluates exactly once even when the left is null.
+        var slots = operands.Select((_, index) => (Expression)AllocatePropertyMutationTemp(operation, argument, $"lifted{index}")).ToList();
+        var call = TryBuildBoundOperatorCall(method, operation, argument, slots);
+        if (call is null)
+            return null;
+
+        var sequence = new List<Expression>();
+        for (var index = 0; index < slots.Count; index++)
+        {
+            argument.AddVarDeclarator(new VariableDeclarator(slots[index], null), _recursionDepth);
+            sequence.Add(new AssignmentExpression(Operator.Assignment, slots[index], operands[index]));
+        }
+
+        var leftMissing = new NonLogicalBinaryExpression(Operator.StrictEquality, slots[0], Null);
+        Expression missing = leftMissing;
+        Expression missingResult = Null;
+        if (operation is IBinaryOperation binary)
+        {
+            var rightMissing = new NonLogicalBinaryExpression(Operator.StrictEquality, slots[1], Null);
+            missing = new LogicalExpression(Operator.LogicalOr, leftMissing, rightMissing);
+            missingResult = binary.OperatorKind switch
+            {
+                BinaryOperatorKind.Equals => new NonLogicalBinaryExpression(Operator.StrictEquality, slots[0], slots[1]),
+                BinaryOperatorKind.NotEquals => new NonLogicalBinaryExpression(Operator.StrictInequality, slots[0], slots[1]),
+                BinaryOperatorKind.LessThan or BinaryOperatorKind.LessThanOrEqual or
+                    BinaryOperatorKind.GreaterThan or BinaryOperatorKind.GreaterThanOrEqual => new BooleanLiteral(false, "false"),
+                _ => Null
+            };
+        }
+
+        sequence.Add(new ConditionalExpression(missing, missingResult, call));
+        return new SequenceExpression(NodeList.From(sequence));
+    }
 
     private Expression BuildSourceConditionalOperator(
         IBinaryOperation operation,
