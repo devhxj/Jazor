@@ -13,6 +13,51 @@ namespace Jazor.ComplierTest;
 public sealed class AstConverterReachableBranchClosureTests
 {
     [TestMethod]
+    public async Task Convert_ImportedGeneratedBase_UsesCatalogBindingAndBoundConstructorSelector()
+    {
+        var fixture = CompileModule(
+            """
+            using ECMAScript;
+
+            [ECMAScriptModule("foundation")]
+            public static class Foundation
+            {
+                [ECMAScriptName("RuntimeBase")]
+                public class Parent
+                {
+                    public Parent(int value) { }
+                    public Parent(string value) { }
+                    public virtual int Read() => 1;
+                }
+            }
+
+            [ECMAScriptModule("consumer")]
+            public static class TestModule
+            {
+                public class Child : Foundation.Parent
+                {
+                    public Child() : base(4) { }
+                    public override int Read() => base.Read() + 1;
+                }
+            }
+            """);
+        var converter = new AstConverter(fixture.Module, fixture.SemanticModel);
+
+        var module = await converter.Convert();
+
+        Assert.IsNotNull(module);
+        var declaration = module.Body.OfType<ImportDeclaration>().Single();
+        var specifier = declaration.Specifiers.OfType<ImportSpecifier>().Single();
+        Assert.AreEqual("RuntimeBase", ((Identifier)specifier.Imported).Name);
+        CollectionAssert.Contains(converter.ModuleCatalogImportPaths.ToArray(), "foundation.js");
+        var script = module.ToKnRECMAScript();
+        StringAssert.Contains(script, $"extends {specifier.Local.Name}", StringComparison.Ordinal);
+        StringAssert.Contains(script, "super.", StringComparison.Ordinal);
+        StringAssert.Contains(script, "super(\"$ctor_", StringComparison.Ordinal);
+        _ = new Parser().ParseModule(script);
+    }
+
+    [TestMethod]
     public async Task Convert_NonBindingExportNames_UseSourceBindingsAndPreserveConfiguredExports()
     {
         var fixture = CompileModule(

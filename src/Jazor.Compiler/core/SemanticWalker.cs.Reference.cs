@@ -249,6 +249,17 @@ public partial class SemanticWalker
 					Util.IsExternalECMAScriptImport(symbol));
 	}
 
+	internal bool HasGeneratedBaseBinding(INamedTypeSymbol type)
+		=> type.ContainingType is { IsStatic: true } module &&
+		   type.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal &&
+		   Util.IsECMAScriptModuleType(module) &&
+		   !Util.IsExternalECMAScriptImport(module) &&
+		   !string.IsNullOrEmpty(GetModuleImportPath(module)) &&
+		   UsesModuleCatalogImport(type);
+
+	internal Expression BuildGeneratedBaseReference(INamedTypeSymbol type, SenseArgument context)
+		=> BindResolvedModuleImport(context, type, GetModuleImportPath(type.ContainingType)!, Util.GetConfigOrSymbolName(type));
+
 	private static bool ShouldFlattenRuntimeNestedType(ITypeSymbol symbol)
 	{
 		if (symbol is not INamedTypeSymbol namedType || namedType.ContainingType is null)

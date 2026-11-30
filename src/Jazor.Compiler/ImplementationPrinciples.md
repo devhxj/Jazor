@@ -429,7 +429,7 @@ JavaScript 原生支持 `class extends`、`super(...)` 和 prototype dispatch。
 
 当前已经落地、并应视为正式路线一部分的子集是：
 
-- 同一模块成员类之间的单继承；
+- 同一模块成员类之间的单继承，以及从已生成模块目录中直接导出的成员类继承；
 - declaration emission 必须先基类、后派生类，即使源码书写顺序相反；
 - `extends`；
 - `: base(args)` -> `super(...)`。具名实参和主构造函数的基类实参复用普通构造调用的 Roslyn 绑定。实参按书写顺序求值，按形参位置传递，主构造函数的参数在 `super` 前从参数槽读取。
@@ -443,7 +443,7 @@ JavaScript 原生支持 `class extends`、`super(...)` 和 prototype dispatch。
 当前必须继续显式拒绝的路径是：
 
 - `this(...)` 构造函数链，诊断定位到源码中的初始化器；
-- 外部基类；
+- 缺少生成模块目录绑定、构造选择协议的外部基类；
 - 基类构造函数初始化器中的 `ref/out` 回写，诊断定位到具体实参；
 - 任何仍依赖 CLR 运行时身份或 metadata shape 的继承相关语义。
 

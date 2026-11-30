@@ -201,7 +201,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         {
             if (!emitted.Add(type)) return;
             var baseType = GetSupportedRuntimeClassBaseType(type);
-            if (baseType is not null) Append(baseType);
+            if (baseType is not null && ModuleDeclaredNames.ContainsKey(baseType.OriginalDefinition)) Append(baseType.OriginalDefinition);
             var declaration = ConvertMemberClass(type, baseType, cancellationToken);
             members.Add(new ExportNamedDeclaration(declaration, NodeList.From<ExportSpecifier>([]), null, NodeList.From<ImportAttribute>([])));
         }
@@ -244,8 +244,8 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             var baseType = GetSupportedRuntimeClassBaseType(type);
             if (baseType is not null && _moduleNamePlan.SourceTypes.Contains(baseType, SymbolEqualityComparer.Default))
                 AppendSourceClass(baseType);
-            else if (baseType is not null)
-                AppendModuleClass(members, baseType, emittedMemberClasses, cancellationToken);
+            else if (baseType is not null && ModuleDeclaredNames.ContainsKey(baseType.OriginalDefinition))
+                AppendModuleClass(members, baseType.OriginalDefinition, emittedMemberClasses, cancellationToken);
             members.Add(ConvertMemberClass(type, baseType, cancellationToken));
         }
         // Nested classes are separate lexical bindings. Emit them before ordinary module
@@ -323,7 +323,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             return;
 
         var baseType = GetSupportedMemberBaseType(symbol);
-        if (baseType is not null)
+        if (baseType is not null && ModuleDeclaredNames.ContainsKey(baseType.OriginalDefinition))
             AppendModuleClass(members, baseType.OriginalDefinition, emittedMemberClasses, cancellationToken);
 
         members.AddRange(ConvertModuleClass(symbol, baseType, cancellationToken));
@@ -1764,16 +1764,21 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         var className = ModuleDeclaredNames.ContainsKey(symbol.OriginalDefinition)
             ? GetModuleDeclaredName(symbol)
             : Util.GetConfigOrSymbolName(symbol);
-        var superClassName =
-            baseType is not null &&
-            ModuleDeclaredNames.ContainsKey(baseType.OriginalDefinition)
-                ? GetModuleDeclaredName(baseType)
-                : baseType is null
-                    ? null
-                    : Util.GetConfigOrSymbolName(baseType);
+        Expression? superClass = null;
+        if (baseType is not null)
+        {
+            if (ModuleDeclaredNames.ContainsKey(baseType.OriginalDefinition))
+                superClass = new Identifier(GetModuleDeclaredName(baseType));
+            else
+            {
+                var context = CreateImportAwareArgument(Sense.Any);
+                superClass = CreateSemanticWalker(cancellationToken).BuildGeneratedBaseReference(baseType, context);
+                MergeImports(context);
+            }
+        }
         var declaration = new ClassDeclaration(
             id: new Identifier(className),
-            superClass: superClassName is null ? null : new Identifier(superClassName),
+            superClass: superClass,
             body: new ClassBody(NodeList.From(nodes)),
             decorators: NodeList.Empty<Decorator>()
         );
@@ -2428,7 +2433,8 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             baseType.SpecialType == SpecialType.System_Object)
             return null;
 
-        if (ModuleDeclaredNames.ContainsKey(baseType.OriginalDefinition))
+        if (ModuleDeclaredNames.ContainsKey(baseType.OriginalDefinition) ||
+            CreateSemanticWalker(CancellationToken.None).HasGeneratedBaseBinding(baseType))
             return baseType;
 
         var authoredBase = symbol.DeclaringSyntaxReferences
