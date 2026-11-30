@@ -1360,10 +1360,12 @@ public partial class Analyzer : DiagnosticAnalyzer
 			return true;
 		}
 
-		if (!EventLowering.IsSupportedFieldLikeInstanceEvent(eventSymbol, out _))
+		if (!EventLowering.IsSupportedFieldLikeEvent(eventSymbol, out _))
 			return false;
 
 		var runtimeType = eventSymbol.ContainingType;
+		if (runtimeType.IsStatic && runtimeType.ContainingType is null)
+			return HasECMAScriptAttribute(runtimeType);
 		return runtimeType.ContainingType is INamedTypeSymbol moduleType &&
 			moduleType.ContainingType is null &&
 			HasECMAScriptAttribute(moduleType);

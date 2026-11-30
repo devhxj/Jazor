@@ -3,12 +3,13 @@
 // 将事件订阅/取消映射到明确的 JavaScript runtime seam，避免把 CLR event identity 误当作原生 JS 能力。
 using Jazor.Common;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace Jazor.Compiler;
 
 /// <summary>
-/// Defines the compiler-owned runtime protocol for field-like member-class events.
+/// Defines the compiler-owned runtime protocol for field-like events.
 /// </summary>
 /// <remarks>
 /// C# events are multicast delegates rather than ordinary writable properties. The generated
@@ -57,17 +58,11 @@ internal static class EventLowering
         return operation is IEventReferenceOperation;
     }
 
-    public static bool IsSupportedFieldLikeInstanceEvent(IEventSymbol eventSymbol, out string reason)
+    public static bool IsSupportedFieldLikeEvent(IEventSymbol eventSymbol, out string reason)
     {
         if (eventSymbol.ContainingType.TypeKind != TypeKind.Class || eventSymbol.ContainingType.IsRecord)
         {
             reason = "event storage is only supported on non-record runtime member classes.";
-            return false;
-        }
-
-        if (eventSymbol.IsStatic)
-        {
-            reason = "static events are not supported by the member-class event protocol.";
             return false;
         }
 
@@ -91,6 +86,13 @@ internal static class EventLowering
         if (!eventSymbol.AddMethod!.IsImplicitlyDeclared)
         {
             reason = "custom event accessors are not supported by the field-like event protocol.";
+            return false;
+        }
+
+        if (eventSymbol.DeclaringSyntaxReferences.Any(static reference =>
+                reference.GetSyntax() is VariableDeclaratorSyntax { Initializer: not null }))
+        {
+            reason = "field-like event initializers require delegate initialization in CLR declaration order.";
             return false;
         }
 
@@ -124,7 +126,7 @@ internal static class EventLowering
 
     public static IMethodSymbol GetInvokeMethod(IEventSymbol eventSymbol)
     {
-        if (!IsSupportedFieldLikeInstanceEvent(eventSymbol, out var reason))
+        if (!IsSupportedFieldLikeEvent(eventSymbol, out var reason))
         {
             throw new SymbolTransformationException(eventSymbol.Kind,
                 $"Jazor member class event '{eventSymbol.Name}' cannot lower: {reason}",

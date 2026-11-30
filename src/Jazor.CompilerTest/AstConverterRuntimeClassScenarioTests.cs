@@ -4018,19 +4018,10 @@ public sealed class AstConverterRuntimeClassScenarioTests
     }
 
     [TestMethod]
-    public void EventLowering_RejectsStaticAbstractCustomAndWritableDelegateSignatures()
+    public void EventLowering_RejectsAbstractCustomAndWritableDelegateSignatures()
     {
         var cases = new[]
         {
-            (
-                Id: "event-lowering.static",
-                Source: """
-                    using System;
-                    public static class TestModule { public sealed class Widget { public static event Action? Changed; } }
-                    """,
-                TypeName: "Widget",
-                EventName: "Changed",
-                Fragment: "static events"),
             (
                 Id: "event-lowering.abstract",
                 Source: """
@@ -4085,7 +4076,7 @@ public sealed class AstConverterRuntimeClassScenarioTests
             var @event = type.GetMembers(testCase.EventName).OfType<IEventSymbol>().Single();
             var converter = new AstConverter(fixture.Module, fixture.SemanticModel);
 
-            Assert.IsFalse(EventLowering.IsSupportedFieldLikeInstanceEvent(@event, out var reason), testCase.Id);
+            Assert.IsFalse(EventLowering.IsSupportedFieldLikeEvent(@event, out var reason), testCase.Id);
             StringAssert.Contains(reason, testCase.Fragment, StringComparison.Ordinal, testCase.Id);
             var exception = Assert.ThrowsExactly<SymbolTransformationException>(
                 () => converter.ConvertRuntimeClass(type),
@@ -4112,7 +4103,7 @@ public sealed class AstConverterRuntimeClassScenarioTests
         var type = fixture.GetType("ValueEmitter");
         var @event = type.GetMembers("Changed").OfType<IEventSymbol>().Single();
 
-        Assert.IsFalse(EventLowering.IsSupportedFieldLikeInstanceEvent(@event, out var reason), scenarioId);
+        Assert.IsFalse(EventLowering.IsSupportedFieldLikeEvent(@event, out var reason), scenarioId);
         StringAssert.Contains(reason, "runtime member classes", StringComparison.Ordinal, scenarioId);
     }
 

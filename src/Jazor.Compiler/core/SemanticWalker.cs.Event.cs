@@ -38,10 +38,11 @@ public sealed partial class SemanticWalker
         if (!TryValidateEventProtocol(operation, operation.Event, out var failure))
             return HandleTransformationFailure<Node>(operation, failure);
 
-        var instance = Translate<Expression>(operation.Instance!, argument);
+        var name = EventLowering.GetSnapshotMethodName(operation.Event);
+        var accessor = BuildEventAccessor(operation, name, argument);
 
         return WithOriginIfMissing(
-            CreateEventProtocolCall(instance, EventLowering.GetSnapshotMethodName(operation.Event)),
+            CreateEventProtocolCall(accessor),
             operation);
     }
 
@@ -57,8 +58,6 @@ public sealed partial class SemanticWalker
         if (!TryValidateEventProtocol(operation, eventReference.Event, out var failure))
             return HandleTransformationFailure<Node>(operation, failure);
 
-        var eventReceiver = Translate<Expression>(eventReference.Instance!, argument);
-
         var handler = BuildEventHandlerBinding(operation.HandlerValue, argument);
         var helperName = operation.Adds
             ? EventLowering.GetAddMethodName(eventReference.Event)
@@ -67,24 +66,26 @@ public sealed partial class SemanticWalker
         // C# evaluates the event receiver before the handler expression and only dispatches the
         // accessor after both succeed. Nested IIFEs preserve that order and avoid duplicate reads
         // of a side-effecting method-group receiver without constructing JavaScript source text.
-        var lowered = JavaScriptAstFactory.CreateSingleEvaluationArrowInvocation(
-            [("$eventTarget", eventReceiver)],
-            eventTargets => BuildEventAssignmentAfterTarget(eventTargets[0], handler, helperName));
+        var accessor = BuildEventAccessor(eventReference, helperName, argument);
+        var lowered = eventReference.Instance is null
+            ? BuildEventAssignmentAfterTarget(accessor, handler)
+            : JavaScriptAstFactory.CreateSingleEvaluationArrowInvocation(
+                [("$eventTarget", ((MemberExpression)accessor).Object)],
+                eventTargets => BuildEventAssignmentAfterTarget(
+                    BuildAliasedPropertyAccess(eventTargets[0], helperName, optional: false), handler));
         return WithOriginIfMissing(lowered, operation);
     }
 
     private Expression BuildEventAssignmentAfterTarget(
-        Identifier eventTarget,
-        EventHandlerBinding handler,
-        string helperName)
+        Expression accessor,
+        EventHandlerBinding handler)
     {
         if (handler.CallbackUsesReceiver)
         {
             return JavaScriptAstFactory.CreateSingleEvaluationArrowInvocation(
                 [("$eventHandlerTarget", handler.Receiver)],
                 handlerTargets => CreateEventProtocolCall(
-                    eventTarget,
-                    helperName,
+                    accessor,
                     new MemberExpression(
                         handlerTargets[0],
                         handler.Callback,
@@ -99,8 +100,7 @@ public sealed partial class SemanticWalker
                 ("$eventHandlerTarget", handler.Receiver)
             ],
             handlerValues => CreateEventProtocolCall(
-                eventTarget,
-                helperName,
+                accessor,
                 handlerValues[0],
                 handlerValues[1]));
     }
@@ -216,14 +216,16 @@ public sealed partial class SemanticWalker
 
     private bool TryValidateEventProtocol(IOperation operation, IEventSymbol eventSymbol, out string failure)
     {
-        if (!EventLowering.IsSupportedFieldLikeInstanceEvent(eventSymbol, out var reason))
+        if (!EventLowering.IsSupportedFieldLikeEvent(eventSymbol, out var reason))
         {
             failure = $"Event '{eventSymbol.OriginalDefinition.ToDisplayString(Jazor.Common.Format.NameFormat)}' cannot lower: {reason}";
             return false;
         }
 
-        if (_moduleDeclaredNames is null ||
-            !_moduleDeclaredNames.ContainsKey(eventSymbol.ContainingType.OriginalDefinition))
+        var owner = eventSymbol.ContainingType;
+        if (!(owner.IsStatic && owner.ContainingType is null && IsCurrentModuleType(owner)) &&
+            !TryGetCurrentModuleDeclaredName(owner, out _) &&
+            !(eventSymbol.IsStatic && HasImportedEventOwner(eventSymbol)))
         {
             failure = $"Event '{eventSymbol.OriginalDefinition.ToDisplayString(Jazor.Common.Format.NameFormat)}' is not declared by a runtime class emitted in the current module.";
             return false;
@@ -237,16 +239,32 @@ public sealed partial class SemanticWalker
     {
         // Event validation has already established the current-module protocol before handlers
         // are classified, so this map is always available here.
-        return _moduleDeclaredNames!.ContainsKey(method.OriginalDefinition) ||
-            _moduleDeclaredNames.ContainsKey(method.ContainingType.OriginalDefinition);
+        return _moduleDeclaredNames?.ContainsKey(method.OriginalDefinition) == true ||
+            _moduleDeclaredNames?.ContainsKey(method.ContainingType.OriginalDefinition) == true;
     }
 
-    private static CallExpression CreateEventProtocolCall(
-        Expression receiver,
-        string helperName,
-        params Expression[] arguments)
-        => new(
-            new MemberExpression(receiver, new Identifier(helperName), computed: false, optional: false),
-            NodeList.From(arguments),
-            optional: false);
+    private bool HasImportedEventOwner(IEventSymbol symbol)
+    {
+        var owner = symbol.ContainingType;
+        return !string.IsNullOrEmpty(GetEffectiveModuleImportPath(owner)) && UsesModuleCatalogImport(symbol);
+    }
+
+    private Expression BuildEventAccessor(IEventReferenceOperation reference, string name, SenseArgument argument)
+    {
+        if (reference.Instance is { } instance)
+            return BuildAliasedPropertyAccess(Translate<Expression>(instance, argument), name, optional: false);
+
+        var owner = reference.Event.ContainingType;
+        if (owner.ContainingType is null && owner.IsStatic)
+        {
+            if (IsCurrentModuleType(owner))
+                return new Identifier(name);
+            return BindResolvedModuleImport(argument, reference.Event, GetModuleImportPath(owner)!, name);
+        }
+
+        return BuildAliasedPropertyAccess(BuildFullTypeName(owner, argument)!, name, optional: false);
+    }
+
+    private static CallExpression CreateEventProtocolCall(Expression accessor, params Expression[] arguments)
+        => new(accessor, NodeList.From(arguments), optional: false);
 }

@@ -221,6 +221,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         ValidateModuleExportPolicy();
 
         var members = new List<Statement>();
+        var moduleEvents = new List<Statement>();
         // CLR storage is zeroed before any authored initializer can call back into the
         // module. Product hosts own their setup/state initialization phases themselves.
         var defaultStorage = _options.Host is null && EnumerateModuleMembersForConversion()
@@ -270,6 +271,11 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                 case IPropertySymbol:
                     break;                    
                 // Property被Field和Method代替了
+                case IEventSymbol eventSymbol:
+                    ConvertModuleEvent(moduleEvents, eventSymbol);
+                    break;
+                case IMethodSymbol { AssociatedSymbol: IEventSymbol }:
+                    break;
                 case IMethodSymbol func:
                     await ConvertModuleMethod(members, func, cancellationToken);
                     break;
@@ -296,6 +302,8 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
 
         if (defaultStorage is not null)
             members.InsertRange(0, defaultStorage);
+        // 先初始化事件存储，模块或类的初始化器才可以安全地订阅。
+        members.InsertRange(0, moduleEvents);
         var statements = NodeList.From(BuildImportDeclarations(members).Concat(members));
         return statements.Count > 0
             ? new Module(statements)
@@ -575,9 +583,6 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         // host functions. Ordinary class interface dispatch still has no runtime slot.
         ValidateSourceCallable(symbol, _options.Host is not null &&
             _options.DeclaredNames?.ContainsKey(symbol.OriginalDefinition) == true);
-
-        if (symbol.AssociatedSymbol is IEventSymbol eventSymbol)
-            throw new NotSupportedException($"Jazor module class does not support Event:{eventSymbol.Name}.");
 
         if (symbol.MethodKind == MethodKind.SharedConstructor)
         {
@@ -1151,6 +1156,31 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             computed: false, isStatic: false, decorators: NodeList.Empty<Decorator>());
     }
 
+    private void ConvertModuleEvent(List<Statement> statements, IEventSymbol symbol)
+    {
+        if (!symbol.IsStatic)
+            throw new SymbolTransformationException(symbol.Kind,
+                $"Jazor module event '{symbol.Name}' must be static.",
+                symbol.Locations.FirstOrDefault(static location => location.IsInSource) ?? Location.None);
+
+        var invokeMethod = EventLowering.GetInvokeMethod(symbol);
+        statements.Add(new VariableDeclaration(VariableDeclarationKind.Const, NodeList.From(
+            new VariableDeclarator(new Identifier(EventLowering.GetStorageName(symbol)),
+                new ArrayExpression(NodeList.Empty<Expression?>())))));
+        AddAccessor(CreateEventAddMethod(symbol), !ShouldBePrivate(symbol.DeclaredAccessibility) && ShouldExportModuleMember(symbol));
+        AddAccessor(CreateEventRemoveMethod(symbol), !ShouldBePrivate(symbol.DeclaredAccessibility) && ShouldExportModuleMember(symbol));
+        AddAccessor(CreateEventSnapshotMethod(symbol, invokeMethod), export: false);
+
+        void AddAccessor(MethodDefinition method, bool export)
+        {
+            var name = (Identifier)method.Key;
+            statements.Add(new FunctionDeclaration(name, method.Value.Params, (FunctionBody)method.Value.Body,
+                generator: false, async: false));
+            if (export)
+                statements.Add(CreateNamedExport(name.Name, name.Name));
+        }
+    }
+
     private IEnumerable<Node> ConvertMemberEvent(IEventSymbol symbol)
     {
         var invokeMethod = EventLowering.GetInvokeMethod(symbol);
@@ -1158,7 +1188,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             key: CreateSyntheticPrivateStorageKey(EventLowering.GetStorageName(symbol)),
             value: new ArrayExpression(NodeList.Empty<Expression?>()),
             computed: false,
-            isStatic: false,
+            isStatic: symbol.IsStatic,
             decorators: NodeList.Empty<Decorator>());
         yield return CreateEventAddMethod(symbol);
         yield return CreateEventRemoveMethod(symbol);
@@ -1188,6 +1218,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             strict: true);
 
         return CreateEventProtocolMethod(
+            symbol,
             EventLowering.GetAddMethodName(symbol),
             [handler, receiver],
             body);
@@ -1253,6 +1284,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             strict: true);
 
         return CreateEventProtocolMethod(
+            symbol,
             EventLowering.GetRemoveMethodName(symbol),
             [handler, receiver],
             body);
@@ -1324,12 +1356,14 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             strict: true);
 
         return CreateEventProtocolMethod(
+            symbol,
             EventLowering.GetSnapshotMethodName(symbol),
             [],
             body);
     }
 
     private static MethodDefinition CreateEventProtocolMethod(
+        IEventSymbol symbol,
         string name,
         IReadOnlyList<Identifier> parameters,
         FunctionBody body)
@@ -1343,22 +1377,28 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                 generator: false,
                 async: false),
             computed: false,
-            isStatic: false,
+            isStatic: symbol.IsStatic,
             decorators: NodeList.Empty<Decorator>());
 
-    private MemberExpression CreateEventStorageAccess(IEventSymbol symbol)
-        => new(
-            new ThisExpression(),
-            CreateSyntheticPrivateStorageKey(EventLowering.GetStorageName(symbol)),
-            computed: false,
-            optional: false);
+    private Expression CreateEventStorageAccess(IEventSymbol symbol)
+    {
+        var name = EventLowering.GetStorageName(symbol);
+        if (IsModuleEvent(symbol))
+            return new Identifier(name);
+        // Private static fields are owned by the declaring class, even if an accessor is
+        // inherited and called with a derived constructor as its JavaScript receiver.
+        Expression owner = symbol.IsStatic
+            ? new Identifier(GetModuleDeclaredName(symbol.ContainingType))
+            : new ThisExpression();
+        return new MemberExpression(owner, CreateSyntheticPrivateStorageKey(name), false, false);
+    }
+
+    private bool IsModuleEvent(IEventSymbol symbol)
+        => _modulePolicy.EnumerateModuleTypes(_classSymbol)
+            .Any(type => SymbolEqualityComparer.Default.Equals(type, symbol.ContainingType));
 
     private MemberExpression CreateEventStorageIndexAccess(IEventSymbol symbol, Expression index)
-        => new(
-            CreateEventStorageAccess(symbol),
-            index,
-            computed: true,
-            optional: false);
+        => new(CreateEventStorageAccess(symbol), index, computed: true, optional: false);
 
     private static MemberExpression CreateEventEntryAccess(Identifier entry, int index)
         => new(
@@ -1648,7 +1688,17 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                     // shared declared-name plan keeps references stable across both declarations.
                     break;
                 case IEventSymbol eventSymbol:
-                    nodes.AddRange(ConvertMemberEvent(eventSymbol));
+                    var loweredEvent = ConvertMemberEvent(eventSymbol).ToArray();
+                    // Static event storage must exist before any authored static initializer can subscribe.
+                    if (eventSymbol.IsStatic)
+                    {
+                        nodes.Insert(0, loweredEvent[0]);
+                        nodes.AddRange(loweredEvent.Skip(1));
+                    }
+                    else
+                    {
+                        nodes.AddRange(loweredEvent);
+                    }
                     break;
                 default:
                     throw new NotSupportedException($"Jazor member class does not support {member.Kind}:{member.Name}.");
@@ -1817,27 +1867,28 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
 
             if (member is IEventSymbol eventSymbol)
             {
-                if (EventLowering.IsSupportedFieldLikeInstanceEvent(eventSymbol, out _))
+                var eventNames = eventSymbol.IsStatic ? staticNames : instanceNames;
+                if (EventLowering.IsSupportedFieldLikeEvent(eventSymbol, out _))
                 {
                     AddRuntimeClassJavaScriptName(
-                        instanceNames,
+                        eventNames,
                         eventSymbol,
                         GetRuntimeClassPrivateStorageName(
                             field: null,
                             EventLowering.GetStorageName(eventSymbol)),
                         runtimeType);
                     AddRuntimeClassJavaScriptName(
-                        instanceNames,
+                        eventNames,
                         eventSymbol,
                         EventLowering.GetAddMethodName(eventSymbol),
                         runtimeType);
                     AddRuntimeClassJavaScriptName(
-                        instanceNames,
+                        eventNames,
                         eventSymbol,
                         EventLowering.GetRemoveMethodName(eventSymbol),
                         runtimeType);
                     AddRuntimeClassJavaScriptName(
-                        instanceNames,
+                        eventNames,
                         eventSymbol,
                         EventLowering.GetSnapshotMethodName(eventSymbol),
                         runtimeType);
