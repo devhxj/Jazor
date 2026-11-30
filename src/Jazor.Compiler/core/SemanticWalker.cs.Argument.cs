@@ -31,9 +31,10 @@ public partial class SemanticWalker
 
     internal List<Expression> LowerConstructorInitializerArguments(IInvocationOperation initializer, SenseArgument context)
     {
+        var usesSelector = ShouldEmitMemberConstructorSelector(initializer.TargetMethod);
         foreach (var argument in initializer.Arguments)
         {
-            if (argument.Parameter!.RefKind is RefKind.Ref or RefKind.Out)
+            if (!usesSelector && argument.Parameter!.RefKind is RefKind.Ref or RefKind.Out)
                 throw new OperationTransformationException(argument, "Jazor member class does not support ref/out constructor initializer arguments.");
         }
 
@@ -59,9 +60,47 @@ public partial class SemanticWalker
 
             if (argument.ArgumentKind == ArgumentKind.DefaultValue && argument.Parameter!.Ordinal > lastSupplied)
                 continue;
-            lowered.Add(LowerBoundArgument(owner, argument, context, LowerOmittedHostArgument(argument)));
+            lowered.Add(usesSelector && argument.Parameter!.RefKind is RefKind.Ref or RefKind.Out
+                ? new LoweredBoundArgument(argument, LowerConstructorReference(argument, context), null)
+                : LowerBoundArgument(owner, argument, context, LowerOmittedHostArgument(argument)));
         }
         return CanonicalizeBoundArguments(owner, lowered, context);
+    }
+
+    private Expression LowerConstructorReference(IArgumentOperation argument, SenseArgument context)
+    {
+        var target = UnwrapImplicitConversions(argument.Value);
+        switch (target)
+        {
+            case IDiscardOperation:
+                return new ObjectExpression(NodeList.Empty<Node>());
+            case IParameterReferenceOperation parameter:
+                return CreateConstructorReference(Translate<Expression>(parameter, context));
+            case IDeclarationExpressionOperation declaration:
+                return CreateConstructorReference(Translate<Expression>(declaration, context.With(Sense.OutParameter)));
+            case ILocalReferenceOperation { Local.RefKind: RefKind.None } local:
+                return CreateConstructorReference(Translate<Expression>(local, context));
+        }
+
+        return HandleTransformationFailure<Expression>(argument,
+            "This constructor overload ref/out argument requires a supported live location. Pass a local or parameter.");
+    }
+
+    private static ObjectExpression CreateConstructorReference(Expression target)
+    {
+        // Accessors preserve aliasing and writes before throws without replacing the constructed
+        // instance. Each argument captures the original binding rather than a copied value.
+        var value = new Identifier("$value");
+        var getter = new FunctionExpression(null, NodeList.Empty<Node>(),
+            new FunctionBody(NodeList.From<Statement>(new ReturnStatement(target)), strict: true),
+            generator: false, async: false);
+        var setter = new FunctionExpression(null, NodeList.From<Node>(value),
+            new FunctionBody(NodeList.From<Statement>(new NonSpecialExpressionStatement(
+                new AssignmentExpression(Operator.Assignment, target, value))), strict: true),
+            generator: false, async: false);
+        return new ObjectExpression(NodeList.From<Node>(
+            new ObjectProperty(PropertyKind.Get, new Identifier("value"), getter, computed: false, shorthand: false, method: false),
+            new ObjectProperty(PropertyKind.Set, new Identifier("value"), setter, computed: false, shorthand: false, method: false)));
     }
 
     private static bool IsReadonlyConstructorLocation(IArgumentOperation argument)

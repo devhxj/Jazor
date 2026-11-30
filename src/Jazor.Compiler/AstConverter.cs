@@ -84,6 +84,15 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                 : new PrivateIdentifier(fieldName);
     }
 
+    private sealed class ConstructorReferenceHost(IMethodSymbol constructor) : SemanticWalkerHost
+    {
+        public override Expression? RewriteParameterReference(IParameterReferenceOperation operation, SenseArgument argument)
+            => operation.Parameter.RefKind is RefKind.Ref or RefKind.Out &&
+               SymbolEqualityComparer.Default.Equals(operation.Parameter.ContainingSymbol, constructor)
+                ? Util.CreateConstructorReferenceAccess(new Identifier(operation.Parameter.Name))
+                : null;
+    }
+
     private readonly INamedTypeSymbol _classSymbol = classSymbol;
     private readonly SemanticModel _classModel = classModel;
     // GetSemanticModel creates a fresh binder. Partial declarations repeatedly visit the
@@ -1520,7 +1529,9 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                 throw new OperationTransformationException(initializer, "The chained constructor is excluded from the runtime class.");
 
             var context = CreateImportAwareArgument(Sense.Any);
-            var arguments = CreateSemanticWalker(cancellationToken).LowerConstructorInitializerArguments(initializer, context);
+            var arguments = CreateSemanticWalker(cancellationToken,
+                    new ConstructorReferenceHost(lowering.Symbol))
+                .LowerConstructorInitializerArguments(initializer, context);
             MergeImports(context);
             statements.AddRange(MaterializeTemporaryDeclarationPrefix(context));
 
@@ -1539,7 +1550,8 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         }
         else if (baseType is not null)
         {
-            statements.AddRange(CreateSuperConstructorStatements(initializer, lowering.Symbol.ContainingType, cancellationToken));
+            statements.AddRange(CreateSuperConstructorStatements(initializer, lowering.Symbol.ContainingType,
+                cancellationToken, new ConstructorReferenceHost(lowering.Symbol)));
         }
         else
         {
@@ -2195,8 +2207,6 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                 var modifier = parameter.IsParams && parameter.Type is not IArrayTypeSymbol
                     ? "non-array params" : parameter.RefKind switch
                 {
-                    RefKind.Ref => "ref",
-                    RefKind.Out => "out",
                     RefKind.RefReadOnlyParameter => "ref readonly",
                     _ => null
                 };
@@ -2212,13 +2222,14 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         }
 
         return constructors
-            .Select(constructor => PrepareMemberConstructorLowering(constructor, baseType, cancellationToken))
+            .Select(constructor => PrepareMemberConstructorLowering(constructor, baseType, constructors.Length > 1, cancellationToken))
             .ToList();
     }
 
     private MemberConstructorLowering PrepareMemberConstructorLowering(
         IMethodSymbol symbol,
         INamedTypeSymbol? baseType,
+        bool usesDispatcher,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -2283,6 +2294,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             operation,
             returnsVoid: true,
             cancellationToken,
+            host: usesDispatcher ? new ConstructorReferenceHost(symbol) : null,
             runtimeType: symbol.ContainingType,
             isExpressionBody: isExpressionBody);
 
@@ -2614,7 +2626,8 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
     private List<Statement> CreateSuperConstructorStatements(
         IInvocationOperation? baseInvocation,
         INamedTypeSymbol derivedType,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        SemanticWalkerHost? host = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var context = CreateImportAwareArgument(Sense.Any);
@@ -2622,7 +2635,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         // Reading a captured field would access 'this' before super().
         var arguments = baseInvocation is null
             ? new List<Expression>()
-            : CreateSemanticWalker(cancellationToken).LowerConstructorInitializerArguments(baseInvocation, context);
+            : CreateSemanticWalker(cancellationToken, host).LowerConstructorInitializerArguments(baseInvocation, context);
         MergeImports(context);
         var baseType = derivedType.BaseType!;
         var usesSelector = HasMultipleExplicitConstructors(baseType);

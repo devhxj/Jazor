@@ -1946,10 +1946,11 @@ public sealed class CompilerCoverage98BoundaryTests
             "PrepareMemberConstructorLowering",
             typeof(IMethodSymbol),
             typeof(INamedTypeSymbol),
+            typeof(bool),
             typeof(CancellationToken));
         var plainConstructor = plainType.InstanceConstructors.Single();
         var prepareFailure = Assert.Throws<TargetInvocationException>(() =>
-            prepareConstructor.Invoke(converter, [plainConstructor, plainType, CancellationToken.None]));
+            prepareConstructor.Invoke(converter, [plainConstructor, plainType, false, CancellationToken.None]));
         Assert.IsInstanceOfType<NotSupportedException>(prepareFailure.InnerException);
     }
 

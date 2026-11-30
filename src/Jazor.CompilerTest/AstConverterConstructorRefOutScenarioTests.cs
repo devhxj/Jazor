@@ -466,6 +466,89 @@ public sealed class AstConverterConstructorRefOutScenarioTests
         Assert.AreEqual(argument, exception.SourceLocation.SourceTree!.GetText().ToString(exception.SourceLocation.SourceSpan));
     }
 
+    [TestMethod]
+    public async Task ConvertModule_RefOutConstructorOverload_PreservesAliasWriteTimingAndInstance()
+    {
+        var fixture = CompileModule(
+            """
+            using System;
+            public static class TestModule
+            {
+                public static int Run(int input)
+                {
+                    var shared = input;
+                    var first = new Probe(ref shared, ref shared);
+                    var second = new Probe(out var captured);
+                    var derived = new Derived(shared);
+                    try
+                    {
+                        _ = new Probe(ref shared, true);
+                    }
+                    catch (Exception) { }
+                    return first.Value * 100000 + shared * 1000 + captured * 100 + second.Value * 10 + derived.Value;
+                }
+
+                public class Probe
+                {
+                    public int Value;
+                    public Probe() { }
+                    public Probe(ref int first, ref int alias)
+                    {
+                        first += 2;
+                        Value = alias;
+                    }
+                    public Probe(out int value)
+                    {
+                        value = 3;
+                        Value = 4;
+                    }
+                    public Probe(ref int value, bool fail)
+                    {
+                        value += 2;
+                        if (fail)
+                            throw new Exception();
+                    }
+                }
+
+                public sealed class Derived : Probe
+                {
+                    public Derived(int value) : base(ref value, ref value) { Value += value; }
+                }
+            }
+            """,
+            "ast-converter.ref-out-overload-live-location");
+        var module = await new AstConverter(fixture.Module, fixture.SemanticModel).Convert();
+        Assert.IsNotNull(module);
+        var script = module.ToKnRECMAScript();
+        _ = new Parser().ParseModule(script);
+
+        var root = Path.Combine(RepositoryTemp.Root, "jazor-overload-ref-out-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(root, "module.mjs"), script);
+            var testPath = Path.Combine(root, "constructor-reference.test.mjs");
+            await File.WriteAllTextAsync(
+                testPath,
+                """
+                import { Run } from "./module.mjs";
+
+                globalThis.__jazorTest("constructor references reflect writes immediately", () => {
+                  const result = Run(2);
+                  if (result !== 406352)
+                    throw new Error(`constructor reference result: ${result}`);
+                });
+                """);
+
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await NodeModuleRunner.RunAsync(root, testPath, cancellationToken: timeout.Token);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     private static ConstructorFixture CompileModule(string source, string scenarioId)
     {
         var sourceTree = CSharpSyntaxTree.ParseText(

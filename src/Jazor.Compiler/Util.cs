@@ -490,6 +490,9 @@ public static class Util
             _ => null
         } : null;
 
+    internal static MemberExpression CreateConstructorReferenceAccess(Expression location)
+        => new(location, new Identifier("value"), computed: false, optional: false);
+
     public static string GetMemberConstructorHelperName(IMethodSymbol symbol)
         => $"$ctor_{Format.HashName(symbol.OriginalDefinition.ToDisplayString(Format.NameFormat)).TrimStart('_')}";
 

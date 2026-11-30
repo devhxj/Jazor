@@ -454,7 +454,7 @@ JavaScript 原生支持 `class extends`、`super(...)` 和 prototype dispatch。
 
 - 有实例字段或属性初始化器的派生类 `this(...)` 构造函数链，诊断定位到源码中的初始化器。CLR 要求在调用基类构造函数前完成字段初始化，而 JavaScript 在 `super(...)` 返回前不能访问 `this`；
 - 缺少生成模块目录绑定、构造选择协议的外部基类；
-- 基类构造函数初始化器中的 `ref/out` 回写，诊断定位到具体实参；
+- 调用单一 `ref/out` 基类构造函数的初始化器，诊断定位到具体实参；基类有 selector 时可以传递已支持的实时位置；
 - 任何仍依赖 CLR 运行时身份或 metadata shape 的继承相关语义。
 
 这里要特别记录一个实现约束：
@@ -506,6 +506,7 @@ JavaScript 原生支持 `class extends`、`super(...)` 和 prototype dispatch。
 - optional parameter 的省略值在命中分支后按该 overload 自身的默认值补齐；
 - `this(...)` 按 Roslyn 选定的构造函数和源码实参顺序逐段求值，到达链末端后只执行一次基类调用或字段初始化，再逆序运行各构造函数体；
 - `in` 重载参数允许传递临时值，实参引用现有存储时须报错；
+- `ref/out` 重载通过实时访问器保留局部变量和参数的存储身份，写入立即可见，包括泄露到异常路径的写入。字段、数组元素和持久引用仍需各自的位置协议；
 - 数组 `params` 使用 Roslyn 已绑定的单个参数槽，保留显式数组、展开和空数组形式；
 - 对派生类，每个分支各自先执行对应的 `super(...)`，再进入 helper body；
 - helper / dispatcher 的插入位置保持稳定，跟随源码中第一处显式构造函数的位置，不额外把构造函数重排到 class 顶部。
@@ -518,7 +519,7 @@ JavaScript 原生支持 `class extends`、`super(...)` 和 prototype dispatch。
 
 当前必须继续显式拒绝的路径是：
 
-- `ref`、`out`、`ref readonly` 或非数组 `params` 参与的构造函数重载分派，诊断定位到具体形参。引用现有存储的 `in` 实参诊断定位到调用位置；
+- `ref readonly` 或非数组 `params` 参与的构造函数重载分派，诊断定位到具体形参。不支持的 `ref/out/in` 存储位置诊断定位到调用实参；
 - 外部基类上的构造函数协议模拟。
 
 这条设计的重点不是“尽量像手写 JS”，而是：

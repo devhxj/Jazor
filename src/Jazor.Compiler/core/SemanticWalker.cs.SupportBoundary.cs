@@ -153,7 +153,9 @@ public partial class SemanticWalker
             IObjectCreationOperation creation => creation.Arguments,
             _ => default
         };
-        if (!callArguments.IsDefault)
+        if (!callArguments.IsDefault &&
+            (operation is not IObjectCreationOperation creationWithReferences ||
+             !ShouldEmitMemberConstructorSelector(creationWithReferences.Constructor!)))
         {
             var writable = callArguments.Where(arg => arg.Parameter!.RefKind is RefKind.Ref or RefKind.Out && arg.Value is not IDiscardOperation).ToArray();
             for (var i = 0; i < writable.Length; i++)

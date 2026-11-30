@@ -45,10 +45,12 @@ public partial class SemanticWalker
 		RejectUnsupportedTypeFallback(operation, type, "object creation");
 		RejectUnsupportedNativeMapSetEqualityBoundaryIfNeeded(operation, type, "object creation");
 
+		var usesSelector = ShouldEmitMemberConstructorSelector(constructor);
 		var orderedArguments = LowerConstructorArguments(operation, operation.Arguments, argument);
 		var arguments = orderedArguments.Select(static item => item.Value).ToList();
 		var refParameters = orderedArguments
-			.Where(static item => item.Operation.Parameter!.RefKind is RefKind.Out or RefKind.Ref)
+			.Where(item => !usesSelector &&
+				item.Operation.Parameter!.RefKind is RefKind.Out or RefKind.Ref)
 			.Select(static item => item.WriteBackTarget)
 			.ToList();
 
@@ -86,7 +88,7 @@ public partial class SemanticWalker
 					$"Class '{type.ToDisplayString(Format.NameFormat)}' has no runtime constructor name. Use a record for a plain JavaScript object, or declare the host constructor mapping.");
 			if (IsLoweredReadonlyStruct(type) && ReadonlySourceStruct.NeedsZeroSelector(type))
 				arguments.Insert(0, new BooleanLiteral(constructor.IsImplicitlyDeclared, constructor.IsImplicitlyDeclared ? "true" : "false"));
-			else if (ShouldEmitMemberConstructorSelector(constructor))
+			else if (usesSelector)
 			{
 				var helperName = LibraryImports?.ContainsMember(constructor) == true
 					? LibraryImports.GetConstructorSelector(constructor)
