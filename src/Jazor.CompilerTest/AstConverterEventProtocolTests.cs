@@ -80,6 +80,94 @@ public sealed class AstConverterEventProtocolTests
     }
 
     [TestMethod]
+    public async Task Convert_EventMethodGroup_CapturesHandlerBeforeEventAccessorDispatch()
+    {
+        const string source = """
+            using System;
+            public static class Owner
+            {
+                public sealed class Runtime
+                {
+                    public event Action? Changed;
+                    public void Record() { }
+                }
+
+                public static void Add(Func<Runtime> target, Func<Runtime> receiver)
+                    => target().Changed += receiver().Record;
+            }
+            """;
+        await RunScenarioAsync(source, """
+            import assert from "node:assert/strict";
+            import { Add, Runtime } from "./owner.mjs";
+            globalThis.__jazorTest("event receiver and callback are evaluated before dispatch", () => {
+                const trace = [];
+                const source = new Runtime();
+                assert.throws(() => Add(() => { trace.push("event"); return null; },
+                    () => { trace.push("handler"); return source; }), TypeError);
+                assert.deepEqual(trace, ["event", "handler"]);
+
+                const first = new Error("handler lookup");
+                const second = new Error("accessor lookup");
+                const event = new Proxy(source, { get() { throw second; } });
+                const handler = new Proxy(source, { get() { throw first; } });
+                assert.throws(() => Add(() => event, () => handler), error => error === first);
+            });
+            """, ("Owner", "owner.mjs"));
+    }
+
+    [TestMethod]
+    public async Task Convert_ImportedSourceMethodGroup_MatchesSavedDelegateInAnotherModule()
+    {
+        const string source = """
+            using System;
+            [ECMAScript.ECMAScriptModule("./owner.mjs")]
+            public static class Owner
+            {
+                public static event Action? Changed;
+                public static void Record() { }
+                public static Action Saved() => Record;
+                public static bool HasHandler() => Changed != null;
+                public sealed class Listener
+                {
+                    public void Record() { }
+                }
+            }
+
+            [ECMAScript.ECMAScriptModule("./consumer.mjs")]
+            public static class Consumer
+            {
+                public static void Add() => Owner.Changed += Owner.Record;
+                public static void Remove() => Owner.Changed -= Owner.Saved();
+                public static void AddInstance(Owner.Listener listener) => Owner.Changed += listener.Record;
+                public static void RemoveInstance(Owner.Listener listener)
+                {
+                    Action saved = listener.Record;
+                    Owner.Changed -= saved;
+                }
+            }
+            """;
+        await RunScenarioAsync(source, """
+            import assert from "node:assert/strict";
+            import { HasHandler, Listener } from "./owner.mjs";
+            import { Add, Remove, AddInstance, RemoveInstance } from "./consumer.mjs";
+            globalThis.__jazorTest("imported static group matches its saved callable", () => {
+                Add();
+                assert.equal(HasHandler(), true);
+                Remove();
+                assert.equal(HasHandler(), false);
+
+                const listener = new Listener();
+                AddInstance(listener);
+                assert.equal(HasHandler(), true);
+                RemoveInstance(new Listener());
+                assert.equal(HasHandler(), true);
+                RemoveInstance(listener);
+                assert.equal(HasHandler(), false);
+            });
+            """, ("Owner", "owner.mjs"), ("Consumer", "consumer.mjs"));
+    }
+
+    [TestMethod]
     public async Task Convert_CustomEvent_ForwardsDelegateIdentityAndAccessorEffects()
     {
         const string source = """

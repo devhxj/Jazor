@@ -87,14 +87,10 @@ public sealed partial class SemanticWalker
         {
             return JavaScriptAstFactory.CreateSingleEvaluationArrowInvocation(
                 [("$eventHandlerTarget", handler.Receiver)],
-                handlerTargets => CreateEventProtocolCall(
-                    accessor,
-                    new MemberExpression(
-                        handlerTargets[0],
-                        handler.Callback,
-                        computed: handler.Computed,
-                        optional: false),
-                    handlerTargets[0]));
+                handlerTargets => BuildEventAssignmentAfterTarget(accessor, new EventHandlerBinding(
+                    new MemberExpression(handlerTargets[0], handler.Callback, handler.Computed, optional: false),
+                    handlerTargets[0],
+                    CallbackUsesReceiver: false)));
         }
 
         return JavaScriptAstFactory.CreateSingleEvaluationArrowInvocation(
@@ -245,10 +241,22 @@ public sealed partial class SemanticWalker
 
     private bool IsModuleDeclaredEventHandlerMethod(IMethodSymbol method)
     {
-        // Event validation has already established the current-module protocol before handlers
-        // are classified, so this map is always available here.
+        var owner = method.ContainingType;
         return _moduleDeclaredNames?.ContainsKey(method.OriginalDefinition) == true ||
-            _moduleDeclaredNames?.ContainsKey(method.ContainingType.OriginalDefinition) == true;
+            _moduleDeclaredNames?.ContainsKey(owner.OriginalDefinition) == true ||
+            IsImportedModuleEventHandlerMethod(method);
+    }
+
+    private bool IsImportedModuleEventHandlerMethod(IMethodSymbol method)
+    {
+        var owner = method.ContainingType;
+        var module = owner.ContainingType ?? owner;
+        // The catalog identifies generated JavaScript methods whose callback identity survives
+        // the import. An external host marker alone does not establish this source contract.
+        return module.IsStatic && module.ContainingType is null &&
+            (SymbolEqualityComparer.Default.Equals(module, owner) || HasGeneratedBaseBinding(owner)) &&
+            method.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal &&
+            !string.IsNullOrEmpty(GetModuleImportPath(module)) && UsesModuleCatalogImport(method);
     }
 
     private bool HasImportedEventOwner(IEventSymbol symbol)
