@@ -1,9 +1,11 @@
 using System.Runtime.Loader;
+using Acornima.Ast;
 using Jazor.Compiler;
 using Jazor.ComplierTest;
 using Jazor.NodeHost;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Jazor.CompilerTest;
 
@@ -127,6 +129,39 @@ public sealed class AstConverterSwitchTransferTests
         var location = failure.SourceLocation;
         Assert.AreEqual("switch-transfer.cs", location.SourceTree!.FilePath);
         Assert.AreEqual("goto default;", location.SourceTree.GetText().ToString(location.SourceSpan));
+    }
+
+    [TestMethod]
+    public async Task Convert_SwitchTransfer_AnchorsGeneratedContinueToGoto()
+    {
+        var compilation = Compile("""
+            public static void Run(int input)
+            {
+                switch (input)
+                {
+                    case 0:
+                        goto default;
+                    default:
+                        break;
+                }
+            }
+            """);
+        var module = await Convert(compilation);
+        Assert.IsNotNull(module);
+        var transfer = FindContinues(module).Single();
+        var syntax = compilation.SyntaxTrees.Single().GetRoot().DescendantNodes().OfType<GotoStatementSyntax>().Single();
+        var span = syntax.GetLocation().GetMappedLineSpan();
+        Assert.AreEqual(new SourceOrigin(span.Path, span.StartLinePosition.Line, span.StartLinePosition.Character,
+            span.EndLinePosition.Line, span.EndLinePosition.Character), transfer.UserData);
+
+        static IEnumerable<ContinueStatement> FindContinues(Node node)
+        {
+            if (node is ContinueStatement @continue)
+                yield return @continue;
+            foreach (var child in node.ChildNodes)
+                foreach (var statement in FindContinues(child))
+                    yield return statement;
+        }
     }
 
     private static CSharpCompilation Compile(string body)

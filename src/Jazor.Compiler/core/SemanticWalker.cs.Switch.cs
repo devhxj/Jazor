@@ -188,7 +188,7 @@ public partial class SemanticWalker
 
 		var select = new NonSpecialExpressionStatement(
 			new AssignmentExpression(Operator.Assignment, dispatch.State, SwitchSectionNumber(index)));
-		return new NestedBlockStatement(NodeList.From<Statement>(select, new ContinueStatement(dispatch.Loop)));
+		return new NestedBlockStatement(NodeList.From<Statement>(select, WithOrigin(new ContinueStatement(dispatch.Loop), branch)));
 	}
 
 	private Node RejectSwitchTransfer(IBranchOperation branch)
