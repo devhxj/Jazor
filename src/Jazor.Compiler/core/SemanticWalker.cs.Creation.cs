@@ -84,7 +84,9 @@ public partial class SemanticWalker
 			if (callee is null)
 				return HandleTransformationFailure<Expression>(operation,
 					$"Class '{type.ToDisplayString(Format.NameFormat)}' has no runtime constructor name. Use a record for a plain JavaScript object, or declare the host constructor mapping.");
-			if (ShouldEmitMemberConstructorSelector(constructor))
+			if (IsLoweredReadonlyStruct(type) && ReadonlySourceStruct.NeedsZeroSelector(type))
+				arguments.Insert(0, new BooleanLiteral(constructor.IsImplicitlyDeclared, constructor.IsImplicitlyDeclared ? "true" : "false"));
+			else if (ShouldEmitMemberConstructorSelector(constructor))
 			{
 				var helperName = LibraryImports?.ContainsMember(constructor) == true
 					? LibraryImports.GetConstructorSelector(constructor)

@@ -178,10 +178,11 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         if (symbol is null)
             throw new ArgumentNullException(nameof(symbol));
 
-        if (symbol is { TypeKind: TypeKind.Struct, IsRecord: false })
+        if (symbol is { TypeKind: TypeKind.Struct, IsRecord: false } &&
+            (!ReadonlySourceStruct.CanLower(symbol) || !ModuleDeclaredNames.ContainsKey(symbol.OriginalDefinition)))
             throw CreateUnsupportedStructDeclarationException(symbol);
 
-        if (symbol.TypeKind != TypeKind.Class || symbol.IsRecord)
+        if (!IsRuntimeMemberClass(symbol))
             throw new NotSupportedException($"Jazor runtime class conversion does not support {symbol.Kind}:{symbol.Name}.");
 
         return ConvertMemberClass(symbol, GetSupportedRuntimeClassBaseType(symbol), cancellationToken);
@@ -241,6 +242,14 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                  !GetSemanticModel(initializer).GetConstantValue(initializer.Value).HasValue))
                 ? new List<Statement>() : null;
         var emittedMemberClasses = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+        // The zero-storage phase can construct these immutable value carriers.
+        foreach (var type in EnumerateModuleMembersForConversion().OfType<INamedTypeSymbol>())
+            if (ReadonlySourceStruct.CanLower(type) && ShouldIncludeModuleMember(type))
+                AppendModuleClass(members, type, emittedMemberClasses, cancellationToken);
+        foreach (var helper in _moduleNamePlan.SourceTypes.Where(ReadonlySourceStruct.CanLower))
+            AppendSourceClass(helper);
+        var defaultStorageIndex = members.Count;
+
         // Source helpers are local implementations, not additional public module exports.
         // Emit their classes before module initializers can instantiate them.
         foreach (var helper in _moduleNamePlan.SourceTypes.Where(IsRuntimeMemberClass))
@@ -318,7 +327,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         if (staticConstructor is not null)
             defaultStorage!.AddRange(ConvertModuleStaticInitialization(staticConstructor, staticInitializers!, cancellationToken));
         if (defaultStorage is not null)
-            members.InsertRange(0, defaultStorage);
+            members.InsertRange(defaultStorageIndex, defaultStorage);
         // 先初始化事件存储，模块或类的初始化器才可以安全地订阅。
         members.InsertRange(0, moduleEvents);
         var statements = NodeList.From(BuildImportDeclarations(members).Concat(members));
@@ -1368,6 +1377,17 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         }
         if (GetExplicitStaticConstructor(containingType) is not null)
             body = PrependStaticInitialization(body, containingType);
+
+        if (ReadonlySourceStruct.CanLower(lowering.Symbol.ContainingType))
+        {
+            // JS field declarations have already installed CLR zeros. default(T) and an
+            // implicit parameterless constructor bypass the authored constructor body.
+            var defaultSelector = new Identifier("$jazor$zero");
+            parameters.Insert(0, defaultSelector);
+            var statements = new List<Statement> { new IfStatement(defaultSelector, new ReturnStatement(null), null) };
+            statements.AddRange(body.Body);
+            body = new FunctionBody(NodeList.From(statements), body.Strict);
+        }
 
         var writableParameters = lowering.Symbol.Parameters
             .Where(static parameter => parameter.RefKind is RefKind.Ref or RefKind.Out)
@@ -2514,6 +2534,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
 
         if (symbol.IsStatic || _moduleNamePlan.FlattenedNestedTypes.Contains(symbol.OriginalDefinition, SymbolEqualityComparer.Default) ||
             _moduleNamePlan.SourceTypes.Contains(symbol.OriginalDefinition, SymbolEqualityComparer.Default) ||
+            ReadonlySourceStruct.CanLower(symbol) ||
             ShouldBePrivate(symbol.DeclaredAccessibility) || !ShouldExportModuleMember(symbol))
         {
             yield return declaration;
@@ -2549,7 +2570,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
 
     private INamedTypeSymbol? GetSupportedBaseType(INamedTypeSymbol symbol, string classKind)
     {
-        if (symbol.BaseType is not INamedTypeSymbol baseType ||
+        if (ReadonlySourceStruct.CanLower(symbol) || symbol.BaseType is not INamedTypeSymbol baseType ||
             baseType.SpecialType == SpecialType.System_Object)
             return null;
 
@@ -2936,7 +2957,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                 case IMethodSymbol method when ShouldReserveModuleMethodName(method):
                     ValidateModuleExportPolicy(method, exportedNames);
                     break;
-                case INamedTypeSymbol type when IsRuntimeMemberClass(type) && !type.IsStatic:
+                case INamedTypeSymbol { TypeKind: TypeKind.Class } type when IsRuntimeMemberClass(type) && !type.IsStatic:
                     ValidateModuleExportPolicy(type, exportedNames);
                     break;
             }
@@ -3177,7 +3198,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
     }
 
     private static bool IsRuntimeMemberClass(INamedTypeSymbol type)
-        => type.TypeKind == TypeKind.Class && !type.IsRecord;
+        => type.TypeKind == TypeKind.Class && !type.IsRecord || ReadonlySourceStruct.CanLower(type);
 
     private bool IsAllowedTopLevelAccessibility(Accessibility accessibility)
         => accessibility == Accessibility.Public ||

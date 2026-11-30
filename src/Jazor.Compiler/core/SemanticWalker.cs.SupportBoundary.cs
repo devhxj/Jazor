@@ -8,6 +8,10 @@ namespace Jazor.Compiler;
 
 public partial class SemanticWalker
 {
+    private bool IsLoweredReadonlyStruct(ITypeSymbol type)
+        => type is INamedTypeSymbol namedType && ReadonlySourceStruct.CanLower(namedType) &&
+            TryGetCurrentModuleDeclaredName(namedType, out _);
+
     // Validate missing runtime protocols at the operation that needs them. Erased type
     // annotations alone are deliberately not grounds for rejecting an ordinary signature.
     private void ValidateRuntimeProtocol(IOperation operation)
@@ -118,6 +122,27 @@ public partial class SemanticWalker
             IsGenericStaticStorage(member) && member.Locations.Any(location => location.IsInSource) &&
             !Util.HasECMAScriptSupportMarker(member.ContainingType) && !Util.IsECMAScriptModuleType(member.ContainingType))
             HandleTransformationFailure<Node>(operation, "Static storage on generic source classes requires separate state for each closed type. The current erased class cannot provide that state; use an explicit state owner.");
+
+        var boxedType = operation switch
+        {
+            IConversionOperation conversion when conversion.Type!.IsReferenceType => conversion.Operand.Type,
+            // Expression-bodied members can enter lowering at the authored expression,
+            // beneath Roslyn's implicit return conversion.
+            { Type: { IsValueType: true }, Syntax: ExpressionSyntax { Parent: ArrowExpressionClauseSyntax } expression }
+                when operation.SemanticModel?.GetTypeInfo(expression).ConvertedType is { IsReferenceType: true } => operation.Type,
+            _ => null
+        };
+        if (operation.Type is INamedTypeSymbol valueType && ReadonlySourceStruct.CanLower(valueType) &&
+            !IsLoweredReadonlyStruct(valueType) &&
+            Util.HasECMAScriptSupportMarker(valueType))
+            HandleTransformationFailure<Node>(operation, "Readonly source struct values require a carrier in the current generated module.");
+
+        if (boxedType is not null && IsLoweredReadonlyStruct(boxedType))
+            HandleTransformationFailure<Node>(operation, "Boxing a readonly source struct requires an independent CLR object identity.");
+
+        if (operation is ISimpleAssignmentOperation { Target: IInstanceReferenceOperation { Type: { } receiverType } } &&
+            IsLoweredReadonlyStruct(receiverType))
+            HandleTransformationFailure<Node>(operation, "Assigning a readonly source struct receiver requires replacement of the constructor's storage.");
 
         if (operation.Type is INamedTypeSymbol { IsRecord: true, IsValueType: true, IsReadOnly: false })
             HandleTransformationFailure<Node>(operation, "Mutable record structs require value copies at storage boundaries. Use a readonly record struct or a class until mutable value-copy semantics are supported.");

@@ -384,9 +384,11 @@ public partial class SemanticWalker
 		var deconstructionInfo = operation.SemanticModel!
 			.GetDeconstructionInfo((AssignmentExpressionSyntax)operation.Syntax);
 		var callsExtension = SourceTypeClosure.EnumerateDeconstructMethods(deconstructionInfo).Any(SourceExtensionMember.IsInstanceExtension);
-		if (callsExtension)
+		var callsReadonlyStruct = SourceTypeClosure.EnumerateDeconstructMethods(deconstructionInfo)
+			.Any(method => !SourceExtensionMember.IsInstanceExtension(method) && IsLoweredReadonlyStruct(method.ContainingType));
+		if (callsExtension || callsReadonlyStruct)
 			ValidateExtensionDeconstructionConversions(operation.Target, deconstructionInfo);
-		var resultSlots = callsExtension && operation.Parent is not IExpressionStatementOperation
+		var resultSlots = (callsExtension || callsReadonlyStruct) && operation.Parent is not IExpressionStatementOperation
 			? new Dictionary<IOperation, Expression>() : null;
 		var targetEvaluations = new List<Expression>();
 		var preparations = new List<Expression>();
@@ -559,7 +561,7 @@ public partial class SemanticWalker
 		Expression? TranslateWriteOperand(IOperation? operand, string slot)
 		{
 			var expression = Translate<Expression>(operand, argument, null);
-			return callsExtension && operand is not null
+			return (callsExtension || callsReadonlyStruct) && operand is not null
 				? MaterializePropertyMutationOperand(expression, operand, argument, targetEvaluations, slot, snapshotLocals: true)
 				: expression;
 		}
@@ -828,11 +830,11 @@ public partial class SemanticWalker
 			}
 			else if (bindingInfo?.Method is IMethodSymbol method)
 			{
-				if (!SourceExtensionMember.IsInstanceExtension(method) && valueType.TypeKind == TypeKind.Struct)
+				if (!SourceExtensionMember.IsInstanceExtension(method) && valueType.TypeKind == TypeKind.Struct && !IsLoweredReadonlyStruct(valueType))
 				{
 					HandleTransformationFailure<Node>(
 						target,
-						$"Custom Deconstruct on struct type '{valueType.ToDisplayString(Jazor.Common.Format.NameFormat)}' is not supported because member struct runtime declarations are not emitted.");
+						$"Custom Deconstruct on struct type '{valueType.ToDisplayString(Jazor.Common.Format.NameFormat)}' is not supported because member struct runtime declarations are not emitted for this receiver.");
 					return;
 				}
 

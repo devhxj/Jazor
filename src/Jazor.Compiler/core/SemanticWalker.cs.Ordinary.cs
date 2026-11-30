@@ -1820,6 +1820,15 @@ public partial class SemanticWalker
 		if (mapper == TypeMapper.BigInt)
 			return new BigIntLiteral(new System.Numerics.BigInteger(0), "0n");
 
+		if (IsLoweredReadonlyStruct(type))
+		{
+			var namedType = (INamedTypeSymbol)type;
+			var arguments = ReadonlySourceStruct.NeedsZeroSelector(namedType)
+				? NodeList.From<Expression>(new BooleanLiteral(true, "true"))
+				: NodeList.Empty<Expression>();
+			return new NewExpression(BuildFullTypeName(type, argument)!, arguments);
+		}
+
 		if (TryBuildKnownDefaultConstructorExpression(type, argument, out var knownDefault) &&
 			knownDefault is not null)
 			return knownDefault;

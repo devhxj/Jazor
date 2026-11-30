@@ -142,7 +142,7 @@ public partial class SemanticWalker
 			ValidateStructuralPositionalMembers(targetTuple, namedType, method);
 
 		var requiresCall = !isPair && !useProperties;
-		if (requiresCall && !extension && sourceType.IsValueType)
+		if (requiresCall && !extension && sourceType.IsValueType && !IsLoweredReadonlyStruct(sourceType))
 			return HandleTransformationFailure<Node>(targetTuple,
 				$"Custom Deconstruct on struct type '{sourceType.ToDisplayString(Jazor.Common.Format.NameFormat)}' is not supported because member struct runtime declarations are not emitted.");
 

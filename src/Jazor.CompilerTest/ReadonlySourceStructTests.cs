@@ -1,0 +1,170 @@
+using Jazor.Compiler;
+using Jazor.NodeHost;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+
+namespace Jazor.ComplierTest;
+
+[TestClass]
+public sealed class ReadonlySourceStructTests
+{
+    [TestMethod]
+    public async Task ConvertModule_ReadonlyStruct_PreservesDefaultsAndByValueCalls()
+    {
+        var converter = Compile("""
+            public static class App
+            {
+                private static Value zero;
+                private static int calls;
+
+                public readonly struct Value
+                {
+                    private readonly int number;
+                    public bool IsSet { get; }
+                    public Value()
+                    {
+                        calls++;
+                        number = 7;
+                        IsSet = true;
+                    }
+
+                    public int Read() => number;
+                }
+
+                private static Value ResetCopy(Value copied)
+                {
+                    copied = default;
+                    return copied;
+                }
+
+                public static int Run()
+                {
+                    Value original = new();
+                    Value copy = original;
+                    Value reset = ResetCopy(copy);
+                    Value[] values = new Value[2];
+                    values[0] = copy;
+                    copy = default;
+                    return calls * 1000 + original.Read() * 100 + values[0].Read() * 10
+                        + values[1].Read() + zero.Read() + reset.Read() + copy.Read()
+                        + (original.IsSet && !values[1].IsSet && !zero.IsSet ? 1 : 0);
+                }
+            }
+            """);
+
+        await RunOnNode(converter, 1771);
+    }
+
+    [TestMethod]
+    public async Task ConvertModule_ReadonlyStruct_DeconstructsNestedTargetsInOrder()
+    {
+        var converter = Compile("""
+            public static class App
+            {
+                internal static int trace;
+
+                private static int Mark(int digit)
+                {
+                    trace = trace * 10 + digit;
+                    return 0;
+                }
+
+                public static int Run()
+                {
+                    Pair original = new Pair(4, 5);
+                    Pair copy = original;
+                    var target = new Target();
+                    Target Get(int digit) { Mark(digit); return target; }
+                    ((Get(1).Number, Get(2).Number), int unused) = (copy, 0);
+                    foreach (var (first, second) in new Pair[] { original })
+                        return trace * 100 + first * 10 + second + target.Number;
+                    return -1;
+                }
+
+                private sealed class Target
+                {
+                    public int Number;
+                }
+            }
+
+            public readonly struct Pair
+            {
+                public readonly int Left;
+                public readonly int Right;
+                public Pair(int left, int right) { Left = left; Right = right; }
+                public void Deconstruct(out int left, out int right)
+                {
+                    App.trace = App.trace * 10 + 3;
+                    left = Left;
+                    right = Right;
+                }
+            }
+            """);
+
+        await RunOnNode(converter, 123350);
+    }
+
+    [TestMethod]
+    [DataRow("struct Value { public int Number; }", "requires value copies and zero initialization")]
+    [DataRow("readonly struct Value { public readonly int[] Numbers; }", "requires value copies and zero initialization")]
+    public async Task ConvertModule_UnsupportedStruct_ReportsDeclaration(string declaration, string message)
+    {
+        var converter = Compile("public static class App { private " + declaration + " }");
+
+        var error = await Assert.ThrowsExactlyAsync<SymbolTransformationException>(converter.Convert);
+
+        StringAssert.Contains(error.Message, message, StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public async Task ConvertModule_ReadonlyStructBoxing_ReportsIdentityBoundary()
+    {
+        var converter = Compile("""
+            public static class App
+            {
+                private readonly struct Value { public readonly int Number; }
+                public static object Run() => new Value();
+            }
+            """);
+
+        var error = await Assert.ThrowsExactlyAsync<OperationTransformationException>(converter.Convert);
+
+        StringAssert.Contains(error.Message, "requires an independent CLR object identity", StringComparison.Ordinal);
+    }
+
+    private static AstConverter Compile(string source)
+    {
+        var tree = CSharpSyntaxTree.ParseText(source, TestMetadataReferences.PreviewParseOptions, "ReadonlySourceStruct.cs");
+        var compilation = CSharpCompilation.Create("ReadonlySourceStruct", [tree], TestMetadataReferences.Net11,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var errors = compilation.GetDiagnostics().Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ToArray();
+        Assert.IsEmpty(errors, string.Join(Environment.NewLine, errors.AsEnumerable()));
+        return new AstConverter(compilation.GetTypeByMetadataName("App")!, compilation.GetSemanticModel(tree));
+    }
+
+    private static async Task RunOnNode(AstConverter converter, int expected)
+    {
+        var module = await converter.Convert();
+        Assert.IsNotNull(module);
+        var root = Directory.CreateDirectory(Path.Combine(RepositoryTemp.Root, "readonly-struct-" + Guid.NewGuid().ToString("N")));
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(root.FullName, "app.mjs"), module.ToKnRECMAScript());
+            var testPath = Path.Combine(root.FullName, "test.mjs");
+            await File.WriteAllTextAsync(testPath, $$"""
+                import { Run } from "./app.mjs";
+                globalThis.__jazorTest("readonly source struct semantics", () => {
+                  const actual = Run();
+                  if (actual !== {{expected}})
+                    throw new Error(`expected {{expected}}, received ${actual}`);
+                });
+                """);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await NodeModuleRunner.RunAsync(root.FullName, testPath, cancellationToken: timeout.Token);
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+}
