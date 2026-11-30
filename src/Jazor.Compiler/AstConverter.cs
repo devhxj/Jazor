@@ -178,6 +178,9 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         if (symbol is null)
             throw new ArgumentNullException(nameof(symbol));
 
+        if (symbol is { TypeKind: TypeKind.Struct, IsRecord: false })
+            throw CreateUnsupportedStructDeclarationException(symbol);
+
         if (symbol.TypeKind != TypeKind.Class || symbol.IsRecord)
             throw new NotSupportedException($"Jazor runtime class conversion does not support {symbol.Kind}:{symbol.Name}.");
 
@@ -267,6 +270,8 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                 case INamedTypeSymbol recordType when recordType.IsRecord:
                     // record 统一走 structural lowering，不发射模块级 runtime 声明。
                     break;
+                case INamedTypeSymbol { TypeKind: TypeKind.Struct } structure:
+                    throw CreateUnsupportedStructDeclarationException(structure);
                 case INamedTypeSymbol @enum when @enum.TypeKind == TypeKind.Enum:
                     // enum 在模块层走“声明擦除 + 使用点常量化”路线：
                     // 定义只存在于编译期，运行时不生成独立声明对象。
@@ -1621,6 +1626,8 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                 case INamedTypeSymbol nestedRecord when nestedRecord.IsRecord:
                     // record 在成员类内同样只保留编译期/结构化值语义，不发射 runtime class。
                     break;
+                case INamedTypeSymbol { TypeKind: TypeKind.Struct } structure:
+                    throw CreateUnsupportedStructDeclarationException(structure);
                 case INamedTypeSymbol { TypeKind: TypeKind.Interface or TypeKind.Delegate }:
                     // 成员类里的编译期契约不占用运行时成员名。
                     break;
@@ -2830,6 +2837,19 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             return false;
 
         return method.MethodKind is MethodKind.Ordinary or MethodKind.PropertyGet or MethodKind.PropertySet or MethodKind.SharedConstructor;
+    }
+
+    private static SymbolTransformationException CreateUnsupportedStructDeclarationException(INamedTypeSymbol type)
+    {
+        // Source structs need independent copies. A ref struct additionally needs
+        // addressable storage for by-reference fields and method boundaries.
+        var name = type.ToDisplayString(Format.NameFormat);
+        var message = type.IsRefLikeType
+            ? $"Ref struct '{name}' requires value copies and a by-reference storage-location protocol."
+            : $"Struct '{name}' requires value copies and zero initialization at storage boundaries.";
+
+        return new SymbolTransformationException(type.Kind, message,
+            type.Locations.FirstOrDefault(location => location.IsInSource) ?? Location.None);
     }
 
     private static bool IsRuntimeMemberClass(INamedTypeSymbol type)

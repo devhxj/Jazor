@@ -25,15 +25,29 @@ public sealed class ESGeneratorDiagnosticLocationTests
     }
 
     [TestMethod]
-    public void ModuleGenerationFailure_WithoutSourceLocation_PointsToModuleDeclaration()
+    [DataRow("public struct Value { public int Number; public Value(int number) => Number = number; }",
+        "public static int Run() => new Value(2).Number;", "requires value copies and zero initialization")]
+    [DataRow("public struct Value { public int Number; }",
+        "public static int Run() { Value[] values = new Value[1]; Value copy = values[0]; return Read(copy); } private static int Read(Value value) => value.Number;",
+        "requires value copies and zero initialization")]
+    [DataRow("public ref struct Value { public int Number; }",
+        "public static int Run() { Value value = default; return value.Number; }",
+        "requires value copies and a by-reference storage-location protocol")]
+    [DataRow("public ref struct Value { public ref int Number; public Value(ref int number) => Number = ref number; }",
+        "public static int Run() { int number = 1; Value value = new(ref number); Value copy = value; return Read(copy); } private static int Read(Value value) => value.Number;",
+        "requires value copies and a by-reference storage-location protocol")]
+    public void ModuleGenerationFailure_PointsToUnsupportedStructDeclaration(
+        string declaration, string use, string expectedMessage)
     {
-        var entry = Parse("using ECMAScript; [ECMAScriptModule(\"m.mjs\")] public static class App { public struct Unsupported {} }", "App.cs");
+        var entry = Parse("using ECMAScript; [ECMAScriptModule(\"m.mjs\")] public static partial class App {}",
+            "App.cs");
+        var implementation = Parse("public static partial class App { " + declaration + use + " }", "App.Values.cs");
 
-        var diagnostic = RunGenerator(entry);
+        var diagnostic = RunGenerator(entry, implementation);
 
-        Assert.AreSame(entry, diagnostic.Location.SourceTree);
-        Assert.AreEqual(entry.GetRoot().ChildNodes().Last().Span, diagnostic.Location.SourceSpan);
-        StringAssert.Contains(diagnostic.GetMessage(), "does not support NamedType:Unsupported", StringComparison.Ordinal);
+        Assert.AreSame(implementation, diagnostic.Location.SourceTree);
+        Assert.AreEqual("Value", implementation.GetText().ToString(diagnostic.Location.SourceSpan));
+        StringAssert.Contains(diagnostic.GetMessage(), expectedMessage, StringComparison.Ordinal);
     }
 
     private static SyntaxTree Parse(string source, string path) =>

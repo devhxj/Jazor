@@ -850,7 +850,7 @@ Assert.AreEqual(
     }
 
     [TestMethod]
-    public async Task Convert_ClassWithNestedStruct_ThrowsNotSupportedException()
+    public async Task Convert_ClassWithNestedStruct_ReportsNamedValueStorageBoundary()
     {
         var code = """
             public static class TestClass
@@ -865,9 +865,11 @@ Assert.AreEqual(
         var (classSymbol, semanticModel) = CompileAndGetSymbol(code);
         var converter = new AstConverter(classSymbol, semanticModel);
 
-        var exception = await Assert.ThrowsAsync<NotSupportedException>(converter.Convert);
+        var exception = await Assert.ThrowsExactlyAsync<SymbolTransformationException>(converter.Convert);
 
-        Assert.AreEqual("Jazor module class does not support NamedType:Data.", exception.Message);
+        Assert.AreEqual("Struct 'TestClass.Data' requires value copies and zero initialization at storage boundaries.",
+            exception.Message);
+        Assert.AreEqual("Data", exception.SourceLocation.SourceTree!.GetText().ToString(exception.SourceLocation.SourceSpan));
     }
 
     [TestMethod]
