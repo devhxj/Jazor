@@ -5042,12 +5042,17 @@ public sealed class AstConverterRuntimeClassScenarioTests
                     Box<int> missing = null;
                     int? absent = missing?.Read(second: Arg(4), first: Arg(5));
                     Func<int> classic = box.Classic;
+                    Func<string, int> projected = box.Read;
+                    Func<Box<int>, string, int> unbound = BoxExtensions.Read;
+                    Func<string, int> MakeProjected() => Receiver().Read;
+                    Func<string, int> firstProjected = MakeProjected();
+                    Func<string, int> secondProjected = MakeProjected();
                     box = new() { Data = 10 };
                     Func<int> MakeClassic() => Receiver().Classic;
                     Func<int> firstClassic = MakeClassic();
                     Func<int> secondClassic = MakeClassic();
                     return [ordered, trace, box.Read(""), BoxExtensions.Read(box, ""), box.Capture()(), box.Classic(), box.UseGeneric(10),
-                        absent ?? -1, classic(), firstClassic(), secondClassic()];
+                        absent ?? -1, classic(), firstClassic(), secondClassic(), projected(""), unbound(box, ""), firstProjected(""), secondProjected("")];
                 }
             }
 
@@ -5068,7 +5073,7 @@ public sealed class AstConverterRuntimeClassScenarioTests
             }
             """,
             "extension-block-methods");
-        return (fixture, [32, 12311, 10, 10, 10, 11, 10, -1, 9, 1232, 12312]);
+        return (fixture, [32, 1231111, 10, 10, 10, 11, 10, -1, 9, 123112, 1231112, 8, 10, 1231, 12311]);
     }
 
     private static (RuntimeClassFixture Fixture, int[] Expected) ExtensionBlockProperties_PreserveReadWriteOrderAndResults()

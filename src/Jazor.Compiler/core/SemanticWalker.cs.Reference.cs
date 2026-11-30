@@ -2643,9 +2643,17 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 			return WithOriginIfMissing(new SequenceExpression(NodeList.From(boundExtensionInitializations)), operation);
 		}
 
-		if (string.IsNullOrEmpty(alias) && TryBuildSourceExtensionCallee(operation.Method) is not null)
-			return HandleTransformationFailure<Node>(operation,
-				"Extension block method groups are not supported. Use an explicit lambda to invoke the extension member.");
+		if (string.IsNullOrEmpty(alias) && TryBuildSourceExtensionCallee(operation.Method) is { } sourceExtension)
+		{
+			if (operation.Instance is null)
+				return WithOriginIfMissing(sourceExtension, operation);
+
+			// The reduced extension's receiver is an explicit helper argument. Binding it
+			// here preserves its value across local reassignments and repeated conversions.
+			var receiver = Translate<Expression>(operation.Instance, argument);
+			var bind = new MemberExpression(sourceExtension, new Identifier("bind"), computed: false, optional: false);
+			return WithOriginIfMissing(new CallExpression(bind, NodeList.From<Expression>(Null, receiver), optional: false), operation);
+		}
 
 		if (string.IsNullOrEmpty(alias))
 			RejectUnsupportedRuntimeFallback(operation, operation.Method, "method reference", runtimeHostType);
