@@ -17,8 +17,8 @@
 
 **问题修复 · Bug Fixes**
 
-- 结构化 record 的自定义访问器会在使用处报错。record 和可空元组的位置模式修正了空值、类型判别及属性读取顺序。by @codex
-- Custom structural record accessors report an error at the use site. Positional patterns on records and nullable tuples handle nulls, type identity and property-read order correctly. by @codex
+- 结构化 record 的自定义访问器和普通实例方法在使用处报错，直接转成接口也会识别出缺失的方法。record 和可空元组的位置模式修正了空值、类型判别及属性读取顺序。by @codex
+- Custom accessors and ordinary instance methods on structural records report an error at the use site, including method calls through a direct interface cast. Positional patterns on records and nullable tuples handle nulls, type identity and property-read order correctly. by @codex
 - 空事件调用返回 `null` 并跳过实参。跨模块 `ref`/`out` 写入、按引用事件、指针、`stackalloc`、内联数组、`sizeof` 和终结器都有源码诊断。by @codex
 - Empty event invocation returns `null` and skips its arguments. Diagnostics identify unsupported cross-module `ref`/`out` writes, by-reference events, pointers, `stackalloc`, inline arrays, `sizeof` and finalizers at their source. by @codex
 - 快速入门补充 F5、`dotnet watch` 和从 JavaScript 调用 C# 的例子，Wiki 中文标题链接已修复。by @codex

@@ -687,6 +687,58 @@ public static class Util
             (IsObjectLiteralKeyType(key.Type) || PropertyPathSelector.IsPathParameter(key));
     }
 
+    internal static IMethodSymbol? GetErasedRecordInstanceMethod(IOperation operation)
+    {
+        var (method, receiver) = operation switch
+        {
+            IInvocationOperation call => (call.TargetMethod, call.Instance),
+            IMethodReferenceOperation reference => (reference.Method, reference.Instance),
+            _ => (null, null)
+        };
+        if (method is not { MethodKind: MethodKind.Ordinary, IsStatic: false })
+            return null;
+
+        var host = receiver?.Type;
+        if (method.ContainingType.TypeKind == TypeKind.Interface)
+        {
+            // An interface cast preserves the record object. Only inspect this receiver
+            // expression: a local or a user conversion may supply a different implementation.
+            while (receiver is not null && receiver.Type is not { IsRecord: true })
+            {
+                receiver = receiver switch
+                {
+                    IConversionOperation cast when cast.GetConversion() is
+                        { IsIdentity: true } or { IsReference: true } or { IsBoxing: true } => cast.Operand,
+                    IParenthesizedOperation parens => parens.Operand,
+                    IConditionalAccessInstanceOperation placeholder => GetConditionalReceiver(placeholder),
+                    _ => null
+                };
+            }
+            if (receiver?.Type is not INamedTypeSymbol record ||
+                record.FindImplementationForInterfaceMember(method.ConstructedFrom) is not IMethodSymbol implementation)
+                return null;
+            method = implementation;
+            host = record;
+        }
+        else if (method.ContainingType.IsRecord && operation is IInvocationOperation && HasECMAScriptInlineTemplate(method))
+        {
+            // A direct invocation can expand its own template without dispatching on the record.
+            return null;
+        }
+
+        return method.ContainingType.IsRecord && !method.IsImplicitlyDeclared &&
+            !IsECMAScriptRecordProxyMember(method, host) ? method : null;
+    }
+
+    private static IOperation? GetConditionalReceiver(IConditionalAccessInstanceOperation placeholder)
+    {
+        // In a?.B?.C the placeholder belongs to the access whose WhenNotNull contains it.
+        for (IOperation child = placeholder; child.Parent is { } parent; child = parent)
+            if (parent is IConditionalAccessOperation access && access.WhenNotNull == child)
+                return access.Operation;
+        return null;
+    }
+
     public static bool IsECMAScriptRecordProxyMember(ISymbol? symbol, ITypeSymbol? hostType = null)
     {
         if (symbol is null)

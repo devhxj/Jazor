@@ -11,6 +11,73 @@ namespace Jazor.CompilerTest;
 public sealed class StructuralRecordBoundaryTests
 {
     [TestMethod]
+    [DataRow("return new Counter(2).Read();", "new Counter(2).Read()", DisplayName = "Call on a new record")]
+    [DataRow("System.Func<int> read = row.Read; return read();", "row.Read", DisplayName = "Bound method group")]
+    [DataRow("return ((IReader)row).Read();", "((IReader)row).Read()", DisplayName = "Call through an interface cast")]
+    [DataRow("System.Func<int> read = ((IReader)row).Read; return read();", "((IReader)row).Read", DisplayName = "Interface method group")]
+    [DataRow("return ((IReader)row)?.Read() ?? 0;", ".Read()", DisplayName = "Conditional interface call")]
+    [DataRow("source.Changed += row.Read; return 0;", "row.Read", DisplayName = "Method group used as an event handler")]
+    public async Task Convert_StructuralRecordInstanceMethod_ReportsBoundUse(string body, string expectedSource)
+    {
+        var converter = CreateConverter($$"""
+            private static int calls;
+            public interface IReader { int Read(); }
+            public sealed record Counter(int Value) : IReader
+            {
+                public int Read() => this.Value + ++calls;
+            }
+            public sealed class Source { public event System.Func<int>? Changed; }
+            public static int Run(Counter row, Source source) { {{body}} }
+            """);
+        var failure = await Assert.ThrowsExactlyAsync<OperationTransformationException>(() => converter.Convert());
+        Assert.Contains("Structural record instance method 'Fixture.Counter.Read()'", failure.Message);
+        var location = failure.SourceLocation;
+        Assert.AreEqual(expectedSource, location.SourceTree!.GetText().ToString(location.SourceSpan));
+    }
+
+    [TestMethod]
+    public async Task Convert_BoxedRecordMethod_ReportsExplicitGenericImplementation()
+    {
+        var converter = CreateConverter("""
+            public interface IReader { int Read<T>(T input); }
+            public readonly record struct Reader(int Value) : IReader
+            {
+                int IReader.Read<T>(T input) => Value;
+            }
+            public static int Run(Reader row) => ((IReader)row).Read(2);
+            """);
+        var failure = await Assert.ThrowsExactlyAsync<OperationTransformationException>(() => converter.Convert());
+        Assert.Contains("IReader.Read<T>", failure.Message);
+        var location = failure.SourceLocation;
+        Assert.AreEqual("((IReader)row).Read(2)", location.SourceTree!.GetText().ToString(location.SourceSpan));
+    }
+
+    [TestMethod]
+    public async Task Convert_RecordHelperAndClassDispatch_PreserveBehaviorAndObjectLiteral()
+    {
+        var converter = CreateConverter("""
+            public sealed record Counter(int Value) { public int Read() => Value + 10; }
+            public interface IReader { int Read(); }
+            public sealed class ClassReader : IReader { public int Read() => 7; }
+            private static int creations;
+            private static int reads;
+            public static Counter Make() => new Counter(++creations);
+            public static int ReadData(this Counter row) => row.Value + ++reads;
+            public static int Run() => Make().ReadData() + ((IReader)new ClassReader()).Read();
+            """);
+        var script = (await converter.Convert())!.ToKnRECMAScript();
+        await RunScriptAsync(script, """
+            import { Make, Run } from './app.mjs';
+            import assert from 'node:assert/strict';
+            globalThis.__jazorTest('record helper and class dispatch', () => {
+                assert.equal(Run(), 9);
+                assert.deepEqual(Make(), { Value: 2 });
+                assert.equal(Run(), 12);
+            });
+            """);
+    }
+
+    [TestMethod]
     [DataRow("row.Next", "Next", "row.Next", DisplayName = "Getter mutates synthesized backing field")]
     [DataRow("row.Size = 3", "Size", "row.Size", DisplayName = "Setter transforms stored value")]
     [DataRow("new Options { Text = null }", "Text", "Text = null", DisplayName = "Null initializer calls setter")]
@@ -162,18 +229,23 @@ public sealed class StructuralRecordBoundaryTests
         Assert.Contains("instanceof Nominal", script);
         Assert.DoesNotContain("instanceof Row", script);
 
+        await RunScriptAsync(script, """
+            import { Run } from './app.mjs';
+            globalThis.__jazorTest('typed records and nominal classes', () => {
+                if (Run() !== true) throw new Error('Incorrect pattern, cast, or evaluation count');
+            });
+            """);
+    }
+
+    private static async Task RunScriptAsync(string script, string test)
+    {
         var root = Path.Combine(RepositoryTemp.Root, "structural-record-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try
         {
             await File.WriteAllTextAsync(Path.Combine(root, "app.mjs"), script);
             var testPath = Path.Combine(root, "test.mjs");
-            await File.WriteAllTextAsync(testPath, """
-                import { Run } from './app.mjs';
-                globalThis.__jazorTest('typed records and nominal classes', () => {
-                    if (Run() !== true) throw new Error('Incorrect pattern, cast, or evaluation count');
-                });
-                """);
+            await File.WriteAllTextAsync(testPath, test);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             await NodeModuleRunner.RunAsync(root, testPath, cancellationToken: timeout.Token);
         }

@@ -147,6 +147,8 @@ public sealed partial class SemanticWalker
                 CallbackUsesReceiver: false);
         }
 
+        // Event handlers bind the receiver and callback separately, bypassing VisitMethodReference.
+        RejectErasedRecordInstanceMethod(methodReference);
         if (!IsModuleDeclaredEventHandlerMethod(methodReference.Method))
         {
             return HandleTransformationFailure<EventHandlerBinding>(

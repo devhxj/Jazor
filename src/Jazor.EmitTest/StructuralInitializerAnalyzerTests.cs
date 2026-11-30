@@ -55,6 +55,26 @@ public sealed class StructuralInitializerAnalyzerTests
         Assert.AreEqual("row.Next", diagnostic.Location.SourceTree!.GetText().ToString(diagnostic.Location.SourceSpan));
     }
 
+    [TestMethod]
+    [DataRow("return ((IReader)row).Read();", "((IReader)row).Read()")]
+    [DataRow("System.Func<int> f = ((IReader)row).Read; return f();", "((IReader)row).Read")]
+    public async Task Analyze_RecordMethodThroughInterface_ReportsAuthoredUse(string body, string expectedSource)
+    {
+        var diagnostic = await GetSingleDiagnostic($$"""
+            using ECMAScript;
+            [ECMAScriptModule("reader.mjs")]
+            public static class Reader
+            {
+                public interface IReader { int Read(); }
+                public sealed record Row(int Value) : IReader { public int Read() => Value; }
+                public static int Run(Row row) { {{body}} }
+            }
+            """);
+        Assert.AreEqual("JAZOR001", diagnostic.Id);
+        Assert.Contains("Row.Read()", diagnostic.GetMessage());
+        Assert.AreEqual(expectedSource, diagnostic.Location.SourceTree!.GetText().ToString(diagnostic.Location.SourceSpan));
+    }
+
     private static async Task<Diagnostic> GetSingleDiagnostic(string source)
     {
         var tree = CSharpSyntaxTree.ParseText(source, path: "fixture.cs");

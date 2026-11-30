@@ -320,6 +320,16 @@ public partial class Analyzer : DiagnosticAnalyzer
 	private static bool IsWhiteListedMember(ISymbol symbol)
 		=> WhiteListLookup.TryGetValue(WhiteList.Members, symbol, out _, out _);
 
+	private static bool ReportErasedRecordInstanceMethod(OperationAnalysisContext context)
+	{
+		if (Util.GetErasedRecordInstanceMethod(context.Operation) is not { } method)
+			return false;
+
+		context.ReportDiagnostic(Diagnostic.Create(Rule, context.Operation.Syntax.GetLocation(),
+			method.OriginalDefinition.ToDisplayString(Format.NameFormat)));
+		return true;
+	}
+
 	private static bool IsRenderTreeBuilderEventModifier(IMethodSymbol method)
 	{
 		var original = (method.ReducedFrom ?? method).OriginalDefinition;
@@ -778,7 +788,7 @@ public partial class Analyzer : DiagnosticAnalyzer
 						return;
 					}
 
-					if (Util.IsObjectLiteralAddInitializer(invocation))
+					if (Util.IsObjectLiteralAddInitializer(invocation) || ReportErasedRecordInstanceMethod(ctx))
 						return;
 
 					if (!Util.IsECMAScriptRecordProxyMember(
@@ -907,6 +917,8 @@ public partial class Analyzer : DiagnosticAnalyzer
 					var key = operation.Method.OriginalDefinition.ToDisplayString(Format.NameFormat);
                     CheckType(ctx.ReportDiagnostic, operation.Method.ContainingType, operation.Syntax.GetLocation());
 					CheckTypeArguments(ctx.ReportDiagnostic, operation.Method.TypeArguments, operation.Syntax.GetLocation());
+					if (ReportErasedRecordInstanceMethod(ctx))
+						return;
 					if (!Util.IsECMAScriptRecordProxyMember(
 							operation.Method,
 							operation.Instance?.Type ?? operation.Method.ContainingType) &&

@@ -332,6 +332,13 @@ public sealed partial class SemanticWalker : OperationVisitor<SenseArgument, Nod
             $"External member '{symbol.OriginalDefinition.ToDisplayString(Format.NameFormat)}' is not supported and cannot fall back to raw JavaScript {usage}. A generated source implementation, module artifact or explicit host mapping is required.");
     }
 
+    private void RejectErasedRecordInstanceMethod(IOperation operation)
+    {
+        if (Util.GetErasedRecordInstanceMethod(operation) is { } method)
+            HandleTransformationFailure<Node>(operation,
+                $"Structural record instance method '{method.ToDisplayString()}' has no implementation on the emitted object literal. Move the behavior to a module or extension helper, or use a class.");
+    }
+
     private bool IsSupportedExternalType(IOperation operation, ITypeSymbol typeSymbol)
         => FindFirstUnsupportedExternalType(operation, typeSymbol) is null;
 

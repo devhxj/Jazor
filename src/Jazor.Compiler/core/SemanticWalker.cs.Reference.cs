@@ -2460,6 +2460,7 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 		if (Host?.RewriteMethodReferencePreorder(operation, argument) is Expression preorderHostExpression)
 			return WithOriginIfMissing(preorderHostExpression, operation);
 
+		RejectErasedRecordInstanceMethod(operation);
 		var runtimeHostType = GetRuntimeMemberHostType(operation, operation.Method, operation.Instance?.Type);
 
 		RejectUnsupportedNativeMapSetEqualityBoundaryIfNeeded(
@@ -3037,6 +3038,8 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 
 		// CLR mappings own supported member semantics. Compiler intrinsics are only a fallback for
 		// members without Compile/Alias/Inline/Import mappings.
+		if (invocationOperation is not null)
+			RejectErasedRecordInstanceMethod(invocationOperation);
 		var mapperExpr = GetWhiteListExpression(targetMethod, argument, arguments, instance, out var alias, ownerOperation);
 		if (mapperExpr is not null)
 			return mapperExpr;

@@ -4746,7 +4746,7 @@ public sealed class SemanticWalkerReferenceTest
 			_ = walker.Visit(block, new());
 		});
 
-		StringAssert.Contains(exception.Message, "External member");
+		StringAssert.Contains(exception.Message, "Structural record instance method");
 		StringAssert.Contains(exception.Message, "PersonProps.Format()");
 	}
 
@@ -4775,7 +4775,7 @@ public sealed class SemanticWalkerReferenceTest
 			_ = walker.Visit(block, new());
 		});
 
-		StringAssert.Contains(exception.Message, "External member");
+		StringAssert.Contains(exception.Message, "Structural record instance method");
 		StringAssert.Contains(exception.Message, "PersonProps.Format()");
 	}
 
