@@ -121,6 +121,22 @@ public sealed class AstConverterInterpolatedHandlerTests
             }
 
             public static string RunOrdinary(int value) => $"ordinary {value}";
+            [InterpolatedStringHandler]
+            public struct NestedHandler
+            {
+                public NestedHandler(int literalLength, int formattedCount) => Record("N");
+                public void AppendLiteral(string value) => Record(value);
+                public void AppendFormatted<T>(T value) => Record("F");
+            }
+
+            static void WriteNested(NestedHandler handler) { trace += "W"; }
+            public static string RunNested(int value)
+            {
+                trace = "";
+                WriteNested($"nested {value}");
+                return trace;
+            }
+
             public static void Record(string text) { trace += text; }
 
             static void WriteTopLevel(TopLevelHandler handler) { trace += "W"; }
@@ -182,7 +198,7 @@ public sealed class AstConverterInterpolatedHandlerTests
         {
             var type = context.LoadFromStream(image).GetType("Fixture")!;
             var cases = new[] { ("Run", (int?)0), ("Run", 1), ("Run", 2), ("Run", 3), ("RunNamed", null), ("RunVoid", null), ("RunOrdinary", 55),
-                ("RunConverted", null), ("RunTopLevel", 6), ("RunStateless", 0), ("RunStateless", 1), ("RunStateless", 2) };
+                ("RunConverted", null), ("RunTopLevel", 6), ("RunNested", 9), ("RunStateless", 0), ("RunStateless", 1), ("RunStateless", 2) };
             var assertions = new List<string>();
             foreach (var (name, value) in cases)
             {
@@ -190,7 +206,10 @@ public sealed class AstConverterInterpolatedHandlerTests
                 assertions.Add(FormattableString.Invariant($"assert.equal({name}({value}), {JsonSerializer.Serialize(expected)});"));
             }
 
-            var script = (await Convert(compilation))!.ToKnRECMAScript();
+            var module = (await Convert(compilation))!;
+            Assert.HasCount(1, module.Body.OfType<Acornima.Ast.ClassDeclaration>()
+                .Where(declaration => declaration.Id!.Name == "NestedHandler"));
+            var script = module.ToKnRECMAScript();
             Assert.AreEqual(script, (await Convert(compilation))!.ToKnRECMAScript());
             var root = Path.Combine(RepositoryTemp.Root, "interpolated-handler-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(root);
@@ -199,7 +218,7 @@ public sealed class AstConverterInterpolatedHandlerTests
                 await File.WriteAllTextAsync(Path.Combine(root, "app.mjs"), script);
                 var testPath = Path.Combine(root, "test.mjs");
                 await File.WriteAllTextAsync(testPath, """
-                    import { Run, RunNamed, RunVoid, RunOrdinary, RunConverted, RunTopLevel, RunStateless } from './app.mjs';
+                    import { Run, RunNamed, RunVoid, RunOrdinary, RunConverted, RunTopLevel, RunNested, RunStateless } from './app.mjs';
                     import assert from 'node:assert/strict';
                     globalThis.__jazorTest('CLR interpolated string handlers', () => {
                     """ + Environment.NewLine + string.Join(Environment.NewLine, assertions) + Environment.NewLine + "});");
@@ -256,7 +275,7 @@ public sealed class AstConverterInterpolatedHandlerTests
             public static void Run(int value) => Write($"{value}");
             """);
         var failure = await Assert.ThrowsExactlyAsync<SymbolTransformationException>(() => Convert(compilation));
-        Assert.Contains("must be a class", failure.Message);
+        Assert.Contains("stateless source struct", failure.Message);
         var location = failure.SourceLocation;
         Assert.AreEqual("interpolated-handler.cs", location.SourceTree!.FilePath);
         Assert.AreEqual("Handler", location.SourceTree.GetText().ToString(location.SourceSpan));

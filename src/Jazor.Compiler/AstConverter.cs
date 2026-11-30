@@ -310,9 +310,9 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                     await ConvertModuleMethod(members, func, cancellationToken);
                     break;
                 case INamedTypeSymbol handler when handler.TypeKind == TypeKind.Struct &&
-                    Util.HasAttribute(handler, "System.Runtime.CompilerServices.InterpolatedStringHandlerAttribute"):
+                    Util.HasAttribute(handler, StatelessSourceHandler.AttributeName) && !StatelessSourceHandler.CanLower(handler):
                     throw new SymbolTransformationException(handler.Kind,
-                        $"Interpolated string handler '{handler.Name}' must be a class declared in the same Jazor module.",
+                        $"Interpolated string handler '{handler.Name}' must be a source class or a stateless source struct captured by the Jazor module.",
                         handler.Locations.FirstOrDefault(static location => location.IsInSource) ?? Location.None);
                 case INamedTypeSymbol @class when IsRuntimeMemberClass(@class):
                     AppendModuleClass(members, @class, emittedMemberClasses, cancellationToken);
