@@ -633,9 +633,17 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         AddExtensionReceiverParameter(symbol, parameters);
 		var refParas = new List<Expression>();
 		var hasReturn = !symbol.ReturnsVoid;
+        var implementation = symbol.PartialImplementationPart ?? symbol;
         foreach (var item in symbol.Parameters)
         {
-            var expr = ConvertParameter(item);
+            var implementationParameter = implementation.Parameters[item.Ordinal];
+            // C# supplies a bound argument for omissions. Generic null metadata
+            // represents a type-dependent default and cannot initialize a JS parameter.
+            var parameterIdentifier = new Identifier(implementationParameter.Name);
+            var expr = item is { HasExplicitDefaultValue: true, ExplicitDefaultValue: null, Type: ITypeParameterSymbol { IsReferenceType: false } }
+                && _runtimeWitnesses.IsEligible(symbol)
+                ? parameterIdentifier
+                : ConvertParameter(item, parameterIdentifier);
             parameters.Add(expr);
             if (item.RefKind is RefKind.Out or RefKind.Ref)
                 refParas.Add(expr);
@@ -647,7 +655,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         // 获取方法体
         BlockSyntax? blockSyntax = null;
         ExpressionSyntax? expressionSyntax = null;
-        foreach (var reference in symbol.DeclaringSyntaxReferences)
+        foreach (var reference in implementation.DeclaringSyntaxReferences)
         {
             var syntax = await reference.GetSyntaxAsync(cancellationToken);
             if (syntax is MethodDeclarationSyntax methodDecl)
@@ -2900,9 +2908,9 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             throw new NotSupportedException($"No supported base constructor for the implicit base() call on {derivedType.Name}.");
     }
 
-    private Expression ConvertParameter(IParameterSymbol parameter)
+    private Expression ConvertParameter(IParameterSymbol parameter, Identifier? identifier = null)
     {
-        var identifier = new Identifier(parameter.Name);
+        identifier ??= new Identifier(parameter.Name);
         if (parameter.HasExplicitDefaultValue)
         {
             var right = CreateParameterDefaultValue(parameter);

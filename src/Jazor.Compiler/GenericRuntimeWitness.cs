@@ -77,7 +77,7 @@ internal sealed class GenericRuntimeWitness(Compilation compilation, INamedTypeS
 
     internal ImmutableArray<Slot> GetSlots(IMethodSymbol method)
     {
-        method = method.OriginalDefinition;
+        method = (method.PartialDefinitionPart ?? method).OriginalDefinition;
         if (!IsEligible(method))
             return [];
 
@@ -111,7 +111,7 @@ internal sealed class GenericRuntimeWitness(Compilation compilation, INamedTypeS
         return slots;
     }
 
-    private bool IsEligible(IMethodSymbol method)
+    internal bool IsEligible(IMethodSymbol method)
     {
         method = method.OriginalDefinition;
         return method is { IsStatic: true, DeclaredAccessibility: Accessibility.Private, Arity: 1, MethodKind: MethodKind.Ordinary } &&
@@ -139,7 +139,9 @@ internal sealed class GenericRuntimeWitness(Compilation compilation, INamedTypeS
 
             foreach (var candidate in OperationTree.EnumerateInFunction(operation))
             {
-                if (candidate is IDefaultValueOperation { IsImplicit: false } &&
+                // Roslyn binds an omitted default(T) argument as an implicit default in the caller.
+                if (candidate is IDefaultValueOperation &&
+                    (!candidate.IsImplicit || candidate.Parent is IArgumentOperation { ArgumentKind: ArgumentKind.DefaultValue }) &&
                     !parameter.IsReferenceType && SymbolEqualityComparer.Default.Equals(candidate.Type, parameter))
                     usesDefault = true;
 

@@ -62,6 +62,44 @@ public sealed class GenericDefaultAndConstructionBoundaryTests
     }
 
     [TestMethod]
+    public async Task RuntimeWitnesses_FollowOptionalArguments()
+    {
+        await VerifyRuntimeDefaults("""
+            private static T Add<T>(T left, T right, bool useDefault = true)
+                where T : IAdditionOperators<T, T, T> =>
+                checked(left + (useDefault ? default(T) : right));
+            public static int Run()
+            {
+                var order = 0;
+                var omitted = Add(right: order = 2, left: order = order * 10 + 3);
+                return omitted == 23 && order == 23 ? Add(3, 4, false) : -1;
+            }
+            """, 7);
+    }
+
+    [TestMethod]
+    public async Task PrivateGenericDefault_OptionalValueSupportsClosedAndForwardedCalls()
+    {
+        await VerifyRuntimeDefaults("""
+            private static T Pick<T>(T value = default(T)) => value;
+            private static T Forward<T>() => Pick<T>();
+            public static int Run() =>
+                Pick<int>() == 0 && Pick(7) == 7 && !Forward<bool>() && Forward<string>() == null ? 1 : 0;
+            """, 1);
+    }
+
+    [TestMethod]
+    public async Task PrivateGenericDefault_PartialImplementationUsesWitness()
+    {
+        await VerifyRuntimeDefaults("""
+            private static partial T Pick<T>(T value, bool useDefault = true);
+            private static partial T Pick<T>(T implementationValue, bool implementationDefault) =>
+                implementationDefault ? default(T) : implementationValue;
+            public static int Run() => !Pick(true) && Pick(3) == 0 && Pick(3, false) == 3 ? 1 : 0;
+            """, 1);
+    }
+
+    [TestMethod]
     public async Task PrivateGenericDefault_MethodGroupReportsAuthoredReference()
     {
         await AssertBoundaryFailure(
@@ -152,8 +190,9 @@ public sealed class GenericDefaultAndConstructionBoundaryTests
         var tree = CSharpSyntaxTree.ParseText($$"""
             #nullable enable
             using System;
+            using System.Numerics;
             public class Widget { }
-            public static class M { {{members}} }
+            public static partial class M { {{members}} }
             """, TestMetadataReferences.PreviewParseOptions, "generic-runtime-data.cs");
         var compilation = CSharpCompilation.Create("GenericRuntimeData", [tree], TestMetadataReferences.Net11,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
