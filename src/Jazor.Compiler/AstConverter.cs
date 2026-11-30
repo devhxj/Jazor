@@ -1986,6 +1986,32 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                     AddRuntimeClassJavaScriptName(instanceNames, member, Util.GetConfigOrSymbolName(member), runtimeType);
             }
         }
+        // An inherited own field shadows a derived prototype member in JavaScript.
+        // Preserve public field keys and diagnose an unrepresentable prototype collision.
+        var inheritedFields = new Dictionary<string, IFieldSymbol>(StringComparer.Ordinal);
+        for (var parent = runtimeType.BaseType; parent is not null &&
+            ModuleDeclaredNames.ContainsKey(parent.OriginalDefinition); parent = parent.BaseType)
+        {
+            foreach (var field in parent.GetMembers().OfType<IFieldSymbol>())
+            {
+                if (!field.IsImplicitlyDeclared && !field.IsStatic &&
+                    (field.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal ||
+                        Util.RequiresProtectedFieldStorage(field)) && ShouldIncludeMemberClassMember(field))
+                    inheritedFields[Util.GetRuntimeClassFieldName(field)] = field;
+            }
+        }
+        foreach (var member in runtimeType.GetMembers())
+        {
+            if (member.IsStatic || !ShouldIncludeMemberClassMember(member) ||
+                member is not (IPropertySymbol { IsIndexer: false } or IMethodSymbol { MethodKind: MethodKind.Ordinary }))
+                continue;
+
+            var name = Util.GetConfigOrSymbolName(member);
+            if (inheritedFields.TryGetValue(name, out var field))
+                throw new SymbolTransformationException(member.Kind,
+                    $"JavaScript member name '{name}' would be shadowed by inherited field '{field.ToDisplayString()}'. Rename the member or give it a distinct ECMAScriptName.", member.Locations[0]);
+        }
+
         foreach (var (contract, _) in GetImplicitDisposeBindings(runtimeType))
             AddRuntimeClassJavaScriptName(instanceNames, contract, Util.GetDisposeInterfaceSlot(contract)!, runtimeType);
 
@@ -2206,6 +2232,10 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         var message = $"Jazor runtime class '{runtimeType.ToDisplayString(Format.NameFormat)}' has duplicate JavaScript member name '{name}' for '" +
             $"{existingSymbol.ToDisplayString(Format.NameFormat)}' and '{symbol.ToDisplayString(Format.NameFormat)}'. " +
             "Use unique member names or explicit ECMAScriptName mappings.";
+        // Primary-constructor storage is compiler-owned. Point the diagnostic at
+        // the authored member whose chosen name overlaps that storage.
+        if (symbol is IParameterSymbol)
+            throw new SymbolTransformationException(existingSymbol.Kind, message, existingSymbol.Locations[0]);
         if (existingSymbol.IsAbstract && !SymbolEqualityComparer.Default.Equals(existingSymbol.ContainingType, runtimeType))
             throw new SymbolTransformationException(symbol.Kind, message, symbol.Locations[0]);
         throw new NotSupportedException(message);

@@ -114,6 +114,24 @@ public sealed class AstConverterRuntimeClassScenarioTests
     }
 
     [TestMethod]
+    public async Task ConvertModule_BaseFieldAndDerivedPropertyWithSameKey_ReportsDerivedProperty()
+    {
+        var fixture = CompileModule("""
+            public static class TestModule
+            {
+                public class Parent { public int Value = 1; }
+                public class Child : Parent { public new int Value => base.Value + 1; }
+            }
+            """, "ast-converter-runtime-class.base-field-property-collision");
+        var error = await Assert.ThrowsExactlyAsync<SymbolTransformationException>(
+            () => new AstConverter(fixture.Module, fixture.SemanticModel).Convert());
+
+        Assert.Contains("would be shadowed by inherited field", error.Message);
+        Assert.AreEqual("Value", error.SourceLocation.SourceTree!.GetText().ToString(error.SourceLocation.SourceSpan));
+        Assert.Contains("public new int Value", error.SourceLocation.SourceTree.GetText().Lines.GetLineFromPosition(error.SourceLocation.SourceSpan.Start).ToString());
+    }
+
+    [TestMethod]
     public async Task ConvertModule_BaseFields_KeepHiddenSlotsSeparateAcrossUpdatesAndRefCalls()
     {
         var fixture = CompileModule(
@@ -469,7 +487,7 @@ public sealed class AstConverterRuntimeClassScenarioTests
         StringAssert.Contains(exception.Message, "duplicate JavaScript member name", StringComparison.Ordinal, scenarioId);
         StringAssert.Contains(exception.Message, storageName, StringComparison.Ordinal, scenarioId);
         StringAssert.Contains(exception.Message, "Read", StringComparison.Ordinal, scenarioId);
-        Assert.AreEqual("ReleaseSession", exception.SourceLocation.SourceTree!.GetText().ToString(exception.SourceLocation.SourceSpan));
+        Assert.AreEqual("Read", exception.SourceLocation.SourceTree!.GetText().ToString(exception.SourceLocation.SourceSpan));
     }
 
     [TestMethod]

@@ -367,6 +367,26 @@ public sealed class OrdinaryLibraryImportTests
     }
 
     [TestMethod]
+    public async Task Import_HiddenPublicFields_UseSeparateRecoveredSlots()
+    {
+        using var fixture = new Fixture("""
+            namespace Ordinary;
+            public class Parent { public int Value; }
+            public sealed class Child : Parent { public new int Value; }
+            """);
+        await fixture.Compile("""
+            public static int Run()
+            {
+                var child = new Ordinary.Child { Value = 7 };
+                Ordinary.Parent parent = child;
+                parent.Value = 3;
+                return parent.Value * 10 + child.Value;
+            }
+            """);
+        await fixture.AssertRun(37);
+    }
+
+    [TestMethod]
     public async Task Import_StaticInitializerReadingLaterField_ObservesZeroedStorage()
     {
         using var fixture = new Fixture("""

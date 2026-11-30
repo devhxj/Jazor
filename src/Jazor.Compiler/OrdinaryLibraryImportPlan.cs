@@ -106,9 +106,13 @@ public sealed class OrdinaryLibraryImportPlan
     {
         if (!TryGetRecoveredMember(member, out var recovered, out _))
             throw new NotSupportedException($"Member '{member}' has no recovered implementation binding.");
-        return recovered is IMethodSymbol { AssociatedSymbol: IPropertySymbol { IsIndexer: true } } accessor
-            ? Util.GetMemberIndexerAccessorHelperName(accessor)
-            : Util.GetConfigOrSymbolName(recovered);
+        return recovered switch
+        {
+            IMethodSymbol { AssociatedSymbol: IPropertySymbol { IsIndexer: true } } accessor
+                => Util.GetMemberIndexerAccessorHelperName(accessor),
+            IFieldSymbol field when field.ContainingType is { IsStatic: false } => Util.GetRuntimeClassFieldName(field),
+            _ => Util.GetConfigOrSymbolName(recovered)
+        };
     }
 
     internal bool RequiresConstructorSelector(IMethodSymbol constructor)

@@ -468,6 +468,9 @@ JavaScript 原生支持 `class extends`、`super(...)` 和 prototype dispatch。
 - base method / accessor 与 JS prototype 语义相近，可以走 `super`；
 - 同模块 `base.Field` 按 Roslyn 绑定使用实例上的字段槽。隐藏字段用按声明符号生成的名称隔离，
   protected 字段用派生类可访问的同类槽；private 字段继续走现有私有存储。
+- 派生字段的 C# 名称与基类的公开或内部 JavaScript 成员键冲突时，派生字段使用按声明生成的独立槽。
+  普通库恢复编译使用同一规则解析字段引用。若基类的实例字段会遮蔽派生属性或普通方法，
+  则在派生成员处报告冲突，保留基类已有的字段键。
 - 编译器无法确认字段的声明归属时显式失败并定位到整个字段引用。
 
 需要明确排除或单独设计的内容：
