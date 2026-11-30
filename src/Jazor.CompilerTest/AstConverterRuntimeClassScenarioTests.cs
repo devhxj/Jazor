@@ -23,11 +23,15 @@ public sealed class AstConverterRuntimeClassScenarioTests
                 private static int trace;
                 static TestModule() { trace = 1; }
                 public static int ReadTrace() => trace;
+                public static void ResetTrace() => trace = 0;
                 private static int Mark(int value) => trace = trace * 10 + value;
                 public static int Read() => First.Value;
                 public static int ReadOther() => Second.Value;
                 public static int ReadFailed() => Failed.Value;
                 public static int Create() => new Instance().Read();
+                public static int ReadDerived() => Derived.Own();
+                public static int ReadInherited() => Derived.Inherited();
+                public static void Construct() => _ = new Derived();
                 public class First
                 {
                     public static int Value = Mark(2);
@@ -45,9 +49,22 @@ public sealed class AstConverterRuntimeClassScenarioTests
                 }
                 public class Instance
                 {
-                    private static int value;
-                    static Instance() => value = Mark(5);
-                    public int Read() => value;
+                    private readonly int initialTrace = Mark(6);
+                    static Instance() => Mark(5);
+                    public int Read() => initialTrace;
+                }
+                public class Base
+                {
+                    static Base() => Mark(8);
+                    public Base() => Mark(9);
+                    protected static int Value { get; set; } = 4;
+                    public static int Inherited() => Value;
+                }
+                public class Derived : Base
+                {
+                    static Derived() => Mark(7);
+                    public Derived() => Mark(0);
+                    public static int Own() => 3;
                 }
             }
             """,
@@ -65,7 +82,7 @@ public sealed class AstConverterRuntimeClassScenarioTests
             var testPath = Path.Combine(root, "module.test.mjs");
             await File.WriteAllTextAsync(testPath,
                 """
-                import { ReadTrace, Read, ReadOther, ReadFailed, Create } from "./module.mjs";
+                import { ReadTrace, Read, ReadOther, ReadFailed, Create, ReadDerived, ReadInherited, Construct, ResetTrace } from "./module.mjs";
                 globalThis.__jazorTest("explicit static constructor initialization", () => {
                     if (ReadTrace() !== 1 || Read() !== 14 || ReadOther() !== 13 || Read() !== 14 || ReadTrace() !== 123)
                         throw new Error("first use and reentrant initialization order");
@@ -75,8 +92,16 @@ public sealed class AstConverterRuntimeClassScenarioTests
                     }
                     if (errors.length !== 2 || errors[0] !== null || errors[1] !== null || ReadTrace() !== 1234)
                         throw new Error("failed initializer executed twice or changed exception");
-                    if (Create() !== 12345 || Create() !== 12345 || ReadTrace() !== 12345)
-                        throw new Error("construction must initialize exactly once");
+                    if (Create() !== 123456 || ReadTrace() !== 123456 || Create() !== 1234566)
+                        throw new Error("type initialization must precede instance field effects and run once");
+                    ResetTrace();
+                    if (ReadDerived() !== 3 || ReadTrace() !== 7)
+                        throw new Error("derived static method must initialize the derived type alone");
+                    if (ReadInherited() !== 4 || ReadTrace() !== 78)
+                        throw new Error("inherited static method must initialize its declaring type");
+                    Construct();
+                    if (ReadTrace() !== 7890)
+                        throw new Error("construction must run base and derived bodies in order");
                 });
                 """);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));

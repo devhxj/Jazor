@@ -1384,7 +1384,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             statements.AddRange(body.Body);
             body = new FunctionBody(NodeList.From(statements), body.Strict);
         }
-        if (GetExplicitStaticConstructor(containingType) is not null)
+        if (baseType is not null && GetExplicitStaticConstructor(containingType) is not null)
             body = PrependStaticInitialization(body, containingType);
 
         if (ReadonlySourceStruct.CanLower(lowering.Symbol.ContainingType))
@@ -1491,7 +1491,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                         $"No matching constructor overload for {containingType.Name}.")))));
 
         var body = new FunctionBody(NodeList.From(statements), strict: true);
-        if (GetExplicitStaticConstructor(containingType) is not null)
+        if (baseType is not null && GetExplicitStaticConstructor(containingType) is not null)
             body = PrependStaticInitialization(body, containingType);
         return new MethodDefinition(
             PropertyKind.Method,
@@ -1609,6 +1609,13 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             throw RejectStaticConstructor(staticConstructor, "member");
 
         var nodes = new List<Node>();
+        if (staticConstructor is not null && baseType is null && !symbol.IsStatic)
+        {
+            // Base-less JS classes evaluate instance fields before entering their
+            // constructor body, so the guard must precede the first instance field.
+            nodes.Add(new PropertyDefinition(new PrivateIdentifier("$initializeBeforeFields"),
+                BuildStaticInitializationCall(symbol), false, false, NodeList.Empty<Decorator>()));
+        }
         var staticInitializers = symbol.GetMembers().OfType<IFieldSymbol>()
             .Where(field => field.IsStatic && ShouldIncludeMemberClassMember(field.AssociatedSymbol ?? field))
             .Where(field => GetFieldInitializerSyntax(field) is not null).ToArray();
@@ -1752,8 +1759,8 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             }
         }
 
-        if (!hasExplicitConstructor && (baseType is not null || staticConstructor is not null))
-            nodes.Insert(0, CreateImplicitBaseConstructor(symbol, baseType, cancellationToken));
+        if (!hasExplicitConstructor && baseType is not null)
+            nodes.Insert(0, CreateImplicitBaseConstructor(symbol, cancellationToken));
 
         // Interface-typed calls use the same slot for explicit and public implementations.
         // A derived class that reimplements the interface can change its binding even
@@ -1837,11 +1844,13 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         => new(NodeList.From(new[] { CreateStaticInitializationCall(type) }.Concat(body.Body)), body.Strict);
 
     private Statement CreateStaticInitializationCall(INamedTypeSymbol type)
-        => new NonSpecialExpressionStatement(new CallExpression(
-            SymbolEqualityComparer.Default.Equals(type, _classSymbol)
+        => new NonSpecialExpressionStatement(BuildStaticInitializationCall(type));
+
+    private CallExpression BuildStaticInitializationCall(INamedTypeSymbol type)
+        => new(SymbolEqualityComparer.Default.Equals(type, _classSymbol)
                 ? new Identifier("$initializeType")
                 : new MemberExpression(new Identifier(GetModuleDeclaredName(type)), new Identifier("$initializeType"), false, false),
-            NodeList.Empty<Expression>(), false));
+            NodeList.Empty<Expression>(), false);
 
     private IEnumerable<Node> ConvertLazyStaticField(IFieldSymbol field)
     {
@@ -2601,11 +2610,11 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             authoredBase?.Type.GetLocation() ?? symbol.Locations.FirstOrDefault() ?? Location.None);
     }
 
-    private MethodDefinition CreateImplicitBaseConstructor(INamedTypeSymbol derivedType, INamedTypeSymbol? baseType, CancellationToken cancellationToken)
+    private MethodDefinition CreateImplicitBaseConstructor(INamedTypeSymbol derivedType, CancellationToken cancellationToken)
     {
         var body = new FunctionBody(
             strict: true,
-            body: baseType is null ? NodeList.Empty<Statement>() : NodeList.From(CreateSuperConstructorStatements(null, derivedType, cancellationToken)));
+            body: NodeList.From(CreateSuperConstructorStatements(null, derivedType, cancellationToken)));
         if (GetExplicitStaticConstructor(derivedType) is not null)
             body = PrependStaticInitialization(body, derivedType);
 
