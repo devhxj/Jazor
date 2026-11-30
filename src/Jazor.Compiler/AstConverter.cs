@@ -87,7 +87,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
     private sealed class ConstructorReferenceHost(IMethodSymbol constructor) : SemanticWalkerHost
     {
         public override Expression? RewriteParameterReference(IParameterReferenceOperation operation, SenseArgument argument)
-            => operation.Parameter.RefKind is RefKind.Ref or RefKind.Out &&
+            => operation.Parameter.RefKind is RefKind.Ref or RefKind.Out or RefKind.In &&
                SymbolEqualityComparer.Default.Equals(operation.Parameter.ContainingSymbol, constructor)
                 ? Util.CreateConstructorReferenceAccess(new Identifier(operation.Parameter.Name))
                 : null;

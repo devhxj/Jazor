@@ -436,21 +436,22 @@ public sealed class AstConverterConstructorRefOutScenarioTests
         var selector = Util.GetMemberConstructorHelperName(constructor);
         var script = module.ToKnRECMAScript();
 
-        StringAssert.Contains(script, $"new Probe(\"{selector}\", value + 1 | 0)", StringComparison.Ordinal);
-        StringAssert.Contains(script, $"super(\"{selector}\", 7)", StringComparison.Ordinal);
+        StringAssert.Contains(script, $"new Probe(\"{selector}\", {{ value: value + 1 | 0 }})", StringComparison.Ordinal);
+        StringAssert.Contains(script, $"super(\"{selector}\", {{ value: 7 }})", StringComparison.Ordinal);
         _ = new Parser().ParseModule(script);
     }
 
     [TestMethod]
-    [DataRow("in value")]
-    [DataRow("value")]
-    public async Task ConvertModule_InConstructorOverload_StorageArgumentHasSourceDiagnostic(string argument)
+    [DataRow("in Values[0]")]
+    [DataRow("Values[0]")]
+    public async Task ConvertModule_InConstructorOverload_UnsupportedStorageArgumentHasSourceDiagnostic(string argument)
     {
         var fixture = CompileModule(
             $$"""
             public static class TestModule
             {
-                public static Probe Run(int value) => new Probe({{argument}});
+                private static int[] Values = [1];
+                public static Probe Run() => new Probe({{argument}});
                 public class Probe
                 {
                     public Probe() { }
@@ -462,7 +463,7 @@ public sealed class AstConverterConstructorRefOutScenarioTests
         var exception = await Assert.ThrowsExactlyAsync<OperationTransformationException>(
             new AstConverter(fixture.Module, fixture.SemanticModel).Convert);
 
-        StringAssert.Contains(exception.Message, "requires a live readonly location", StringComparison.Ordinal);
+        StringAssert.Contains(exception.Message, "requires a supported live location", StringComparison.Ordinal);
         Assert.AreEqual(argument, exception.SourceLocation.SourceTree!.GetText().ToString(exception.SourceLocation.SourceSpan));
     }
 
@@ -477,7 +478,7 @@ public sealed class AstConverterConstructorRefOutScenarioTests
                 public static int Run(int input)
                 {
                     var shared = input;
-                    var first = new Probe(ref shared, ref shared);
+                    var first = new Probe(ref shared, in shared);
                     var second = new Probe(out var captured);
                     var derived = new Derived(shared);
                     try
@@ -492,7 +493,7 @@ public sealed class AstConverterConstructorRefOutScenarioTests
                 {
                     public int Value;
                     public Probe() { }
-                    public Probe(ref int first, ref int alias)
+                    public Probe(ref int first, in int alias)
                     {
                         first += 2;
                         Value = alias;
@@ -512,7 +513,7 @@ public sealed class AstConverterConstructorRefOutScenarioTests
 
                 public sealed class Derived : Probe
                 {
-                    public Derived(int value) : base(ref value, ref value) { Value += value; }
+                    public Derived(int value) : base(ref value, in value) { Value += value; }
                 }
             }
             """,

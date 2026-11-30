@@ -54,15 +54,19 @@ public partial class SemanticWalker
         var usesSelector = ShouldEmitMemberConstructorSelector(constructor);
         foreach (var argument in arguments)
         {
-            if (usesSelector && argument.Parameter!.RefKind == RefKind.In && IsReadonlyConstructorLocation(argument))
-                throw new OperationTransformationException(argument,
-                    "An in constructor overload argument referring to storage requires a live readonly location. Pass a value expression to create a temporary.");
-
             if (argument.ArgumentKind == ArgumentKind.DefaultValue && argument.Parameter!.Ordinal > lastSupplied)
                 continue;
-            lowered.Add(usesSelector && argument.Parameter!.RefKind is RefKind.Ref or RefKind.Out
-                ? new LoweredBoundArgument(argument, LowerConstructorReference(argument, context), null)
-                : LowerBoundArgument(owner, argument, context, LowerOmittedHostArgument(argument)));
+
+            if (usesSelector && argument.Parameter!.RefKind is RefKind.Ref or RefKind.Out or RefKind.In)
+            {
+                var reference = argument.Parameter.RefKind == RefKind.In && !IsReadonlyConstructorLocation(argument)
+                    ? CreateConstructorTemporary(LowerBoundArgument(owner, argument, context).Value)
+                    : LowerConstructorReference(argument, context);
+                lowered.Add(new LoweredBoundArgument(argument, reference, null));
+                continue;
+            }
+
+            lowered.Add(LowerBoundArgument(owner, argument, context, LowerOmittedHostArgument(argument)));
         }
         return CanonicalizeBoundArguments(owner, lowered, context);
     }
@@ -83,8 +87,12 @@ public partial class SemanticWalker
         }
 
         return HandleTransformationFailure<Expression>(argument,
-            "This constructor overload ref/out argument requires a supported live location. Pass a local or parameter.");
+            "This constructor reference argument requires a supported live location. Pass a local or parameter.");
     }
+
+    private static ObjectExpression CreateConstructorTemporary(Expression value)
+        => new(NodeList.From<Node>(new ObjectProperty(
+            PropertyKind.Init, new Identifier("value"), value, computed: false, shorthand: false, method: false)));
 
     private static ObjectExpression CreateConstructorReference(Expression target)
     {
