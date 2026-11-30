@@ -532,12 +532,7 @@ public partial class SemanticWalker
 
 		Expression BuildDeconstructionFieldWriteTarget(IFieldReferenceOperation fieldReference)
 		{
-			if (IsImportedModuleStaticFieldMutation(fieldReference, argument))
-			{
-				return HandleTransformationFailure<Expression>(
-					fieldReference,
-					$"Cross-module static field mutation '{fieldReference.Field.OriginalDefinition.ToDisplayString(Jazor.Common.Format.NameFormat)}' is not supported because ECMAScript imported bindings are read-only. Expose a property setter or helper method on the module host instead.");
-			}
+			RejectImportedFieldWrite(fieldReference, argument);
 
 			var instance = Translate<Expression>(fieldReference.Instance, argument, null);
 			var fieldName = ResolveInitializerAssignmentMemberName(

@@ -90,9 +90,12 @@ public partial class SemanticWalker
             return new LoweredBoundArgument(operation, CreateUndefined(), null);
         }
 
+        // The caller writes each ref/out result back after the invocation.
+        var target = UnwrapImplicitConversions(operation.Value);
+        RejectImportedFieldWrite(target, argument);
         List<Expression> initializations;
         Expression writeBackTarget;
-        if (rewrittenValue is null && UnwrapImplicitConversions(operation.Value) is IArrayElementReferenceOperation arrayElement)
+        if (rewrittenValue is null && target is IArrayElementReferenceOperation arrayElement)
         {
             // Array locations may contain a side-effecting receiver, index, from-end offset, or
             // intermediate dimension. Reuse the mutation-target lowering so the call read and

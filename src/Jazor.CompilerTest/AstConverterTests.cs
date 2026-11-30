@@ -234,6 +234,8 @@ public sealed class AstConverterTests
         var exception = await Assert.ThrowsAsync<OperationTransformationException>(converter.Convert);
         StringAssert.Contains(exception.Message, "Cross-module static field mutation");
         StringAssert.Contains(exception.Message, "read-only");
+        var location = exception.SourceLocation;
+        Assert.AreEqual("RuntimeModule.Value", location.SourceTree!.GetText().ToString(location.SourceSpan));
     }
 
     [TestMethod]
@@ -14676,6 +14678,15 @@ export function Set() {
         await AssertCrossModuleStaticFieldMutationThrowsAsync(
             "public static int Value;",
             "RuntimeModule.Value++;");
+    }
+
+    [TestMethod]
+    [DataRow("--RuntimeModule.Value;", DisplayName = "PrefixDecrement")]
+    [DataRow("static void Change(ref int slot) => slot++; Change(ref RuntimeModule.Value);", DisplayName = "RefArgument")]
+    [DataRow("static void Assign(out int slot) => slot = 3; Assign(out RuntimeModule.Value);", DisplayName = "OutArgument")]
+    public async Task Convert_CrossModuleStaticFieldWrite_ReportsFieldLocation(string statement)
+    {
+        await AssertCrossModuleStaticFieldMutationThrowsAsync("public static int Value;", statement);
     }
 
     [TestMethod]

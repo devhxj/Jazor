@@ -1232,13 +1232,7 @@ public partial class SemanticWalker
 			return WithOriginIfMissing(discardValue, operation);
 		}
 
-		if (operation.Target is IFieldReferenceOperation importedFieldReference &&
-			IsImportedModuleStaticFieldMutation(importedFieldReference, argument))
-		{
-			return HandleTransformationFailure<Node>(
-				operation,
-				$"Cross-module static field mutation '{importedFieldReference.Field.OriginalDefinition.ToDisplayString(Jazor.Common.Format.NameFormat)}' is not supported because ECMAScript imported bindings are read-only. Expose a property setter or helper method on the module host instead.");
-		}
+		RejectImportedFieldWrite(operation.Target, argument);
 
 		// tuple 赋值不依赖 Roslyn 恰好插入 conversion。
 		// 只要目标静态类型是另一套 tuple 视图，这里就按目标协议主动重映射。
@@ -1343,13 +1337,7 @@ public partial class SemanticWalker
 	/// <returns>Acornima的ESTree的Node</returns>
 	public override Node? VisitCompoundAssignment(ICompoundAssignmentOperation operation, SenseArgument argument)
 	{
-		if (operation.Target is IFieldReferenceOperation importedFieldReference &&
-			IsImportedModuleStaticFieldMutation(importedFieldReference, argument))
-		{
-			return HandleTransformationFailure<Node>(
-				operation,
-				$"Cross-module static field mutation '{importedFieldReference.Field.OriginalDefinition.ToDisplayString(Jazor.Common.Format.NameFormat)}' is not supported because ECMAScript imported bindings are read-only. Expose a property setter or helper method on the module host instead.");
-		}
+		RejectImportedFieldWrite(operation.Target, argument);
 
 		if (operation.Target is IPropertyReferenceOperation propertyReference &&
 			TryPreparePropertyMutationAccess(propertyReference, operation, argument, out var initializations, out var readExpression, out var propertyInstance, out var propertyArguments))
@@ -1493,13 +1481,7 @@ public partial class SemanticWalker
 	/// <returns>Acornima的ESTree的Node</returns>
 	public override Node? VisitCoalesceAssignment(ICoalesceAssignmentOperation operation, SenseArgument argument)
 	{
-		if (operation.Target is IFieldReferenceOperation importedFieldReference &&
-			IsImportedModuleStaticFieldMutation(importedFieldReference, argument))
-		{
-			return HandleTransformationFailure<Node>(
-				operation,
-				$"Cross-module static field mutation '{importedFieldReference.Field.OriginalDefinition.ToDisplayString(Jazor.Common.Format.NameFormat)}' is not supported because ECMAScript imported bindings are read-only. Expose a property setter or helper method on the module host instead.");
-		}
+		RejectImportedFieldWrite(operation.Target, argument);
 
 		if (operation.Target is IPropertyReferenceOperation propertyReference &&
 			TryPreparePropertyMutationAccess(propertyReference, operation, argument, out var initializations, out var readExpression, out var propertyInstance, out var propertyArguments))
@@ -1872,13 +1854,7 @@ public partial class SemanticWalker
 	/// <returns>Acornima的ESTree的Node</returns>
 	public override Node? VisitIncrementOrDecrement(IIncrementOrDecrementOperation operation, SenseArgument argument)
 	{
-		if (operation.Target is IFieldReferenceOperation importedFieldReference &&
-			IsImportedModuleStaticFieldMutation(importedFieldReference, argument))
-		{
-			return HandleTransformationFailure<Node>(
-				operation,
-				$"Cross-module static field mutation '{importedFieldReference.Field.OriginalDefinition.ToDisplayString(Jazor.Common.Format.NameFormat)}' is not supported because ECMAScript imported bindings are read-only. Expose a property setter or helper method on the module host instead.");
-		}
+		RejectImportedFieldWrite(operation.Target, argument);
 
 		if (operation.Target is IPropertyReferenceOperation propertyReference &&
 			TryPreparePropertyMutationAccess(propertyReference, operation, argument, out var initializations, out var readExpression, out var propertyInstance, out var propertyArguments))
@@ -2264,16 +2240,18 @@ public partial class SemanticWalker
 		return new MemberExpression(instance, property, member.Computed, optional: false);
 	}
 
-	private bool IsImportedModuleStaticFieldMutation(IFieldReferenceOperation fieldReference, SenseArgument argument)
+	private void RejectImportedFieldWrite(IOperation target, SenseArgument argument)
 	{
-		if (!fieldReference.Field.IsStatic ||
-			fieldReference.Instance is not null ||
-			fieldReference.Field.ContainingType is null)
-			return false;
+		if (target is not IFieldReferenceOperation { Field.IsStatic: true, Instance: null } fieldReference)
+			return;
 
-		var fieldName = Util.GetConfigOrSymbolName(fieldReference.Field);
-		return TryBuildImportedModuleMember(fieldReference.Field.ContainingType, fieldName, argument, out var importedMember, fieldReference.Field) &&
-			importedMember is Identifier;
+		var field = fieldReference.Field;
+		// Named ESM imports are live, read-only bindings. A recovered library class's
+		// static member still has an object receiver and can be updated normally.
+		if (TryBuildImportedModuleMember(field.ContainingType, Util.GetConfigOrSymbolName(field), argument, out var imported, field) &&
+			imported is Identifier)
+			HandleTransformationFailure<Node>(fieldReference,
+				$"Cross-module static field mutation '{field.OriginalDefinition.ToDisplayString(Jazor.Common.Format.NameFormat)}' is not supported because ECMAScript imported bindings are read-only. Expose a property setter or helper method on the module host instead.");
 	}
 
 	private Identifier CreatePropertyMutationTemp(IOperation ownerOperation, SenseArgument argument, string slot)
