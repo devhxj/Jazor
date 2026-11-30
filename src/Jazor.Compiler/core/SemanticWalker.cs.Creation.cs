@@ -200,7 +200,8 @@ public partial class SemanticWalker
 			return LibraryImports.RequiresConstructorSelector(constructor);
 		var containingType = constructor.ContainingType!;
 
-		if (containingType.InstanceConstructors.Count(static ctor => !ctor.IsImplicitlyDeclared) <= 1)
+		if (Util.IsECMAScriptHostType(containingType) ||
+			containingType.InstanceConstructors.Count(static ctor => !ctor.IsImplicitlyDeclared) <= 1)
 			return false;
 
 		if (TryGetCurrentModuleDeclaredName(containingType, out _))

@@ -89,6 +89,137 @@ public sealed class AstConverterReachableBranchClosureTests
     }
 
     [TestMethod]
+    public async Task Convert_AmbientHostBase_UsesQualifiedConstructorAndSynthesizedSuper()
+    {
+        var fixture = CompileModule(
+            """
+            using ECMAScript;
+            [ECMAScript]
+            public static class Host
+            {
+                [ECMAScript]
+                public class Parent { public Parent() { } }
+            }
+
+            public static class TestModule
+            {
+                public class Child : Host.Parent { }
+                public class ExplicitChild : Host.Parent { public ExplicitChild() { } }
+            }
+            """);
+
+        var module = await new AstConverter(fixture.Module, fixture.SemanticModel).Convert();
+
+        Assert.IsNotNull(module);
+        var script = module.ToKnRECMAScript();
+        StringAssert.Contains(script, "extends Host.Parent", StringComparison.Ordinal);
+        var classes = new Parser().ParseModule(script).Body.OfType<ExportNamedDeclaration>()
+            .Select(declaration => (ClassDeclaration)declaration.Declaration!).ToArray();
+        Assert.HasCount(2, classes);
+        foreach (var declaration in classes)
+            StringAssert.Contains(declaration.ToKnRECMAScript(), "super()", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public async Task Convert_ImportedHostBase_PreservesConstructorArgumentOrderAndPrototypeDispatch()
+    {
+        var fixture = CompileModule(
+            """
+            using ECMAScript;
+            [ECMAScript("./host.mjs")]
+            [ECMAScriptName("RuntimeBase")]
+            public class Parent
+            {
+                public Parent(int left, int right) { }
+                public Parent(string text) { }
+                [ECMAScriptName("read")]
+                public virtual int Read() => 0;
+            }
+
+            [ECMAScriptModule("consumer")]
+            public static class TestModule
+            {
+                private static int trace;
+                private static int Record(int digit) { trace = trace * 10 + digit; return digit; }
+                public class Child : Parent
+                {
+                    public Child() : base(right: Record(2), left: Record(1)) { Record(3); }
+                    public override int Read() => base.Read() + trace;
+                }
+
+                public static int ReadAsParent(Parent parent) => parent.Read();
+            }
+            """);
+        var converter = new AstConverter(fixture.Module, fixture.SemanticModel);
+        var module = await converter.Convert();
+
+        Assert.IsNotNull(module);
+        var hostImport = module.Body.OfType<ImportDeclaration>().Single();
+        Assert.AreEqual("./host.mjs", hostImport.Source.Value);
+        Assert.IsEmpty(converter.ModuleCatalogImportPaths);
+        var root = Path.Combine(RepositoryTemp.Root, "jazor-host-base-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(root, "consumer.mjs"), module.ToKnRECMAScript());
+            await File.WriteAllTextAsync(Path.Combine(root, "host.mjs"),
+                """
+                export class RuntimeBase {
+                    constructor(left, right) {
+                        if (arguments.length !== 2 || left !== 1 || right !== 2)
+                            throw new Error("host constructor arguments");
+                        this.value = left * 10 + right;
+                    }
+                    read() { return this.value; }
+                }
+                """);
+            var testPath = Path.Combine(root, "inheritance.test.mjs");
+            await File.WriteAllTextAsync(testPath,
+                """
+                import assert from "node:assert/strict";
+                import { RuntimeBase } from "./host.mjs";
+                import { Child, ReadAsParent } from "./consumer.mjs";
+                globalThis.__jazorTest("host base identity and dispatch", () => {
+                    const child = new Child();
+                    assert.ok(child instanceof RuntimeBase);
+                    assert.equal(ReadAsParent(child), 225);
+                });
+                """);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await NodeModuleRunner.RunAsync(root, testPath, cancellationToken: timeout.Token);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async Task Convert_HostBaseConstructorWithRefParameter_ReportsAuthoredInitializer()
+    {
+        var fixture = CompileModule(
+            """
+            using ECMAScript;
+            [ECMAScript]
+            public class Parent { public Parent(ref int value) { } }
+
+            public static class TestModule
+            {
+                public class Child : Parent
+                {
+                    public Child(ref int value) : base(ref value) { }
+                }
+            }
+            """);
+        var converter = new AstConverter(fixture.Module, fixture.SemanticModel);
+
+        var failure = await Assert.ThrowsExactlyAsync<SymbolTransformationException>(converter.Convert);
+
+        StringAssert.Contains(failure.Message, "direct super() arguments", StringComparison.Ordinal);
+        Assert.AreEqual(": base(ref value)", failure.SourceLocation.SourceTree!.GetText().ToString(failure.SourceLocation.SourceSpan));
+    }
+
+    [TestMethod]
     public async Task Convert_NonBindingExportNames_UseSourceBindingsAndPreserveConfiguredExports()
     {
         var fixture = CompileModule(

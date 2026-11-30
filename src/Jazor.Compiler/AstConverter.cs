@@ -1845,8 +1845,13 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             else
             {
                 var context = CreateImportAwareArgument(Sense.Any);
-                superClass = CreateSemanticWalker(cancellationToken).BuildGeneratedBaseReference(baseType, context);
+                var walker = CreateSemanticWalker(cancellationToken);
+                superClass = walker.HasHostBaseBinding(baseType)
+                    ? walker.BuildHostBaseReference(baseType, context)
+                    : walker.BuildGeneratedBaseReference(baseType, context);
                 MergeImports(context);
+                if (FindAuthoredBaseType(symbol, baseType) is { } authoredBase)
+                    superClass.UserData = SemanticWalker.CreateOrigin(authoredBase.Type.GetLocation());
             }
         }
         var declaration = new ClassDeclaration(
@@ -2647,20 +2652,23 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             baseType.SpecialType == SpecialType.System_Object)
             return null;
 
+        var walker = CreateSemanticWalker(CancellationToken.None);
         if (ModuleDeclaredNames.ContainsKey(baseType.OriginalDefinition) ||
-            CreateSemanticWalker(CancellationToken.None).HasGeneratedBaseBinding(baseType))
+            walker.HasGeneratedBaseBinding(baseType) || walker.HasHostBaseBinding(baseType))
             return baseType;
 
-        var authoredBase = symbol.DeclaringSyntaxReferences
+        throw new SymbolTransformationException(symbol.Kind,
+            $"Jazor {classKind} class does not support inheritance {symbol.Name} : {baseType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}.",
+            FindAuthoredBaseType(symbol, baseType)?.Type.GetLocation() ?? symbol.Locations.FirstOrDefault() ?? Location.None);
+    }
+
+    private BaseTypeSyntax? FindAuthoredBaseType(INamedTypeSymbol symbol, INamedTypeSymbol baseType)
+        => symbol.DeclaringSyntaxReferences
             .Select(reference => reference.GetSyntax())
             .OfType<TypeDeclarationSyntax>()
             .SelectMany(declaration => declaration.BaseList?.Types ?? default)
             .FirstOrDefault(declaration => SymbolEqualityComparer.Default.Equals(
                 GetSemanticModel(declaration).GetTypeInfo(declaration.Type).Type, baseType));
-        throw new SymbolTransformationException(symbol.Kind,
-            $"Jazor {classKind} class does not support inheritance {symbol.Name} : {baseType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}.",
-            authoredBase?.Type.GetLocation() ?? symbol.Locations.FirstOrDefault() ?? Location.None);
-    }
 
     private MethodDefinition CreateImplicitBaseConstructor(INamedTypeSymbol derivedType, CancellationToken cancellationToken)
     {
@@ -2692,19 +2700,36 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
     {
         cancellationToken.ThrowIfCancellationRequested();
         var context = CreateImportAwareArgument(Sense.Any);
+        var walker = CreateSemanticWalker(cancellationToken, host);
+        var baseType = derivedType.BaseType!;
+        var isHostBase = !ModuleDeclaredNames.ContainsKey(baseType.OriginalDefinition) && walker.HasHostBaseBinding(baseType);
+        var constructor = baseInvocation?.TargetMethod;
+        if (isHostBase)
+        {
+            constructor ??= ResolveImplicitBaseConstructor(derivedType);
+            if (constructor.Parameters.Any(static parameter => parameter.RefKind != RefKind.None) ||
+                Util.GetECMAScriptModuleImportPath(constructor) is not null)
+            {
+                throw new SymbolTransformationException(constructor.Kind,
+                    $"Host base constructor '{constructor}' requires a protocol other than direct super() arguments.",
+                    baseInvocation is { IsImplicit: false } ? baseInvocation.Syntax.GetLocation() :
+                        FindAuthoredBaseType(derivedType, baseType)?.Type.GetLocation() ?? derivedType.Locations[0]);
+            }
+        }
+
         // Primary constructor parameters still live in the parameter list here.
         // Reading a captured field would access 'this' before super().
         var arguments = baseInvocation is null
             ? new List<Expression>()
-            : CreateSemanticWalker(cancellationToken, host).LowerConstructorInitializerArguments(baseInvocation, context);
+            : walker.LowerConstructorInitializerArguments(baseInvocation, context);
         MergeImports(context);
-        var baseType = derivedType.BaseType!;
-        var usesSelector = HasMultipleExplicitConstructors(baseType);
-        var constructor = baseInvocation?.TargetMethod;
-        if (constructor is null && (usesSelector || baseType.InstanceConstructors.Any(
+        // A native host constructor receives its own arguments directly. Selectors
+        // belong only to Jazor-generated overload dispatchers.
+        var usesSelector = !isHostBase && HasMultipleExplicitConstructors(baseType);
+        if (baseInvocation is null && (constructor is not null || usesSelector || baseType.InstanceConstructors.Any(
                 static candidate => candidate.Parameters.Any(static parameter => parameter.IsParams))))
         {
-            constructor = ResolveImplicitBaseConstructor(derivedType);
+            constructor ??= ResolveImplicitBaseConstructor(derivedType);
             if (constructor.Parameters.LastOrDefault() is { IsParams: true, Type: IArrayTypeSymbol } variadicParameter)
             {
                 // Synthesized super() lacks the Roslyn argument nodes carrying an empty
@@ -2719,7 +2744,10 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             arguments.Insert(0, JavaScriptAstFactory.CreateStringLiteral(GetMemberConstructorHelperName(constructor!)));
 
         var statements = MaterializeTemporaryDeclarationPrefix(context);
-        statements.Add(new NonSpecialExpressionStatement(new CallExpression(new Super(), NodeList.From(arguments), optional: false)));
+        var super = new CallExpression(new Super(), NodeList.From(arguments), optional: false);
+        if (baseInvocation is { IsImplicit: false })
+            SemanticWalker.WithOriginIfMissing(super, baseInvocation);
+        statements.Add(new NonSpecialExpressionStatement(super));
         return statements;
     }
 

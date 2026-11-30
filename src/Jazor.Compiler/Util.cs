@@ -341,7 +341,7 @@ public static class Util
                 ContainingType: { TypeKind: TypeKind.Class, IsRecord: false }
             } &&
             method.Locations.Any(static location => location.IsInSource) &&
-            !IsRuntimeMarkerType(method.ContainingType);
+            !IsECMAScriptHostType(method.ContainingType);
 
     internal static IMethodSymbol? GetConditionalTruthOperator(IMethodSymbol method, bool isAnd)
     {
@@ -439,12 +439,13 @@ public static class Util
                 _ => null
             };
 
+            // A source override of a host member must use its declared ECMAScript
+            // name even when that host symbol came from a reference assembly.
             if (symbol.ContainingType is not { TypeKind: TypeKind.Class } type ||
                 !type.Locations.Any(static location => location.IsInSource) ||
-                IsRuntimeMarkerType(type) ||
+                IsECMAScriptHostType(type) ||
                 overridden is not { ContainingType: { } baseType } ||
-                !baseType.Locations.Any(static location => location.IsInSource) ||
-                IsRuntimeMarkerType(baseType))
+                (!IsECMAScriptHostType(baseType) && !baseType.Locations.Any(static location => location.IsInSource)))
                 break;
 
             symbol = overridden;
@@ -548,13 +549,13 @@ public static class Util
     private static bool UsesInheritedMethodName(IMethodSymbol method, string name)
     {
         if (method is not { IsStatic: false, MethodKind: MethodKind.Ordinary, ContainingType.TypeKind: TypeKind.Class } ||
-            IsRuntimeMarkerType(method.ContainingType))
+            IsECMAScriptHostType(method.ContainingType))
             return false;
 
         // A new overload can be the only member with this name declared in its
         // class. Its bare name still competes with inherited prototype methods.
         for (var baseType = method.ContainingType.BaseType;
-             baseType is not null && baseType.Locations.Any(static location => location.IsInSource) && !IsRuntimeMarkerType(baseType);
+             baseType is not null && baseType.Locations.Any(static location => location.IsInSource) && !IsECMAScriptHostType(baseType);
              baseType = baseType.BaseType)
         {
             foreach (var candidate in baseType.GetMembers(method.Name).OfType<IMethodSymbol>())
@@ -912,7 +913,7 @@ public static class Util
             IsRuntimeIUnionType(symbol);
     }
 
-    private static bool IsRuntimeMarkerType(ISymbol? symbol)
+    internal static bool IsECMAScriptHostType(ISymbol? symbol)
         => symbol?.GetAttributes().Any(static attribute =>
             attribute.AttributeClass?.ToDisplayString() == ECMAScriptAttributeMetadataName) == true;
 
@@ -950,7 +951,7 @@ public static class Util
     /// 如果在这里追加哈希后缀，会无端扩大 C# / JS 的命名割裂。
     /// </summary>
     private static bool ShouldSkipMethodOverloadSuffix(IMethodSymbol methodSymbol)
-        => IsRuntimeMarkerType(methodSymbol.ContainingType);
+        => IsECMAScriptHostType(methodSymbol.ContainingType);
 
     internal static bool IsECMAScriptModuleType(ITypeSymbol? symbol)
         => symbol?.GetAttributes().Any(attribute =>

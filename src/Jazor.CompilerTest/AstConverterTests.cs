@@ -1817,7 +1817,7 @@ export class NestedClass extends BaseClass {
     public async Task Convert_ClassWithExternalBaseType_ReportsAuthoredLocation()
     {
         var code = """
-            [ECMAScript.ECMAScript]
+            [ECMAScript.ECMAScript, ECMAScript.Boundary]
             public class ExternalBase
             {
             }

@@ -3546,7 +3546,7 @@ public sealed class AstConverterRuntimeClassScenarioTests
         const string scenarioId = "ast-converter-runtime-class.external-base-rejected";
         var fixture = CompileModule(
             """
-            [ECMAScript.ECMAScript]
+            [ECMAScript.ECMAScript, ECMAScript.Boundary]
             public class ExternalBase
             {
             }

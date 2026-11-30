@@ -260,6 +260,13 @@ public partial class SemanticWalker
 	internal Expression BuildGeneratedBaseReference(INamedTypeSymbol type, SenseArgument context)
 		=> BindResolvedModuleImport(context, type, GetModuleImportPath(type.ContainingType)!, Util.GetConfigOrSymbolName(type));
 
+	internal bool HasHostBaseBinding(INamedTypeSymbol type)
+		=> Util.IsECMAScriptHostType(type) && !IsStructuralType(type) && BuildFullTypeName(type) is not null;
+
+	internal Expression BuildHostBaseReference(INamedTypeSymbol type, SenseArgument context)
+		=> BuildFullTypeName(type, context)!;
+
+
 	private static bool ShouldFlattenRuntimeNestedType(ITypeSymbol symbol)
 	{
 		if (symbol is not INamedTypeSymbol namedType || namedType.ContainingType is null)
