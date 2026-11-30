@@ -90,6 +90,19 @@ public partial class SemanticWalker
         if (callable is { ReturnsByRef: true } or { ReturnsByRefReadonly: true })
             HandleTransformationFailure<Node>(operation, "Source ref returns require a storage-location protocol; by-reference returns cannot be lowered to JavaScript values.");
 
+        var constrainedOperator = operation switch
+        {
+            IBinaryOperation { ConstrainedToType: not null } binary => binary.OperatorMethod,
+            IUnaryOperation { ConstrainedToType: not null } unary => unary.OperatorMethod,
+            IConversionOperation { ConstrainedToType: not null } conversion => conversion.OperatorMethod,
+            IIncrementOrDecrementOperation { ConstrainedToType: not null } update => update.OperatorMethod,
+            ICompoundAssignmentOperation { ConstrainedToType: not null } assignment => assignment.OperatorMethod,
+            _ => null
+        };
+        if (constrainedOperator is not null)
+            HandleTransformationFailure<Node>(operation,
+                $"Constrained operator '{constrainedOperator.ToDisplayString()}' requires a concrete generic runtime implementation. Erased type parameters cannot select an operator body.");
+
         var member = operation switch
         {
             IMemberReferenceOperation reference => reference.Member,

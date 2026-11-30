@@ -266,4 +266,27 @@ public sealed partial class SyntaxAuditRegressionTests
                 public static Number operator +(Number left, Number right) => left;
             }
             """, "requires an explicit whitelist/ECMAScript mapping"));
+
+    [TestMethod]
+    [DataRow("System.Numerics.IAdditionOperators<T, T, T>", "Add<int>")]
+    [DataRow("IOperators<T>", "Add<Number>")]
+    public Task ConstrainedGenericOperators_ReportUnresolvedImplementationEvenWhenCallerIsClosed(string contract, string call)
+        => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(30, $$"""
+            public static class M
+            {
+                public interface IOperators<T> where T : IOperators<T>
+                {
+                    static abstract T operator +(T left, T right);
+                }
+
+                public sealed class Number : IOperators<Number>
+                {
+                    public static Number operator +(Number left, Number right) => right;
+                }
+
+                private static T Add<T>(T a, T b) where T : {{contract}} => checked(a + b);
+                private static T Forward<T>(T a, T b) where T : {{contract}} => Add(a, b);
+                public static void Run() { _ = {{call}}(default, default); }
+            }
+            """, "requires a concrete generic runtime implementation"));
 }
