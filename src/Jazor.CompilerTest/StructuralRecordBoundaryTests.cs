@@ -11,6 +11,95 @@ namespace Jazor.CompilerTest;
 public sealed class StructuralRecordBoundaryTests
 {
     [TestMethod]
+    [DataRow("System.Func<Row, Row, bool>", "EqualityComparer<Row>.Default.Equals", "Equals", DisplayName = "Bound default equality")]
+    [DataRow("System.Func<Row, int>", "comparer.GetHashCode", "GetHashCode", DisplayName = "Bound interface hash")]
+    [DataRow("bool", "EqualityComparer<Cell?>.Default.Equals(left, right)", "Equals", DisplayName = "Nullable record struct operands")]
+    [DataRow("bool", "EqualityComparer<Row>.Default.Equals(null, null)", "Equals", DisplayName = "Typed comparer with two nulls")]
+    [DataRow("bool", "System.Nullable.Equals(left, right)", "Equals", DisplayName = "Nullable equality helper")]
+    [DataRow("System.Func<Cell?, int>", "EqualityComparer<Cell?>.Default.GetHashCode", "GetHashCode", DisplayName = "Bound nullable record hash")]
+    [DataRow("System.Func<object, bool>", "((object)row).Equals", "Equals", DisplayName = "Bound boxed receiver")]
+    [DataRow("System.Func<Row, Row, bool>", "object.Equals", "Equals", DisplayName = "Object equality bound to record parameters")]
+    [DataRow("bool", "((System.IEquatable<Row>)row).Equals(row)", "Equals", DisplayName = "Generated record equality through interface")]
+    [DataRow("bool", "row.Equals(row)", "Equals", DisplayName = "Generated record equality")]
+    [DataRow("bool", "new Row(1) == new Row(1)", "operator ==", DisplayName = "Independent objects with equal data")]
+    [DataRow("bool", "row != null", "operator !=", DisplayName = "Comparison against null")]
+    [DataRow("bool", "new Nested(row) == new Nested(row)", "operator ==", DisplayName = "Nested record fields")]
+    [DataRow("bool", "parent != derived", "operator !=", DisplayName = "Base and derived record equality")]
+    public async Task Convert_RecordEquality_ReportsAuthoredUse(string resultType, string expression, string member)
+    {
+        var converter = CreateConverter($$"""
+            public sealed record Nested(Row Item);
+            public record Parent(int Id);
+            public sealed record Derived(int Id) : Parent(Id);
+            public static {{resultType}} Run(Row row, IEqualityComparer<Row> comparer, Cell? left, Cell? right,
+                Parent parent, Derived derived) => {{expression}};
+            """);
+        var failure = await Assert.ThrowsExactlyAsync<OperationTransformationException>(() => converter.Convert());
+        Assert.Contains(member, failure.Message);
+        var location = failure.SourceLocation;
+        Assert.AreEqual(expression, location.SourceTree!.GetText().ToString(location.SourceSpan));
+    }
+
+    [TestMethod]
+    public async Task Convert_ConditionalRecordHash_ReportsTheBoundCall()
+    {
+        var converter = CreateConverter("public static int? Run(Row? row) => ((object?)row)?.GetHashCode();");
+        var failure = await Assert.ThrowsExactlyAsync<OperationTransformationException>(() => converter.Convert());
+        Assert.Contains("object.GetHashCode()", failure.Message);
+        var location = failure.SourceLocation;
+        Assert.AreEqual(".GetHashCode()", location.SourceTree!.GetText().ToString(location.SourceSpan));
+    }
+
+    [TestMethod]
+    public async Task Convert_RecordSetWithCollidingHashes_ReportsSetOperation()
+    {
+        var converter = CreateConverter("""
+            public sealed record Key(int Id) { public override int GetHashCode() => 0; }
+            public static bool Add(HashSet<Key> set, Key key) => set.Add(key);
+            """);
+        var failure = await Assert.ThrowsExactlyAsync<OperationTransformationException>(() => converter.Convert());
+        Assert.Contains("does not have JS-stable default equality", failure.Message);
+        var location = failure.SourceLocation;
+        Assert.AreEqual("set.Add(key)", location.SourceTree!.GetText().ToString(location.SourceSpan));
+    }
+
+    [TestMethod]
+    public async Task Convert_ExplicitRecordComparison_PreservesIdentityFieldsAndKeyCollisions()
+    {
+        var converter = CreateConverter("""
+            public sealed class ByValue : IEqualityComparer<Row>
+            {
+                public bool Equals(Row? left, Row? right) =>
+                    left is not null && right is not null && left.Value == right.Value;
+                public int GetHashCode(Row row) => row.Value % 2;
+            }
+            public static Row Make(int value) => new Row(value);
+            public static bool Check(Row? left, Row? right) => new ByValue().Equals(left, right);
+            public static int Key(Row row) => new ByValue().GetHashCode(row);
+            public static bool Same(Row? left, Row? right) => object.ReferenceEquals(left, right);
+            public static System.Func<Row[], Row[], bool> ArrayEquality() => object.Equals;
+            """);
+        var script = (await converter.Convert())!.ToKnRECMAScript();
+        await RunScriptAsync(script, """
+            import { ArrayEquality, Check, Key, Make, Same } from './app.mjs';
+            import assert from 'node:assert/strict';
+            globalThis.__jazorTest('record identity and explicit keys', () => {
+                const a = Make(1), b = Make(1), c = Make(3);
+                assert.deepEqual(a, { Value: 1 });
+                assert.equal(Same(a, a), true);
+                assert.equal(Same(a, b), false);
+                assert.equal(Check(a, b), true);
+                assert.equal(Check(null, b), false);
+                assert.equal(Key(a), Key(c));
+                assert.equal(Check(a, c), false);
+                const equal = ArrayEquality(), rows = [a];
+                assert.equal(equal(rows, rows), true);
+                assert.equal(equal(rows, [a]), false);
+            });
+            """);
+    }
+
+    [TestMethod]
     [DataRow("return new Counter(2).Read();", "new Counter(2).Read()", DisplayName = "Call on a new record")]
     [DataRow("System.Func<int> read = row.Read; return read();", "row.Read", DisplayName = "Bound method group")]
     [DataRow("return ((IReader)row).Read();", "((IReader)row).Read()", DisplayName = "Call through an interface cast")]
@@ -258,6 +347,7 @@ public sealed class StructuralRecordBoundaryTests
     private static AstConverter CreateConverter(string declaration, params MetadataReference[] references)
     {
         var tree = CSharpSyntaxTree.ParseText($$"""
+            using System.Collections.Generic;
             public static class Fixture
             {
                 public sealed record Row(int Value);

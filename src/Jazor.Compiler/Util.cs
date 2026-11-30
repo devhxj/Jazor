@@ -710,7 +710,7 @@ public static class Util
                     IConversionOperation cast when cast.GetConversion() is
                         { IsIdentity: true } or { IsReference: true } or { IsBoxing: true } => cast.Operand,
                     IParenthesizedOperation parens => parens.Operand,
-                    IConditionalAccessInstanceOperation placeholder => GetConditionalReceiver(placeholder),
+                    IConditionalAccessInstanceOperation placeholder => StructuralRecordSupport.GetConditionalReceiver(placeholder),
                     _ => null
                 };
             }
@@ -728,15 +728,6 @@ public static class Util
 
         return method.ContainingType.IsRecord && !method.IsImplicitlyDeclared &&
             !IsECMAScriptRecordProxyMember(method, host) ? method : null;
-    }
-
-    private static IOperation? GetConditionalReceiver(IConditionalAccessInstanceOperation placeholder)
-    {
-        // In a?.B?.C the placeholder belongs to the access whose WhenNotNull contains it.
-        for (IOperation child = placeholder; child.Parent is { } parent; child = parent)
-            if (parent is IConditionalAccessOperation access && access.WhenNotNull == child)
-                return access.Operation;
-        return null;
     }
 
     public static bool IsECMAScriptRecordProxyMember(ISymbol? symbol, ITypeSymbol? hostType = null)

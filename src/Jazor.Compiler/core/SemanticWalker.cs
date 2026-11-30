@@ -506,9 +506,6 @@ public sealed partial class SemanticWalker : OperationVisitor<SenseArgument, Nod
     private bool IsNonStructuralRuntimeMember(ISymbol? symbol, ITypeSymbol? hostType = null)
         => StructuralRecordSupport.IsNonStructuralRecordRuntimeMember(symbol, hostType);
 
-    private bool IsStructuralRuntimeSemanticInvocation(IInvocationOperation? invocation)
-        => StructuralRecordSupport.IsStructuralRecordRuntimeSemanticInvocation(invocation);
-
     private bool IsDirectlySupportedExternalType(IOperation operation, ITypeSymbol typeSymbol)
         => IsDirectlySupportedExternalType(typeSymbol, TryGetCurrentSourceBoundaryType(operation));
 
@@ -706,9 +703,6 @@ public sealed partial class SemanticWalker : OperationVisitor<SenseArgument, Nod
             return true;
         if (IsStructuralMember(symbol))
             return true;
-
-        if (IsStructuralRuntimeSemanticInvocation(operation as IInvocationOperation))
-            return false;
 
         if (Util.IsECMAScriptRecordProxyMember(symbol, hostType))
             return true;
@@ -926,8 +920,9 @@ public sealed partial class SemanticWalker : OperationVisitor<SenseArgument, Nod
         ITypeSymbol? hostType)
     {
         alias = null;
-        if (IsStructuralRuntimeSemanticInvocation(originOperation as IInvocationOperation))
-            return null;
+        if (originOperation is not null && StructuralRecordSupport.IsStructuralRecordRuntimeSemanticUse(originOperation))
+            return HandleTransformationFailure<Expression>(originOperation,
+                $"External member '{symbol.OriginalDefinition.ToDisplayString(Format.NameFormat)}' requires CLR record semantics. Use explicit data fields for comparison, hashing or formatting.");
 
         var legacyArguments = CreateLegacyWhiteListArguments(symbol, arguments, instance);
         var inlineMethod = symbol as IMethodSymbol;

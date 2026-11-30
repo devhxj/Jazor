@@ -117,23 +117,34 @@ public static class StructuralRecordSupport
 	}
 
 	public static bool IsStructuralRecordRuntimeSemanticInvocation(IInvocationOperation? invocation)
+		=> IsStructuralRecordRuntimeSemanticUse(invocation);
+
+	internal static bool IsStructuralRecordRuntimeSemanticUse(IOperation? operation)
 	{
-		if (invocation is null ||
-			!IsRecordRuntimeSemanticMember(invocation.TargetMethod))
+		var (method, receiver) = operation switch
 		{
+			IInvocationOperation call => (call.TargetMethod, call.Instance),
+			IMethodReferenceOperation group => (group.Method, group.Instance),
+			_ => (null, null)
+		};
+		if (method is null || !IsRecordRuntimeSemanticMember(method))
 			return false;
-		}
-
-		if (IsStructuralRecordOperand(invocation.Instance))
+		if (IsStructuralRecordOperand(receiver))
 			return true;
+		// IEquatable<T> and Nullable<T> dispatch on the receiver. An implementation
+		// on a different type can accept a record argument without using record equality.
+		if (method.ContainingType is { IsGenericType: true, Name: "IEquatable" or "Nullable" })
+			return false;
 
-		foreach (var argument in invocation.Arguments)
+		return operation switch
 		{
-			if (IsStructuralRecordOperand(argument.Value))
-				return true;
-		}
-
-		return false;
+			IInvocationOperation call => call.Arguments.Any(argument => IsStructuralRecordOperand(argument.Value)),
+			// A method group has no arguments yet. Its delegate signature can narrow
+			// the operands, e.g. when binding object.Equals to Func<Row, Row, bool>.
+			IMethodReferenceOperation { Parent: IDelegateCreationOperation { Type: INamedTypeSymbol delegateType } } =>
+				delegateType.DelegateInvokeMethod!.Parameters.Any(parameter => IsRecordOrNullableRecord(parameter.Type)),
+			_ => false
+		};
 	}
 
 	public static bool IsRecordRuntimeSemanticMember(ISymbol? symbol)
@@ -144,29 +155,47 @@ public static class StructuralRecordSupport
 		if (method.Name is not "Equals" and not "GetHashCode" and not "ToString")
 			return false;
 
-		var containingType = method.ContainingType?.OriginalDefinition.ToDisplayString(Format.NameFormat);
-		return containingType is "object"
-			or "System.Collections.Generic.EqualityComparer<T>"
-			or "System.Collections.Generic.IEqualityComparer<T>"
-			or "System.Collections.IEqualityComparer";
+		return method.ContainingType?.OriginalDefinition.ToDisplayString(Format.NameFormat) switch
+		{
+			"object" or "System.Collections.Generic.EqualityComparer<T>" or
+				"System.Collections.Generic.IEqualityComparer<T>" or "System.Collections.IEqualityComparer" => true,
+			"System.Nullable" or "System.IEquatable<T>" => method.Name == "Equals",
+			"System.Nullable<T>" => method.Name is "Equals" or "GetHashCode",
+			_ => false
+		};
 	}
 
 	private static bool IsStructuralRecordOperand(IOperation? operation)
 	{
 		for (var current = operation; current is not null;)
 		{
-			if (IsStructuralRecordType(current.Type))
+			if (IsRecordOrNullableRecord(current.Type))
 				return true;
 
 			current = current switch
 			{
-				IConversionOperation conversion => conversion.Operand,
+				IConversionOperation { OperatorMethod: null } conversion => conversion.Operand,
 				IParenthesizedOperation parenthesized => parenthesized.Operand,
+				IConditionalAccessInstanceOperation placeholder => GetConditionalReceiver(placeholder),
 				_ => null
 			};
 		}
 
 		return false;
+	}
+
+	private static bool IsRecordOrNullableRecord(ITypeSymbol? type)
+		=> IsStructuralRecordType(type) ||
+		   type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable &&
+		   IsStructuralRecordType(nullable.TypeArguments[0]);
+
+	internal static IOperation? GetConditionalReceiver(IConditionalAccessInstanceOperation placeholder)
+	{
+		// In a?.B?.C the placeholder belongs to the access whose WhenNotNull contains it.
+		for (IOperation child = placeholder; child.Parent is { } parent; child = parent)
+			if (parent is IConditionalAccessOperation access && access.WhenNotNull == child)
+				return access.Operation;
+		return null;
 	}
 
 	private static bool IsExtensionMethod(ISymbol symbol)

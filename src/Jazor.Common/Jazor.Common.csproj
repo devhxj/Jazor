@@ -24,6 +24,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Jazor.Analyzer" />
+    <InternalsVisibleTo Include="Jazor.Compiler" />
     <InternalsVisibleTo Include="Jazor.Emit" />
     <InternalsVisibleTo Include="Jolt.Cli" />
     <ProjectReference Include="..\ECMAScript.Contract\ECMAScript.Contract.csproj" />

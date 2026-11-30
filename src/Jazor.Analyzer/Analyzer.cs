@@ -330,6 +330,16 @@ public partial class Analyzer : DiagnosticAnalyzer
 		return true;
 	}
 
+	private static bool ReportStructuralRecordRuntimeSemanticUse(OperationAnalysisContext context, IMethodSymbol method)
+	{
+		if (!StructuralRecordSupport.IsStructuralRecordRuntimeSemanticUse(context.Operation))
+			return false;
+
+		context.ReportDiagnostic(Diagnostic.Create(Rule, context.Operation.Syntax.GetLocation(),
+			method.OriginalDefinition.ToDisplayString(Format.NameFormat)));
+		return true;
+	}
+
 	private static bool IsRenderTreeBuilderEventModifier(IMethodSymbol method)
 	{
 		var original = (method.ReducedFrom ?? method).OriginalDefinition;
@@ -755,6 +765,8 @@ public partial class Analyzer : DiagnosticAnalyzer
 			case OperationKind.Invocation:
 				{
 					var invocation = (IInvocationOperation)ctx.Operation;
+					if (ReportStructuralRecordRuntimeSemanticUse(ctx, invocation.TargetMethod))
+						return;
 					foreach (var argument in invocation.Arguments)
 					{
 						if (argument.Parameter is { } parameter && PropertyPathSelector.IsPathParameter(parameter) &&
@@ -780,14 +792,6 @@ public partial class Analyzer : DiagnosticAnalyzer
 					CheckTypeArguments(ctx.ReportDiagnostic, invocation.TargetMethod.TypeArguments, invocation.Syntax.GetLocation());
 
 					var key = invocation.TargetMethod.OriginalDefinition.ToDisplayString(Format.NameFormat);
-					if (StructuralRecordSupport.IsStructuralRecordRuntimeSemanticInvocation(invocation))
-					{
-						ctx.ReportDiagnostic(Diagnostic.Create(Rule,
-							invocation.Syntax.GetLocation(),
-							key));
-						return;
-					}
-
 					if (Util.IsObjectLiteralAddInitializer(invocation) || ReportErasedRecordInstanceMethod(ctx))
 						return;
 
@@ -906,7 +910,7 @@ public partial class Analyzer : DiagnosticAnalyzer
 			case OperationKind.MethodReference:
 				{
 					var operation = (IMethodReferenceOperation)ctx.Operation;
-					if (IsInsideNameOf(operation))
+					if (IsInsideNameOf(operation) || ReportStructuralRecordRuntimeSemanticUse(ctx, operation.Method))
 						return;
 					if (operation.Method.Parameters.Any(PropertyPathSelector.IsPathParameter))
 					{

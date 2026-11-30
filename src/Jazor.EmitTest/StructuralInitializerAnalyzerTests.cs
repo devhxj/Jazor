@@ -10,6 +10,30 @@ namespace Jazor.EmitTest;
 public sealed class StructuralInitializerAnalyzerTests
 {
     [TestMethod]
+    [DataRow("System.Func<Row, Row, bool>", "EqualityComparer<Row>.Default.Equals", "EqualityComparer<T>.Equals(T, T)")]
+    [DataRow("System.Func<Row, int>", "comparer.GetHashCode", "IEqualityComparer<T>.GetHashCode(T)")]
+    [DataRow("bool", "EqualityComparer<Cell?>.Default.Equals(left, right)", "EqualityComparer<T>.Equals(T, T)")]
+    [DataRow("bool", "System.Nullable.Equals(left, right)", "System.Nullable.Equals<T>(T?, T?)")]
+    [DataRow("System.Func<Row, Row, bool>", "object.Equals", "object.Equals(object, object)")]
+    public async Task Analyze_RecordEquality_ReportsAuthoredUse(string resultType, string expression, string member)
+    {
+        var diagnostic = await GetSingleDiagnostic($$"""
+            using System.Collections.Generic;
+            using ECMAScript;
+            [ECMAScriptModule("rows.mjs")]
+            public static class Rows
+            {
+                public sealed record Row(int Value);
+                public readonly record struct Cell(int Value);
+                public static {{resultType}} Run(IEqualityComparer<Row> comparer, Cell? left, Cell? right) => {{expression}};
+            }
+            """);
+        Assert.AreEqual("JAZOR001", diagnostic.Id);
+        Assert.Contains(member, diagnostic.GetMessage());
+        Assert.AreEqual(expression, diagnostic.Location.SourceTree!.GetText().ToString(diagnostic.Location.SourceSpan));
+    }
+
+    [TestMethod]
     public async Task Analyze_NumberKeyAdd_AcceptsInitializerAndDiagnosesDirectCall()
     {
         const string source = """
