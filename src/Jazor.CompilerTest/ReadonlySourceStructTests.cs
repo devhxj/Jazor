@@ -56,9 +56,11 @@ public sealed class ReadonlySourceStructTests
     }
 
     [TestMethod]
-    public async Task ConvertModule_ReadonlyStruct_DeconstructsNestedTargetsInOrder()
+    [DataRow("readonly")]
+    [DataRow("")]
+    public async Task ConvertModule_ImmutableStruct_DeconstructsNestedTargetsInOrder(string modifier)
     {
-        var converter = Compile("""
+        var converter = Compile($$"""
             public static class App
             {
                 internal static int trace;
@@ -87,7 +89,7 @@ public sealed class ReadonlySourceStructTests
                 }
             }
 
-            public readonly struct Pair
+            public {{modifier}} struct Pair
             {
                 public readonly int Left;
                 public readonly int Right;
@@ -106,6 +108,7 @@ public sealed class ReadonlySourceStructTests
 
     [TestMethod]
     [DataRow("struct Value { public int Number; }", "requires value copies and zero initialization")]
+    [DataRow("struct Value { public int Number; public void Deconstruct(out int value) => value = Number++; }", "requires value copies and zero initialization")]
     [DataRow("readonly struct Value { public readonly int[] Numbers; }", "requires value copies and zero initialization")]
     public async Task ConvertModule_UnsupportedStruct_ReportsDeclaration(string declaration, string message)
     {
@@ -134,6 +137,34 @@ public sealed class ReadonlySourceStructTests
         var error = await Assert.ThrowsExactlyAsync<OperationTransformationException>(converter.Convert);
 
         StringAssert.Contains(error.Message, message, StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public async Task ConvertModule_WholeStructReceiverReplacement_ReportsStorageBoundary()
+    {
+        var converter = Compile("""
+            public static class App
+            {
+                private struct Value
+                {
+                    private readonly int number;
+                    public Value(int number) => this.number = number;
+                    public void Reset() => this = default;
+                    public int Number => number;
+                }
+
+                public static int Run()
+                {
+                    Value value = new(7);
+                    value.Reset();
+                    return value.Number;
+                }
+            }
+            """);
+
+        var error = await Assert.ThrowsExactlyAsync<OperationTransformationException>(converter.Convert);
+
+        StringAssert.Contains(error.Message, "requires replacing the original storage location", StringComparison.Ordinal);
     }
 
     private static AstConverter Compile(string source)

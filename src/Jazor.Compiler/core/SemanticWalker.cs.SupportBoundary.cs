@@ -145,7 +145,7 @@ public partial class SemanticWalker
 
         if (operation is ISimpleAssignmentOperation { Target: IInstanceReferenceOperation { Type: { } receiverType } } &&
             IsLoweredReadonlyStruct(receiverType))
-            HandleTransformationFailure<Node>(operation, "Assigning a readonly source struct receiver requires replacement of the constructor's storage.");
+            HandleTransformationFailure<Node>(operation, "Assigning a source struct receiver requires replacing the original storage location.");
 
         if (operation.Type is INamedTypeSymbol { IsRecord: true, IsValueType: true, IsReadOnly: false })
             HandleTransformationFailure<Node>(operation, "Mutable record structs require value copies at storage boundaries. Use a readonly record struct or a class until mutable value-copy semantics are supported.");

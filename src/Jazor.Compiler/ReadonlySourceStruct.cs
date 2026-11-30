@@ -11,7 +11,7 @@ internal static class ReadonlySourceStruct
         => type.InstanceConstructors.Any(static constructor => !constructor.IsImplicitlyDeclared);
 
     public static bool CanLower(INamedTypeSymbol type)
-        => type is { TypeKind: TypeKind.Struct, IsRecord: false, IsReadOnly: true, IsRefLikeType: false, IsGenericType: false } &&
+        => type is { TypeKind: TypeKind.Struct, IsRecord: false, IsRefLikeType: false, IsGenericType: false } &&
             type.AllInterfaces.IsEmpty &&
             type.InstanceConstructors.Count(static constructor => !constructor.IsImplicitlyDeclared) <= 1 &&
             type.InstanceConstructors.Where(static constructor => !constructor.IsImplicitlyDeclared).All(static constructor =>
