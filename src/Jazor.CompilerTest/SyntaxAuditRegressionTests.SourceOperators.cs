@@ -256,6 +256,77 @@ public sealed partial class SyntaxAuditRegressionTests
     }
 
     [TestMethod]
+    public Task LiftedBigIntegerOperators_SkipArithmeticAndPreserveMixedOperandSideEffects()
+        => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(60, """
+            using System.Numerics;
+            public static class M
+            {
+                private static int reads;
+                private static BigInteger Read() { reads++; return 2; }
+                public static int Run()
+                {
+                    BigInteger? missing = null;
+                    BigInteger? value = Read();
+                    if ((missing + Read()) is not null || (value + Read()) is null ||
+                        -missing is not null || (missing < Read()))
+                        return -1;
+                    int? shift = 2;
+                    if ((value << shift) != new BigInteger(8) || (missing << shift) is not null)
+                        return -2;
+                    return reads;
+                }
+            }
+            """, null, Expected: "4"));
+
+    [TestMethod]
+    public Task LiftedBigIntegerUpdates_PreservePostfixAndWriteNullThroughSetter()
+        => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(63, """
+            using System.Numerics;
+            public static class M
+            {
+                private static int reads;
+                private static int writes;
+                private static BigInteger? stored;
+                private static BigInteger? Value
+                {
+                    get { reads++; return stored; }
+                    set { writes++; stored = value; }
+                }
+                public static int Run()
+                {
+                    BigInteger? previous = Value++;
+                    if (previous is not null || stored is not null) return -1;
+                    stored = new BigInteger(3);
+                    previous = Value++;
+                    if (previous != new BigInteger(3)) return -2;
+                    if (stored != new BigInteger(4)) return -3;
+                    if (--Value != new BigInteger(3) || stored != new BigInteger(3)) return -4;
+                    return reads * 10 + writes;
+                }
+            }
+            """, null, Expected: "33"));
+
+    [TestMethod]
+    public Task LiftedBigIntegerCompoundAssignment_EvaluatesRhsAndPreservesNull()
+        => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(64, """
+            using System.Numerics;
+            public static class M
+            {
+                private static int reads;
+                private static BigInteger Read() { reads++; return 2; }
+                public static int Run()
+                {
+                    BigInteger? value = null;
+                    value += Read();
+                    if (value is not null) return -1;
+                    value = Read();
+                    value += Read();
+                    return value == (BigInteger)4 ? reads : -2;
+                }
+            }
+            """, null, Expected: "3"));
+
+    [TestMethod]
     public Task SourceConversion_ExpressionBodiedReturnCallsImplicitOperator()
         => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(62, """
             public static class M

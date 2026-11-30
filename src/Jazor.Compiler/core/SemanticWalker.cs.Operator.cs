@@ -1,5 +1,6 @@
 using Acornima;
 using Acornima.Ast;
+using ECMAScript.Contract;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.CodeAnalysis;
@@ -39,12 +40,13 @@ public partial class SemanticWalker
         IMethodSymbol method,
         IOperation operation,
         SenseArgument argument,
-        List<Expression> operands)
+        List<Expression> operands,
+        Func<IReadOnlyList<Expression>, Expression>? intrinsic = null)
     {
         // Cache both operands before the null test: lifting skips the operator body,
         // but each operand still evaluates exactly once even when the left is null.
         var slots = operands.Select((_, index) => (Expression)AllocatePropertyMutationTemp(operation, argument, $"lifted{index}")).ToList();
-        var call = TryBuildBoundOperatorCall(method, operation, argument, slots);
+        var call = TryBuildBoundOperatorCall(method, operation, argument, slots) ?? intrinsic?.Invoke(slots);
         if (call is null)
             return null;
 
@@ -58,11 +60,11 @@ public partial class SemanticWalker
         var leftMissing = new NonLogicalBinaryExpression(Operator.StrictEquality, slots[0], Null);
         Expression missing = leftMissing;
         Expression missingResult = Null;
-        if (operation is IBinaryOperation binary)
+        if (slots.Count == 2)
         {
             var rightMissing = new NonLogicalBinaryExpression(Operator.StrictEquality, slots[1], Null);
             missing = new LogicalExpression(Operator.LogicalOr, leftMissing, rightMissing);
-            missingResult = binary.OperatorKind switch
+            missingResult = (operation as IBinaryOperation)?.OperatorKind switch
             {
                 BinaryOperatorKind.Equals => new NonLogicalBinaryExpression(Operator.StrictEquality, slots[0], slots[1]),
                 BinaryOperatorKind.NotEquals => new NonLogicalBinaryExpression(Operator.StrictInequality, slots[0], slots[1]),
@@ -74,6 +76,22 @@ public partial class SemanticWalker
 
         sequence.Add(new ConditionalExpression(missing, missingResult, call));
         return new SequenceExpression(NodeList.From(sequence));
+    }
+
+    private bool IsIntrinsicBigIntegerOperator(IMethodSymbol method)
+        => method.ContainingType.ToDisplayString(Jazor.Common.Format.NameFormat) == "System.Numerics.BigInteger" &&
+            TryGetWhiteListValue(WhiteList.Members, method, out _, out var entry) && entry.Op == Op.Allowed;
+
+    private static Expression BuildIntrinsicBigIntegerBinary(
+        IMethodSymbol method, Operator kind, Expression left, Expression right)
+    {
+        // Mixed operators can bind to a CLR Number-width argument (e.g. shift counts).
+        // The JavaScript BigInt operator requires both numeric operands to be BigInt.
+        if (method.Parameters[0].Type.SpecialType == SpecialType.System_Int32)
+            left = new CallExpression(new Identifier("BigInt"), NodeList.From(left), optional: false);
+        if (method.Parameters[1].Type.SpecialType == SpecialType.System_Int32)
+            right = new CallExpression(new Identifier("BigInt"), NodeList.From(right), optional: false);
+        return new NonLogicalBinaryExpression(kind, left, right);
     }
 
     private Expression BuildSourceConditionalOperator(
@@ -105,6 +123,17 @@ public partial class SemanticWalker
     {
         var method = operation.OperatorMethod!;
         RejectInstanceMutationOperator(operation, method);
+        if (operation.IsLifted)
+        {
+            return TryBuildLiftedOperatorCall(method, operation, argument, [operand],
+                IsIntrinsicBigIntegerOperator(method)
+                    ? values => new NonLogicalBinaryExpression(
+                        operation.Kind == OperationKind.Increment ? Operator.Addition : Operator.Subtraction,
+                        values[0], new BigIntLiteral(System.Numerics.BigInteger.One, "1n"))
+                    : null)
+                ?? HandleTransformationFailure<Expression>(operation, "Lifted update requires an implemented nullable operator protocol.");
+        }
+
         var result = TryBuildBoundOperatorCall(method, operation, argument, [operand]);
         if (result is not null || IsPassThroughCustomOperatorFallbackAllowed(method) ||
             CanPassThroughIntrinsicIncrementOrDecrement(operation))
@@ -125,11 +154,20 @@ public partial class SemanticWalker
         var method = operation.OperatorMethod!;
         RejectInstanceMutationOperator(operation, method);
 
+        if (operation.IsLifted)
+        {
+            if (!operation.InConversion.IsIdentity || !operation.OutConversion.IsIdentity)
+                return HandleTransformationFailure<Expression>(operation, "Lifted compound assignment requires an implemented nullable conversion protocol.");
+
+            return TryBuildLiftedOperatorCall(method, operation, argument, [left, right],
+                IsIntrinsicBigIntegerOperator(method)
+                    ? values => BuildIntrinsicBigIntegerBinary(method, GetCompoundAssignmentOperators(operation.OperatorKind).Binary, values[0], values[1])
+                    : null)
+                ?? HandleTransformationFailure<Expression>(operation, "Lifted compound assignment requires an implemented nullable operator protocol.");
+        }
+
         if (HasEmittedSourceOperator(method))
         {
-            if (operation.IsLifted)
-                return HandleTransformationFailure<Expression>(operation, "Lifted source compound assignments require a nullable read/write protocol.");
-
             // InConversion executes as part of evaluating the left argument. OutConversion
             // executes only after the operator returns and before the setter/writeback begins.
             var targetType = operation.Target.Type!;

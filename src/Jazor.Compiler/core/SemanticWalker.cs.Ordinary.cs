@@ -901,7 +901,11 @@ public partial class SemanticWalker
 		if (operation.OperatorMethod is not null)
 		{
 			var mapped = operation.IsLifted
-				? TryBuildLiftedOperatorCall(operation.OperatorMethod, operation, argument, [operand])
+				? TryBuildLiftedOperatorCall(operation.OperatorMethod, operation, argument, [operand],
+					IsIntrinsicBigIntegerOperator(operation.OperatorMethod)
+						? values => operation.OperatorKind == UnaryOperatorKind.Plus
+							? values[0] : new NonUpdateUnaryExpression(CSharpUnaryOperators[operation.OperatorKind], values[0])
+						: null)
 				: TryBuildBoundOperatorCall(operation.OperatorMethod, operation, argument, [operand]);
 			if (mapped is not null)
 				return mapped;
@@ -995,7 +999,10 @@ public partial class SemanticWalker
 				return BuildSourceConditionalOperator(operation, argument, left, right);
 
 			var mapped = operation.IsLifted
-				? TryBuildLiftedOperatorCall(operation.OperatorMethod, operation, argument, [left, right])
+				? TryBuildLiftedOperatorCall(operation.OperatorMethod, operation, argument, [left, right],
+					IsIntrinsicBigIntegerOperator(operation.OperatorMethod)
+						? values => BuildIntrinsicBigIntegerBinary(operation.OperatorMethod, CSharpBinaryOperators[operation.OperatorKind], values[0], values[1])
+						: null)
 				: TryBuildBoundOperatorCall(operation.OperatorMethod, operation, argument, [left, right]);
 			if (mapped is not null)
 				return mapped;
@@ -2195,6 +2202,15 @@ public partial class SemanticWalker
 			arguments.Add(MaterializePropertyMutationOperand(rawArgument, ownerOperation, argument, initializations, $"arg{i}", snapshotLocals));
 		}
 
+		// Static module properties lower to accessor calls, which cannot be JS assignment targets.
+		if (propertyReference.Property.IsStatic &&
+			(TryBuildCurrentModulePropertyGetterCall(propertyReference.Property, out var staticGetter) ||
+			 TryBuildImportedModulePropertyAccess(propertyReference.Property, argument, out staticGetter)))
+		{
+			readExpression = staticGetter!;
+			return true;
+		}
+
 		if (Util.HasRequiredRead(propertyReference.Property) && instance is not null)
 		{
 			readExpression = BuildRequiredPropertyRead(instance, GetCurrentModuleDeclaredOrConfigName(propertyReference.Property));
@@ -2227,7 +2243,10 @@ public partial class SemanticWalker
 	private bool RequiresPropertyMutationBridge(IPropertyReferenceOperation propertyReference)
 	{
 		// A bound read-modify-write property target necessarily has both accessors.
-		if (Util.HasRequiredRead(propertyReference.Property))
+		if (Util.HasRequiredRead(propertyReference.Property) ||
+			(propertyReference.Property.IsStatic && (TryGetCurrentModuleDeclaredName(propertyReference.Property.GetMethod!, out _) ||
+			 LibraryImports?.ContainsMember(propertyReference.Property) == true ||
+			 Util.IsECMAScriptModuleType(propertyReference.Property.ContainingType))))
 			return true;
 
 		if (TryGetWhiteListValue(_whiteListCompiles, propertyReference.Property.GetMethod!, out _, out _))
