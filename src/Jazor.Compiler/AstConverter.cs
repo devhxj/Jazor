@@ -1659,6 +1659,9 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             throw new OperationTransformationException(chainedInitializer,
                 "A derived this(...) constructor chain with instance field or property initializers requires pre-base instance initialization.");
 
+        if (baseType is not null && chainedInitializer is null)
+            ValidateBaseConstructorDispatch(symbol, baseType, constructorLowerings, cancellationToken);
+
         var deferredInitializers = new HashSet<IFieldSymbol>(
             instanceInitializers.Select(static initializer => initializer.Field.OriginalDefinition),
             SymbolEqualityComparer.Default);
@@ -2428,6 +2431,104 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             Body: new FunctionBody(NodeList.From(statements), strict: true),
             HelperName: GetMemberConstructorHelperName(symbol),
             PrimaryParameterStorage: parameterStorage);
+    }
+
+    private void ValidateBaseConstructorDispatch(INamedTypeSymbol type, INamedTypeSymbol baseType,
+        IReadOnlyList<MemberConstructorLowering> lowerings, CancellationToken cancellationToken)
+    {
+        var initializers = GetInstanceConstructorInitializers(type);
+        if (initializers.IsEmpty)
+            return;
+
+        var overriddenMethods = type.GetMembers().SelectMany(static member => member switch
+        {
+            IMethodSymbol method => new[] { method },
+            IPropertySymbol property => new[] { property.GetMethod, property.SetMethod },
+            _ => []
+        }).Where(static method => method?.IsOverride == true).ToArray();
+        if (overriddenMethods.Length == 0)
+            return;
+
+        // JS installs derived storage after super returns. A bound virtual call on
+        // the base receiver can enter the override before that storage even exists.
+        var constructors = new Queue<IMethodSymbol>();
+        if (lowerings.Count == 0)
+        {
+            if (baseType.DeclaringSyntaxReferences.IsEmpty)
+                return;
+            constructors.Enqueue(ResolveImplicitBaseConstructor(type));
+        }
+        foreach (var lowering in lowerings)
+            if (lowering.Initializer is { } initializer)
+                constructors.Enqueue(initializer.TargetMethod);
+
+        var examined = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
+        while (constructors.Count > 0)
+        {
+            var constructor = constructors.Dequeue().OriginalDefinition;
+            if (!examined.Add(constructor) || constructor.ContainingType.SpecialType == SpecialType.System_Object)
+                continue;
+            if (constructor.IsImplicitlyDeclared && constructor.ContainingType.BaseType is { SpecialType: not SpecialType.System_Object } &&
+                !constructor.ContainingType.DeclaringSyntaxReferences.IsEmpty)
+            {
+                constructors.Enqueue(ResolveImplicitBaseConstructor(constructor.ContainingType));
+                continue;
+            }
+
+            foreach (var reference in constructor.DeclaringSyntaxReferences)
+            {
+                var syntax = reference.GetSyntax(cancellationToken);
+                if (!_classModel.Compilation.SyntaxTrees.Contains(syntax.SyntaxTree))
+                    continue;
+                if (GetSemanticModel(syntax).GetOperation(syntax, cancellationToken) is not IConstructorBodyOperation body)
+                    continue;
+                if (body.Initializer is IExpressionStatementOperation { Operation: IInvocationOperation initializer })
+                    constructors.Enqueue(initializer.TargetMethod);
+
+                foreach (var operation in body.Descendants())
+                {
+                    var dispatched = operation switch
+                    {
+                        IInvocationOperation { IsVirtual: true, Instance: IInstanceReferenceOperation } call => call.TargetMethod,
+                        IPropertyReferenceOperation { Instance: IInstanceReferenceOperation { Syntax: not BaseExpressionSyntax } } property =>
+                            property.Property.GetMethod,
+                        _ => null
+                    };
+                    if (dispatched is null)
+                        continue;
+
+                    var location = overriddenMethods.Where(method => Overrides(method!, dispatched))
+                        .SelectMany(method => method!.DeclaringSyntaxReferences)
+                        .Select(reference => reference.GetSyntax(cancellationToken))
+                        .Select(syntax => GetSemanticModel(syntax).GetOperation(syntax, cancellationToken))
+                        .Where(operation => operation is not null)
+                        .SelectMany(operation => operation!.DescendantsAndSelf())
+                        .Select(operation => operation switch
+                        {
+                            IFieldReferenceOperation { Instance: IInstanceReferenceOperation } field => field.Field,
+                            IPropertyReferenceOperation { Instance: IInstanceReferenceOperation } property => (ISymbol)property.Property,
+                            _ => null
+                        })
+                        .OfType<ISymbol>()
+                        .Select(referenced => initializers.FirstOrDefault(initializer => SymbolEqualityComparer.Default.Equals(
+                            (initializer.Field.AssociatedSymbol ?? initializer.Field).OriginalDefinition, referenced.OriginalDefinition))?.Syntax)
+                        .FirstOrDefault(syntax => syntax is not null);
+                    if (location is null)
+                        continue;
+                    throw new SyntaxNodeTransformationException(location.Kind(),
+                        $"'{type.Name}' requires pre-base instance initialization because '{constructor.ContainingType.Name}' calls an overridden member during construction.",
+                        location.GetLocation());
+                }
+            }
+        }
+
+        static bool Overrides(IMethodSymbol method, IMethodSymbol candidate)
+        {
+            for (var overridden = method.OverriddenMethod; overridden is not null; overridden = overridden.OverriddenMethod)
+                if (SymbolEqualityComparer.Default.Equals(overridden.OriginalDefinition, candidate.OriginalDefinition))
+                    return true;
+            return false;
+        }
     }
 
     private ImmutableArray<InstanceConstructorInitializer> GetInstanceConstructorInitializers(INamedTypeSymbol runtimeType)

@@ -405,6 +405,76 @@ public sealed class AstConverterConstructorRefOutScenarioTests
     }
 
     [TestMethod]
+    [DataRow(true, DisplayName = "Base constructor reads the derived field through an override")]
+    [DataRow(false, DisplayName = "Base constructor reads a constant through an override")]
+    public async Task ConvertModule_DerivedInitializer_RejectsOnlyObservedPreBaseStorage(bool readsField)
+    {
+        var fixture = CompileModule(
+            """
+            public static class TestModule
+            {
+                public static int Run() => new Derived().Observed;
+                public class Base
+                {
+                    public int Observed;
+                    public Base() { Observed = Read(); }
+                    public virtual int Read() => 0;
+                }
+                public sealed class Derived : Base
+                {
+                    private int field = 7;
+                    public override int Read() => field;
+                }
+            }
+            """.Replace("=> field;", readsField ? "=> field;" : "=> 7;", StringComparison.Ordinal),
+            "ast-converter.base-observes-derived-initializer");
+
+        using var stream = new MemoryStream();
+        var result = fixture.SemanticModel.Compilation.Emit(stream);
+        Assert.IsTrue(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        stream.Position = 0;
+        var context = new System.Runtime.Loader.AssemblyLoadContext(name: null, isCollectible: true);
+        try
+        {
+            var assembly = context.LoadFromStream(stream);
+            Assert.AreEqual(7, assembly.GetType("TestModule")!.GetMethod("Run")!.Invoke(null, null));
+        }
+        finally
+        {
+            context.Unload();
+        }
+
+        if (!readsField)
+        {
+            var module = await new AstConverter(fixture.Module, fixture.SemanticModel).Convert();
+            var root = Path.Combine(RepositoryTemp.Root, "jazor-safe-derived-initializer-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                await File.WriteAllTextAsync(Path.Combine(root, "module.mjs"), module!.ToKnRECMAScript());
+                var testPath = Path.Combine(root, "module.test.mjs");
+                await File.WriteAllTextAsync(testPath, """
+                    import assert from "node:assert/strict";
+                    import { Run } from "./module.mjs";
+                    globalThis.__jazorTest("safe override during base construction", () => assert.equal(Run(), 7));
+                    """);
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                await NodeModuleRunner.RunAsync(root, testPath, cancellationToken: timeout.Token);
+            }
+            finally
+            {
+                Directory.Delete(root, recursive: true);
+            }
+            return;
+        }
+
+        var failure = await Assert.ThrowsExactlyAsync<SyntaxNodeTransformationException>(
+            new AstConverter(fixture.Module, fixture.SemanticModel).Convert);
+        Assert.Contains("requires pre-base instance initialization", failure.Message);
+        Assert.AreEqual("= 7", failure.SourceLocation.SourceTree!.GetText().ToString(failure.SourceLocation.SourceSpan));
+    }
+
+    [TestMethod]
     public async Task ConvertModule_ThisConstructorChainWithCycle_ReportsRoslynErrorAtInitializer()
     {
         var tree = CSharpSyntaxTree.ParseText(
