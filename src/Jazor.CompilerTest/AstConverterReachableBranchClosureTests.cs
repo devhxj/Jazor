@@ -1,3 +1,4 @@
+using Jazor.NodeHost;
 using Acornima;
 using Acornima.Ast;
 using Jazor.Compiler;
@@ -25,9 +26,10 @@ public sealed class AstConverterReachableBranchClosureTests
                 [ECMAScriptName("RuntimeBase")]
                 public class Parent
                 {
-                    public Parent(int value) { }
-                    public Parent(string value) { }
-                    public virtual int Read() => 1;
+                    public int Value;
+                    public Parent(int value) { Value = value; }
+                    public Parent(string value) { Value = 70; }
+                    public virtual int Read() => Value;
                 }
             }
 
@@ -36,7 +38,7 @@ public sealed class AstConverterReachableBranchClosureTests
             {
                 public class Child : Foundation.Parent
                 {
-                    public Child() : base(4) { }
+                    public Child() : base(4) { Value++; }
                     public override int Read() => base.Read() + 1;
                 }
             }
@@ -55,6 +57,35 @@ public sealed class AstConverterReachableBranchClosureTests
         StringAssert.Contains(script, "super.", StringComparison.Ordinal);
         StringAssert.Contains(script, "super(\"$ctor_", StringComparison.Ordinal);
         _ = new Parser().ParseModule(script);
+        var owner = fixture.SemanticModel.Compilation.GetTypeByMetadataName("Foundation")!;
+        var foundation = await new AstConverter(owner, fixture.SemanticModel).Convert();
+        Assert.IsNotNull(foundation);
+        var root = Path.Combine(RepositoryTemp.Root, "jazor-generated-base-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(root, "package.json"), """{"type":"module"}""");
+            await File.WriteAllTextAsync(Path.Combine(root, "foundation.js"), foundation.ToKnRECMAScript());
+            await File.WriteAllTextAsync(Path.Combine(root, "consumer.js"), script);
+            var testPath = Path.Combine(root, "inheritance.test.mjs");
+            await File.WriteAllTextAsync(testPath,
+                """
+                import { RuntimeBase } from "./foundation.js";
+                import { Child } from "./consumer.js";
+                globalThis.__jazorTest("generated base identity and constructor ordering", () => {
+                    const child = new Child();
+                    if (!(child instanceof RuntimeBase) || child.Value !== 5 || child.Read() !== 6)
+                        throw new Error("imported base identity, initialization order or super dispatch");
+                });
+                """);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await NodeModuleRunner.RunAsync(root, testPath, cancellationToken: timeout.Token);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+
     }
 
     [TestMethod]
