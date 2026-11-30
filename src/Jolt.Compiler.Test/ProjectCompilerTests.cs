@@ -325,7 +325,10 @@ public sealed class ProjectCompilerTests
         var result = await JoltProjectCompiler.CompileAsync([new("Page.jazor", page)], options);
         Assert.IsEmpty(result.Diagnostics, string.Join(Environment.NewLine, result.Diagnostics));
         StringAssert.Contains(result.Modules.Single().Content, "\"onChanged\"");
-        StringAssert.Contains(result.Modules.Single().Content, "this.selectPage.bind(this)");
+        var script = result.Modules.Single().Content;
+        StringAssert.Contains(script, "})(this, \"selectPage\")");
+        StringAssert.Contains(script, "const bound = callback.bind(receiver);");
+        StringAssert.Contains(script, "bound.$jazorEventEntries = [[callback, receiver]];");
         var invalid = await JoltProjectCompiler.CompileAsync(
             [new("Page.jazor", page.Replace("Action Refresh", "Action<string> Refresh"))], options);
         Assert.IsTrue(invalid.Diagnostics.Count > 0);
@@ -403,7 +406,9 @@ public sealed class ProjectCompilerTests
             @code { private void Toggle(bool value) { } }
             """)], options);
         Assert.AreEqual(0, result.Diagnostics.Count, string.Join(Environment.NewLine, result.Diagnostics));
-        StringAssert.Contains(result.Modules.Single().Content, "\"onUpdate:open\": this.Toggle.bind(this)");
+        var script = result.Modules.Single().Content;
+        StringAssert.Contains(script, "\"onUpdate:open\": ((receiver, key) =>");
+        StringAssert.Contains(script, "})(this, \"Toggle\")");
         StringAssert.Contains(result.Modules.Single().Content, "!scope[\"open\"]");
 
         var invalid = await JoltProjectCompiler.CompileAsync([new("App.jazor", """
