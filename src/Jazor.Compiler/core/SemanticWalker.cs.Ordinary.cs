@@ -1458,7 +1458,7 @@ public partial class SemanticWalker
 					operation,
 					argument,
 					targetInitializations,
-					snapshotLocals: HasEmittedSourceOperator(operation.OperatorMethod));
+					snapshotLocals: delegateComposition || HasEmittedSourceOperator(operation.OperatorMethod!));
 			}
 		}
 
