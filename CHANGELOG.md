@@ -6,23 +6,19 @@
 
 ### 未发布 | Unreleased
 
-**体验优化 · Improvements**
+**编译器 · Compiler**
 
-- 枚举插值支持名称、Flags、十进制和定宽十六进制。record 的 `const` 字段可直接读取，初始化器支持运行时字符串和数值键。`checked` 转 `char` 会检查溢出。by @codex
-- Enum interpolation supports names, flags, decimal and fixed-width hex. Record constants are inlined, and record initializers accept runtime string and numeric keys. Checked `char` conversions detect overflow. by @codex
-- 解构与 `foreach` 支持实例及扩展 `Deconstruct`。源码 `Range` 索引器可用于读写和列表模式切片，并保留实参和访问器的求值顺序。by @codex
-- Deconstruction and `foreach` support instance and extension `Deconstruct`. Source `Range` indexers support reads, writes and list-pattern slices, preserving evaluation order. by @codex
-- 源码类支持抽象成员分派、具名基类构造实参和显式资源释放。模块和成员类可声明委托，事件可订阅和移除直接映射的宿主方法。泛型和接口类型检查支持静态可证明的匹配。by @codex
-- Source classes support abstract member dispatch, named base-constructor arguments and explicit disposal. Modules and member classes can declare delegates. Events can add and remove directly mapped host methods. Generic and interface type checks handle statically provable matches. by @codex
+- 支持块内 `goto`、常量 switch 跳转、类与无状态结构体插值 handler、枚举格式化、扩展块和自定义解构。源码运算符保留求值顺序，私有泛型加法可使用闭合调用点选定的实现。
+- Added block-local jumps, constant switch transfers, class and stateless struct interpolation handlers, enum formatting, extension blocks and deconstruction. Source operators preserve evaluation order, and private generic addition helpers use the implementation selected at a closed call site.
+- 源码类支持嵌套类型、跨模块及宿主继承、延迟静态初始化和按符号绑定的构造器链。构造重载支持数组 `params` 和受支持位置的实时 `ref/out/in`，普通标量结构体支持零初始化和按值读取。
+- Added nested classes, generated-module and host inheritance, lazy static initialization and constructor chaining. Constructor overloads support array `params` and live `ref/out/in` locations. Scalar structs support zero initialization and by-value reads.
+- 事件支持静态、自定义、虚和抽象访问器。委托保留方法和接收者身份，同类型委托支持组合、移除和调用列表比较。结构化 record 支持直接绑定的访问器和方法、计算键，以及可证实类型的位置记录值比较。
+- Added static, custom, virtual and abstract events. Same-type delegates preserve receiver identity across composition, removal and invocation-list comparison. Structural records support directly bound accessors and methods, computed keys and positional equality for provably exact types.
 
-**问题修复 · Bug Fixes**
+**其他变更 · Other changes**
 
-- 结构化 record 的自定义访问器、普通实例方法（含直接接口转换）、默认比较器委托及可空值比较在使用处报错。record 和可空元组的位置模式修正了空值、类型判别及属性读取顺序。by @codex
-- Structural records report errors at custom accessors, instance method uses (including direct interface casts), default comparer method groups and nullable record equality. Positional patterns on records and nullable tuples handle nulls, type identity and property-read order correctly. by @codex
-- 空事件调用返回 `null` 并跳过实参。委托和事件快照支持与空常量比较。其他委托相等比较、跨模块 `ref`/`out` 写入、按引用事件、指针、`stackalloc`、内联数组、`sizeof` 和终结器都有源码诊断。by @codex
-- Empty event invocation returns `null` and skips arguments. Delegate and event snapshot equality supports null constants. Other delegate comparisons, cross-module `ref`/`out` writes, by-reference events, pointers, `stackalloc`, inline arrays, `sizeof` and finalizers report source diagnostics. by @codex
-- 快速入门补充 F5、`dotnet watch` 和从 JavaScript 调用 C# 的例子，Wiki 中文标题链接已修复。by @codex
-- The quickstarts cover F5, `dotnet watch` and calling C# from JavaScript. Chinese Wiki heading links work again. by @codex
+- 修复空事件调用、位置模式读取顺序与 `checked char` 溢出。源码 Range 索引器支持列表切片，快速入门补充 F5、热更新和 JS 调用 C# 的示例。各语言特性的适用范围见[编译器议题与支持边界](docs/04-roadmap/compiler-issues.md)。
+- Fixed empty event invocation, positional pattern read order and checked `char` overflow. Source Range indexers support list slices. The quickstarts cover F5, hot reload and calling C# from JavaScript.
 
 ## 2026-11-28
 

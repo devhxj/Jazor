@@ -529,7 +529,7 @@ JavaScript 原生支持 `class extends`、`super(...)` 和 prototype dispatch。
 当前必须继续显式拒绝的路径是：
 
 - `ref readonly` 或非数组 `params` 参与的构造函数重载分派，诊断定位到具体形参。不支持的 `ref/out/in` 存储位置诊断定位到调用实参；
-- 外部基类上的构造函数协议模拟。
+- 依赖 CLR 引用参数、独立工厂或缺少绑定的外部基类构造函数。
 
 这条设计的重点不是“尽量像手写 JS”，而是：
 
