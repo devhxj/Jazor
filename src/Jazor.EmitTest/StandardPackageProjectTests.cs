@@ -1,4 +1,5 @@
 using Jazor.NodeHost;
+using System.Diagnostics;
 using System.Text.Json;
 using Jazor.Common;
 using Jazor.Emit;
@@ -8,6 +9,48 @@ namespace Jazor.EmitTest;
 [TestClass]
 public sealed class StandardPackageProjectTests
 {
+    [TestMethod]
+    public async Task NodeModuleExecution_PreservesStandardInputForManagedChild()
+    {
+        if (!OperatingSystem.IsLinux())
+            Assert.Inconclusive("This regression exercises Linux libnode platform initialization.");
+
+        var root = RepositoryTemp.CreateDirectory("jazor-node-managed-child-");
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await AssertManagedChildStartsAsync("before NodeApi", timeout.Token);
+
+            var script = Path.Combine(root, "test.mjs");
+            await File.WriteAllTextAsync(script, "globalThis.__jazorTest('embedded execution', () => {});", timeout.Token);
+            await NodeModuleRunner.RunAsync(root, script, cancellationToken: timeout.Token);
+
+            await AssertManagedChildStartsAsync("after NodeApi", timeout.Token);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+
+        static async Task AssertManagedChildStartsAsync(string stage, CancellationToken cancellationToken)
+        {
+            var start = new ProcessStartInfo("dotnet")
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false
+            };
+            // Leave stdin inherited to exercise the standard descriptor used by CoreCLR startup.
+            start.ArgumentList.Add("msbuild");
+            start.ArgumentList.Add("-version");
+            using var process = Process.Start(start)!;
+            var output = process.StandardOutput.ReadToEndAsync(cancellationToken);
+            var error = process.StandardError.ReadToEndAsync(cancellationToken);
+            await process.WaitForExitAsync(cancellationToken);
+            Assert.AreEqual(0, process.ExitCode, $"{stage}: {await output} {await error}");
+        }
+    }
+
     [TestMethod]
     public async Task DependencyCheck_DoesNotOpenTheConfiguredWebSocketPort()
     {

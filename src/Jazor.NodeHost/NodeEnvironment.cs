@@ -11,7 +11,12 @@ internal sealed class NodeEnvironment : IDisposable
     private static readonly Lazy<NodeEmbeddingPlatform> Platform = new(() =>
     {
         var platform = new NodeEmbeddingPlatform(OperatingSystem.IsLinux()
-            ? new NodeEmbeddingPlatformSettings { LibNodePath = LinuxLibNodeLoader.Load() }
+            ? new NodeEmbeddingPlatformSettings
+            {
+                LibNodePath = LinuxLibNodeLoader.Load(),
+                // Preserve the host's standard descriptor inheritance for child processes.
+                PlatformFlags = NodejsRuntime.NodeEmbeddingPlatformFlags.EnableStdioInheritance
+            }
             : null);
         AppDomain.CurrentDomain.ProcessExit += (_, _) => platform.Dispose();
         return platform;
