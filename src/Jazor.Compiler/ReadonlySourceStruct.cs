@@ -12,6 +12,8 @@ internal static class ReadonlySourceStruct
 
     public static bool CanLower(INamedTypeSymbol type)
         => type is { TypeKind: TypeKind.Struct, IsRecord: false, IsGenericType: false } &&
+            // Interpolated handlers have a separate, class-only runtime protocol.
+            !Util.HasAttribute(type, "System.Runtime.CompilerServices.InterpolatedStringHandlerAttribute") &&
             type.AllInterfaces.IsEmpty &&
             (!type.IsRefLikeType || type.IsReadOnly && type.GetMembers().OfType<IFieldSymbol>().All(static field => field.RefKind == RefKind.None)) &&
             type.InstanceConstructors.Count(static constructor => !constructor.IsImplicitlyDeclared) <= 1 &&

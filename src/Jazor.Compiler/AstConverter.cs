@@ -308,6 +308,11 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                 case IMethodSymbol func:
                     await ConvertModuleMethod(members, func, cancellationToken);
                     break;
+                case INamedTypeSymbol handler when handler.TypeKind == TypeKind.Struct &&
+                    Util.HasAttribute(handler, "System.Runtime.CompilerServices.InterpolatedStringHandlerAttribute"):
+                    throw new SymbolTransformationException(handler.Kind,
+                        $"Interpolated string handler '{handler.Name}' must be a class declared in the same Jazor module.",
+                        handler.Locations.FirstOrDefault(static location => location.IsInSource) ?? Location.None);
                 case INamedTypeSymbol @class when IsRuntimeMemberClass(@class):
                     AppendModuleClass(members, @class, emittedMemberClasses, cancellationToken);
                     break;
@@ -320,11 +325,6 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                     // enum 在模块层走“声明擦除 + 使用点常量化”路线：
                     // 定义只存在于编译期，运行时不生成独立声明对象。
                     break;
-                case INamedTypeSymbol handler when handler.TypeKind == TypeKind.Struct &&
-                    Util.HasAttribute(handler, "System.Runtime.CompilerServices.InterpolatedStringHandlerAttribute"):
-                    throw new SymbolTransformationException(handler.Kind,
-                        $"Interpolated string handler '{handler.Name}' must be a class declared in the same Jazor module.",
-                        handler.Locations.FirstOrDefault(static location => location.IsInSource) ?? Location.None);
                 case INamedTypeSymbol { TypeKind: TypeKind.Interface or TypeKind.Delegate }:
                     // 接口和委托只描述编译期契约。
                     // 模块层仅保留其编译期约束，不发射 JS 声明。

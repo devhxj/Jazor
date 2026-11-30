@@ -188,6 +188,14 @@ public sealed class AstConverterBoundaryScenarioTests
         Exception exception;
         if (scenario.Kind == AstConverterRuntimeClassValidationKind.NullSymbol)
             exception = Assert.ThrowsExactly<ArgumentNullException>(() => converter.ConvertRuntimeClass(target!));
+        else if (scenario.Kind == AstConverterRuntimeClassValidationKind.Struct)
+        {
+            var failure = Assert.ThrowsExactly<SymbolTransformationException>(() => converter.ConvertRuntimeClass(target!));
+            var location = failure.SourceLocation;
+            Assert.AreSame(fixture.SemanticModel.SyntaxTree, location.SourceTree, scenario.Id);
+            Assert.AreEqual("TargetStruct", fixture.SemanticModel.SyntaxTree.GetText().ToString(location.SourceSpan), scenario.Id);
+            exception = failure;
+        }
         else
             exception = Assert.ThrowsExactly<NotSupportedException>(() => converter.ConvertRuntimeClass(target!));
 
@@ -656,7 +664,7 @@ internal static class AstConverterBoundaryScenarioCatalog
             "struct",
             "struct-runtime-shape-rejection",
             AstConverterRuntimeClassValidationKind.Struct,
-            ["does not support", "NamedType:TargetStruct"]),
+            ["Struct 'TargetStruct'", "requires value copies and zero initialization"]),
         RuntimeClassValidation(
             "record",
             "record-runtime-shape-rejection",
