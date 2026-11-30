@@ -1486,7 +1486,8 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 		IArrayElementReferenceOperation operation,
 		SenseArgument argument,
 		List<Expression> initializations,
-		bool cacheForRepeatedReadWrite = false)
+		bool cacheForRepeatedReadWrite = false,
+		bool snapshotLocals = false)
 	{
 		Expression expr = Translate<Expression>(operation.ArrayReference, argument);
 		// 自定义 operator 会把复合更新展开成 target = helper(target, rhs)。
@@ -1498,7 +1499,7 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 				operation,
 				argument,
 				initializations,
-				"array");
+				"array", snapshotLocals);
 		}
 
 		// Roslyn 只会为可赋值数组左值提供非空、非 Range 的索引集合；
@@ -1512,7 +1513,7 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 				indexOperation,
 				argument,
 				initializations,
-				cacheIndexForRepeatedReadWrite: cacheForRepeatedReadWrite);
+				cacheIndexForRepeatedReadWrite: cacheForRepeatedReadWrite, snapshotLocals: snapshotLocals);
 			if (cacheForRepeatedReadWrite && i < operation.Indices.Length - 1)
 			{
 				expr = MaterializePropertyMutationOperand(
@@ -1533,7 +1534,8 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 		IOperation indexOperation,
 		SenseArgument argument,
 		List<Expression> initializations,
-		bool cacheIndexForRepeatedReadWrite = false)
+		bool cacheIndexForRepeatedReadWrite = false,
+		bool snapshotLocals = false)
 	{
 		if (RequiresArrayReceiverCaching(indexOperation))
 			target = MaterializePropertyMutationOperand(target, ownerOperation, argument, initializations, $"array{initializations.Count}");
@@ -1607,7 +1609,7 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 				ownerOperation,
 				argument,
 				initializations,
-				$"index{initializations.Count}");
+				$"index{initializations.Count}", snapshotLocals);
 		}
 		return new MemberExpression(target, indexCalculation, computed: true, optional: false);
 	}

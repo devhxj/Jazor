@@ -87,4 +87,112 @@ public sealed partial class SyntaxAuditRegressionTests
                 }
             }
             """, null, Expected: "\"rixsxsconversion failed\""));
+
+    [TestMethod]
+    public Task SourceUpdateOperators_KeepOriginalValueAndSnapshotReceiverAndIndex()
+        => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(63, """
+            public static class M
+            {
+                public sealed class N
+                {
+                    public int Value;
+                    public static N operator ++(N value) { trace += "+"; return Make(value.Value + 1); }
+                    public static N operator --(N value) { trace += "-"; return Make(value.Value - 1); }
+                }
+                public sealed class Holder
+                {
+                    public N Stored = Make(2);
+                    public N Property
+                    {
+                        get { trace += "g"; receiver = replacement; return Stored; }
+                        set { trace += "s"; Stored = value; }
+                    }
+                    public N this[int i]
+                    {
+                        get { trace += "G"; index = 1; return Stored; }
+                        set { trace += i.ToString(); Stored = value; }
+                    }
+                }
+
+                private static string trace = "";
+                private static Holder receiver;
+                private static Holder replacement;
+                private static int index;
+                private static N Make(int value) => new N { Value = value };
+                private static Holder Read(Holder value) { trace += "r"; return value; }
+
+                public static string Run()
+                {
+                    var local = Make(0);
+                    var holder = new Holder();
+                    var other = new Holder();
+                    receiver = holder;
+                    replacement = other;
+                    index = 0;
+                    if ((++local).Value != 1 || (local--).Value != 1 || local.Value != 0) return "";
+                    if ((Read(holder).Stored++).Value != 2 || holder.Stored.Value != 3) return "";
+                    if ((receiver.Property--).Value != 3 || holder.Stored.Value != 2 || other.Stored.Value != 2) return "";
+                    if ((++Read(holder)[index]).Value != 3 || holder.Stored.Value != 3 || index != 1) return "";
+                    return trace;
+                }
+            }
+            """, null, Expected: "\"+-r+g-srG+0\""));
+
+    [TestMethod]
+    public Task SourceCompoundAssignment_ConvertsResultsBeforeSingleWriteAndPropagatesExceptions()
+        => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(64, """
+            public static class M
+            {
+                public sealed class Result
+                {
+                    public int Value;
+                    public static implicit operator N(Result value) { trace += "c"; return Make(value.Value); }
+                }
+
+                public sealed class N
+                {
+                    public int Value;
+                    public static Result operator +(N left, N right)
+                    {
+                        trace += "+";
+                        if (right.Value == 0) throw new System.Exception("bad");
+                        return new Result { Value = left.Value + right.Value };
+                    }
+                }
+
+                public sealed class Holder
+                {
+                    public N Stored = Make(2);
+                    public N Property
+                    {
+                        get { trace += "g"; return Stored; }
+                        set { trace += "s"; Stored = value; }
+                    }
+                    public N this[int i]
+                    {
+                        get { trace += "G"; return Stored; }
+                        set { trace += i.ToString(); Stored = value; }
+                    }
+                }
+
+                private static string trace = "";
+                private static N Make(int value) => new N { Value = value };
+                private static N Right(int value) { trace += "v"; return Make(value); }
+                private static Holder Read(Holder value) { trace += "r"; return value; }
+                private static int Index() { trace += "i"; return 0; }
+
+                public static string Run()
+                {
+                    var holder = new Holder();
+                    if ((Read(holder).Property += Right(3)).Value != 5) return "";
+                    if ((Read(holder)[Index()] += Right(4)).Value != 9) return "";
+                    try { Read(holder)[Index()] += Right(0); }
+                    catch (System.Exception error)
+                    {
+                        if (holder.Stored.Value == 9) return trace + error.Message;
+                    }
+                    return "";
+                }
+            }
+            """, null, Expected: "\"rgv+csriGv+c0riGv+bad\""));
 }

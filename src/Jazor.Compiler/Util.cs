@@ -332,7 +332,7 @@ public static class Util
             hasBoundary);
     }
 
-    public static bool IsSourceRuntimeOperator(IMethodSymbol method)
+    public static bool IsSourceRuntimeOperator(IMethodSymbol? method)
         => method is
             {
                 IsStatic: true,

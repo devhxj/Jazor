@@ -1411,7 +1411,8 @@ public partial class SemanticWalker
 				arrayReference,
 				argument,
 				targetInitializations,
-				cacheForRepeatedReadWrite: operation.OperatorMethod is not null);
+				cacheForRepeatedReadWrite: operation.OperatorMethod is not null,
+				snapshotLocals: operation.OperatorMethod is { } method && HasEmittedSourceOperator(method));
 		}
 		else
 		{
@@ -1423,7 +1424,8 @@ public partial class SemanticWalker
 					left,
 					operation,
 					argument,
-					targetInitializations);
+					targetInitializations,
+					snapshotLocals: HasEmittedSourceOperator(operation.OperatorMethod));
 			}
 		}
 
@@ -1439,17 +1441,9 @@ public partial class SemanticWalker
 			return new SequenceExpression(NodeList.From(expressions));
 		}
 
-		if (operation.OperatorMethod is not null)
-		{
-            var mapped = GetWhiteListExpression(operation.OperatorMethod, argument, [left, right], out _, operation);
-            if (mapped is not null)
-                return WithOrigin(WrapTarget(new AssignmentExpression(Operator.Assignment, left, mapped)), operation);
-
-			if (!IsPassThroughCustomOperatorFallbackAllowed(operation.OperatorMethod))
-				return HandleTransformationFailure<Node>(
-					operation,
-					$"Compound assignment operator '{operation.OperatorMethod.OriginalDefinition.ToDisplayString(Jazor.Common.Format.NameFormat)}' requires an explicit whitelist mapping and cannot fall back to raw JavaScript compound semantics.");
-		}
+		if (operation.OperatorMethod is not null &&
+			TryBuildCompoundOperatorCall(operation, argument, left, right) is { } compoundValue)
+			return WithOrigin(WrapTarget(new AssignmentExpression(Operator.Assignment, left, compoundValue)), operation);
 
 		var (@operator, _) = GetCompoundAssignmentOperators(operation.OperatorKind);
 
@@ -1955,7 +1949,8 @@ public partial class SemanticWalker
 				arrayReference,
 				argument,
 				targetInitializations,
-				cacheForRepeatedReadWrite: operation.OperatorMethod is not null);
+				cacheForRepeatedReadWrite: operation.OperatorMethod is not null,
+				snapshotLocals: operation.OperatorMethod is { } method && HasEmittedSourceOperator(method));
 		}
 		else
 		{
@@ -1967,7 +1962,8 @@ public partial class SemanticWalker
 					preparedTarget,
 					operation,
 					argument,
-					targetInitializations);
+					targetInitializations,
+					snapshotLocals: HasEmittedSourceOperator(operation.OperatorMethod));
 			}
 		}
 
@@ -1984,33 +1980,20 @@ public partial class SemanticWalker
 
 		if (operation.OperatorMethod is not null)
 		{
-            var assignmentTarget = preparedTarget;
-            var mapped = GetWhiteListExpression(operation.OperatorMethod, argument, [assignmentTarget], out _);
-            if (mapped is not null)
-            {
-                var currentId = CreatePropertyMutationTemp(operation, argument, "current");
-				var expressions = new List<Expression>(3);
-				if (operation.IsPostfix)
-				{
-					expressions.Add(new AssignmentExpression(Operator.Assignment, currentId, assignmentTarget));
-					expressions.Add(new AssignmentExpression(Operator.Assignment, assignmentTarget, GetWhiteListExpression(operation.OperatorMethod, argument, [currentId], out _) ?? mapped));
-					expressions.Add(currentId);
-				}
-				else
-				{
-					expressions.Add(new AssignmentExpression(Operator.Assignment, currentId, GetWhiteListExpression(operation.OperatorMethod, argument, [assignmentTarget], out _) ?? mapped));
-					expressions.Add(new AssignmentExpression(Operator.Assignment, assignmentTarget, currentId));
-					expressions.Add(currentId);
-				}
-
-				return WithOrigin(WrapTarget(new SequenceExpression(NodeList.From(expressions))), operation);
+			var current = operation.IsPostfix ? AllocatePropertyMutationTemp(operation, argument, "current") : null;
+			if (TryBuildUpdateOperatorCall(operation, argument, current ?? preparedTarget) is { } value)
+			{
+				if (current is not null)
+					argument.AddVarDeclarator(new VariableDeclarator(current, null), _recursionDepth);
+				// A JS assignment evaluates its reference before its RHS and returns the
+				// assigned value, even if a setter runs or the operator changes the receiver.
+				var assignment = new AssignmentExpression(Operator.Assignment, preparedTarget, value);
+				Expression result = current is null
+					? assignment
+					: new SequenceExpression(NodeList.From<Expression>(
+						new AssignmentExpression(Operator.Assignment, current, preparedTarget), assignment, current));
+				return WithOrigin(WrapTarget(result), operation);
 			}
-
-			if (!IsPassThroughCustomOperatorFallbackAllowed(operation.OperatorMethod) &&
-				!CanPassThroughIntrinsicIncrementOrDecrement(operation))
-				return HandleTransformationFailure<Node>(
-					operation,
-					$"Increment/decrement operator '{operation.OperatorMethod.OriginalDefinition.ToDisplayString(Jazor.Common.Format.NameFormat)}' requires an explicit whitelist mapping and cannot fall back to raw JavaScript update semantics.");
 		}
 
 		var @operator = operation.Kind == OperationKind.Increment
@@ -2046,17 +2029,9 @@ public partial class SemanticWalker
 		Expression left,
 		Expression right)
 	{
-		if (operation.OperatorMethod is not null)
-		{
-			var mapped = GetWhiteListExpression(operation.OperatorMethod, argument, [left, right], out _);
-			if (mapped is not null)
-				return mapped;
-
-			if (!IsPassThroughCustomOperatorFallbackAllowed(operation.OperatorMethod))
-				return HandleTransformationFailure<Expression>(
-					operation,
-					$"Compound assignment operator '{operation.OperatorMethod.OriginalDefinition.ToDisplayString(Jazor.Common.Format.NameFormat)}' requires an explicit whitelist/ECMAScript mapping and cannot fall back to raw JavaScript compound semantics.");
-		}
+		if (operation.OperatorMethod is not null &&
+			TryBuildCompoundOperatorCall(operation, argument, left, right, usesMutationBridge: true) is { } compoundValue)
+			return compoundValue;
 
 		var (_, binaryOperator) = GetCompoundAssignmentOperators(operation.OperatorKind);
 		if (operation.OperatorMethod is null && IntegralWidth(operation.Target.Type).Bits != 0 &&
@@ -2071,18 +2046,9 @@ public partial class SemanticWalker
 		SenseArgument argument,
 		Expression operand)
 	{
-		if (operation.OperatorMethod is not null)
-		{
-			var mapped = GetWhiteListExpression(operation.OperatorMethod, argument, [operand], out _);
-			if (mapped is not null)
-				return mapped;
-
-			if (!IsPassThroughCustomOperatorFallbackAllowed(operation.OperatorMethod) &&
-				!CanPassThroughIntrinsicIncrementOrDecrement(operation))
-				return HandleTransformationFailure<Expression>(
-					operation,
-					$"Increment/decrement operator '{operation.OperatorMethod.OriginalDefinition.ToDisplayString(Jazor.Common.Format.NameFormat)}' requires an explicit whitelist/ECMAScript mapping and cannot fall back to raw JavaScript update semantics.");
-		}
+		if (operation.OperatorMethod is not null &&
+			TryBuildUpdateOperatorCall(operation, argument, operand, usesMutationBridge: true) is { } updateValue)
+			return updateValue;
 
 		// Increment/decrement binds to a writable typed target; neither side can be typeless in
 		// a successful Roslyn operation tree.
@@ -2226,10 +2192,11 @@ public partial class SemanticWalker
 		Expression target,
 		IOperation ownerOperation,
 		SenseArgument argument,
-		List<Expression> initializations)
+		List<Expression> initializations,
+		bool snapshotLocals = false)
 	{
-		if (CanDuplicateReadWriteTarget(target) ||
-			target is not MemberExpression { Optional: false } member)
+		if (target is not MemberExpression { Optional: false } member ||
+			(!snapshotLocals && CanDuplicateReadWriteTarget(target)))
 			return target;
 
 		var instance = MaterializePropertyMutationOperand(
@@ -2237,7 +2204,7 @@ public partial class SemanticWalker
 			ownerOperation,
 			argument,
 			initializations,
-			"target");
+			"target", snapshotLocals);
 		var property = (Expression)member.Property;
 		if (member.Computed)
 		{
@@ -2246,7 +2213,7 @@ public partial class SemanticWalker
 				ownerOperation,
 				argument,
 				initializations,
-				"targetKey");
+				"targetKey", snapshotLocals);
 		}
 
 		return new MemberExpression(instance, property, member.Computed, optional: false);
@@ -2268,10 +2235,13 @@ public partial class SemanticWalker
 
 	private Identifier CreatePropertyMutationTemp(IOperation ownerOperation, SenseArgument argument, string slot)
 	{
-		var tempId = new Identifier(AllocateUniqueName(ownerOperation, argument, LoweringSite.PropertyMutationTemp(slot)));
+		var tempId = AllocatePropertyMutationTemp(ownerOperation, argument, slot);
 		argument.AddVarDeclarator(new VariableDeclarator(tempId, null), _recursionDepth);
 		return tempId;
 	}
+
+	private Identifier AllocatePropertyMutationTemp(IOperation operation, SenseArgument argument, string slot)
+		=> new(AllocateUniqueName(operation, argument, LoweringSite.PropertyMutationTemp(slot)));
 
 	private Expression BuildPropertySetterAssignment(
 		IPropertyReferenceOperation propertyReference,

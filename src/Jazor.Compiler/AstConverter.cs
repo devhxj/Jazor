@@ -1663,6 +1663,9 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                 case IMethodSymbol explicitMethod when !explicitMethod.ExplicitInterfaceImplementations.IsEmpty:
                     nodes.Add(ConvertMemberMethod(explicitMethod, cancellationToken));
                     break;
+                case IMethodSymbol { MethodKind: MethodKind.UserDefinedOperator, IsStatic: false } instanceOperator:
+                    throw new SymbolTransformationException(instanceOperator.Kind,
+                        "Instance update and compound-assignment operators require a separate mutation protocol.", instanceOperator.Locations[0]);
                 case IMethodSymbol func when func.MethodKind == MethodKind.Ordinary || Util.IsSourceRuntimeOperator(func):
                     if (func.IsAbstract)
                         ValidateSourceCallable(func);
