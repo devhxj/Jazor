@@ -108,7 +108,7 @@ public sealed class VeeValidateManifestTests
         Assert.AreEqual(fingerprint, recomputed, "inventory fingerprint must cover its upstream payload.");
     }
 
-    private static readonly JsonSerializerOptions InventoryPayloadOptions = new() { WriteIndented = true };
+    private static readonly JsonSerializerOptions InventoryPayloadOptions = new() { WriteIndented = true, NewLine = "\r\n" };
 
     private static HashSet<string> ReadBoundExportNames(Type type)
         => type.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly)

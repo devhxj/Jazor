@@ -85,7 +85,7 @@ public sealed class DateFnsManifestTests
             });
         }
 
-        var json = JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true });
+        var json = JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true, NewLine = "\r\n" });
         var recomputed = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(json)));
         Assert.AreEqual(fingerprint, recomputed);
     }
