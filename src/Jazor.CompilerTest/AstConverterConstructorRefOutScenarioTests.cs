@@ -151,7 +151,7 @@ public sealed class AstConverterConstructorRefOutScenarioTests
         Assert.IsNotNull(script, scenarioId);
         StringAssert.Contains(script, "function Normalize(candidate)", StringComparison.Ordinal, scenarioId);
         StringAssert.Contains(script, "return -candidate", StringComparison.Ordinal, scenarioId);
-        StringAssert.Contains(script, "$jazorRefOut[0] = value", StringComparison.Ordinal, scenarioId);
+        StringAssert.Contains(script, "$jazorRefOut[0] = value.value", StringComparison.Ordinal, scenarioId);
         _ = new Parser().ParseModule(script);
     }
 
@@ -481,12 +481,15 @@ public sealed class AstConverterConstructorRefOutScenarioTests
                     var first = new Probe(ref shared, in shared);
                     var second = new Probe(out var captured);
                     var derived = new Derived(shared);
+                    var singleRef = new SingleRefDerived(ref shared);
+                    var singleOut = new SingleOutDerived(out var singleOutValue);
                     try
                     {
                         _ = new Probe(ref shared, true);
                     }
                     catch (Exception) { }
-                    return first.Value * 100000 + shared * 1000 + captured * 100 + second.Value * 10 + derived.Value;
+                    return first.Value * 10000000 + shared * 100000 + captured * 10000 + second.Value * 1000
+                        + derived.Value * 100 + singleRef.Value * 10 + singleOutValue + singleOut.Value;
                 }
 
                 public class Probe
@@ -509,6 +512,32 @@ public sealed class AstConverterConstructorRefOutScenarioTests
                         if (fail)
                             throw new Exception();
                     }
+                }
+
+                public class SingleRefBase
+                {
+                    public int Value;
+                    public SingleRefBase(ref int first, ref int alias)
+                    {
+                        first += 2;
+                        Value = alias;
+                    }
+                }
+
+                public sealed class SingleRefDerived : SingleRefBase
+                {
+                    public SingleRefDerived(ref int value) : base(ref value, ref value) { Value += value; }
+                }
+
+                public class SingleOutBase
+                {
+                    public int Value;
+                    public SingleOutBase(out int value) { value = 2; Value = 1; }
+                }
+
+                public sealed class SingleOutDerived : SingleOutBase
+                {
+                    public SingleOutDerived(out int value) : base(out value) { value += 2; }
                 }
 
                 public sealed class Derived : Probe
@@ -536,7 +565,7 @@ public sealed class AstConverterConstructorRefOutScenarioTests
 
                 globalThis.__jazorTest("constructor references reflect writes immediately", () => {
                   const result = Run(2);
-                  if (result !== 406352)
+                  if (result !== 40835325)
                     throw new Error(`constructor reference result: ${result}`);
                 });
                 """);

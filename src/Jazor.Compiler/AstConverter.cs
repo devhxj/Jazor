@@ -84,10 +84,11 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                 : new PrivateIdentifier(fieldName);
     }
 
-    private sealed class ConstructorReferenceHost(IMethodSymbol constructor) : SemanticWalkerHost
+    private sealed class ConstructorReferenceHost(IMethodSymbol constructor, bool includesReadonlyReferences = true) : SemanticWalkerHost
     {
         public override Expression? RewriteParameterReference(IParameterReferenceOperation operation, SenseArgument argument)
-            => operation.Parameter.RefKind is RefKind.Ref or RefKind.Out or RefKind.In &&
+            => (operation.Parameter.RefKind is RefKind.Ref or RefKind.Out ||
+                includesReadonlyReferences && operation.Parameter.RefKind == RefKind.In) &&
                SymbolEqualityComparer.Default.Equals(operation.Parameter.ContainingSymbol, constructor)
                 ? Util.CreateConstructorReferenceAccess(new Identifier(operation.Parameter.Name))
                 : null;
@@ -1381,39 +1382,51 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         }
 
         var body = lowering.Body;
-        var containingType = lowering.Symbol.ContainingType;
-        if (baseType is not null)
-        {
-            var statements = CreateSuperConstructorStatements(lowering.Initializer, containingType, cancellationToken);
-            statements.AddRange(body.Body);
-            body = new FunctionBody(NodeList.From(statements), body.Strict);
-        }
-        if (baseType is not null && GetExplicitStaticConstructor(containingType) is not null)
-            body = PrependStaticInitialization(body, containingType);
-
-        if (ReadonlySourceStruct.CanLower(lowering.Symbol.ContainingType))
-        {
-            // JS field declarations have already installed CLR zeros. default(T) and an
-            // implicit parameterless constructor bypass the authored constructor body.
-            var defaultSelector = new Identifier("$jazor$zero");
-            parameters.Insert(0, defaultSelector);
-            var statements = new List<Statement> { new IfStatement(defaultSelector, new ReturnStatement(null), null) };
-            statements.AddRange(body.Body);
-            body = new FunctionBody(NodeList.From(statements), body.Strict);
-        }
-
         var writableParameters = lowering.Symbol.Parameters
             .Where(static parameter => parameter.RefKind is RefKind.Ref or RefKind.Out)
-            .Select(static parameter => (Expression)new Identifier(parameter.Name))
+            .Select(static parameter => new Identifier(parameter.Name))
             .ToArray();
+
+        var statements = new List<Statement>();
+        var containingType = lowering.Symbol.ContainingType;
+        if (baseType is not null && GetExplicitStaticConstructor(containingType) is not null)
+            statements.Add(CreateStaticInitializationCall(containingType));
+
+        if (ReadonlySourceStruct.CanLower(containingType))
+        {
+            // default(T) bypasses the authored constructor after fields acquire CLR zeros.
+            var defaultSelector = new Identifier("$jazor$zero");
+            parameters.Insert(0, defaultSelector);
+            statements.Add(new IfStatement(defaultSelector, new ReturnStatement(null), null));
+        }
         if (writableParameters.Length > 0)
         {
-            // A JS constructor must retain its instance result. Do not reuse RefOutReturnProtocol
-            // here: returning its array would replace `this` when the array is an object.
             var sink = CreateConstructorRefOutSinkIdentifier(lowering.Symbol);
             parameters.Add(sink);
-            body = ConstructorRefOutSinkProtocol.Apply(body, writableParameters, sink);
+            // Legacy new calls append a sink and supply values. Chained super calls
+            // supply live cells directly without a sink, preserving base-call aliasing.
+            var wrapLegacyArguments = writableParameters.Select(static parameter =>
+                (Statement)new NonSpecialExpressionStatement(new AssignmentExpression(
+                    Operator.Assignment, parameter, SemanticWalker.CreateConstructorTemporary(parameter))));
+            statements.Add(new IfStatement(
+                new NonLogicalBinaryExpression(Operator.StrictInequality, sink, new Identifier("undefined")),
+                new NestedBlockStatement(NodeList.From(wrapLegacyArguments)),
+                null));
+
+            body = ConstructorRefOutSinkProtocol.Apply(
+                body,
+                writableParameters.Select(static parameter => (Expression)Util.CreateConstructorReferenceAccess(parameter)).ToArray(),
+                sink);
         }
+
+        if (baseType is not null)
+        {
+            statements.AddRange(CreateSuperConstructorStatements(lowering.Initializer, lowering.Symbol.ContainingType,
+                cancellationToken, new ConstructorReferenceHost(lowering.Symbol, includesReadonlyReferences: false)));
+        }
+
+        statements.AddRange(body.Body);
+        body = new FunctionBody(NodeList.From(statements), body.Strict);
 
         return new MethodDefinition(
             PropertyKind.Method,
@@ -2307,7 +2320,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             operation,
             returnsVoid: true,
             cancellationToken,
-            host: usesDispatcher ? new ConstructorReferenceHost(symbol) : null,
+            host: new ConstructorReferenceHost(symbol, includesReadonlyReferences: usesDispatcher),
             runtimeType: symbol.ContainingType,
             isExpressionBody: isExpressionBody);
 

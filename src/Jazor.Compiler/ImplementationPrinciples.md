@@ -454,7 +454,6 @@ JavaScript 原生支持 `class extends`、`super(...)` 和 prototype dispatch。
 
 - 有实例字段或属性初始化器的派生类 `this(...)` 构造函数链，诊断定位到源码中的初始化器。CLR 要求在调用基类构造函数前完成字段初始化，而 JavaScript 在 `super(...)` 返回前不能访问 `this`；
 - 缺少生成模块目录绑定、构造选择协议的外部基类；
-- 调用单一 `ref/out` 基类构造函数的初始化器，诊断定位到具体实参；基类有 selector 时可以传递已支持的实时位置；
 - 任何仍依赖 CLR 运行时身份或 metadata shape 的继承相关语义。
 
 这里要特别记录一个实现约束：
@@ -533,7 +532,7 @@ JavaScript 原生支持 `class extends`、`super(...)` 和 prototype dispatch。
 constructor 不能返回普通方法使用的 `[return, ref/out...]` 协议数组，否则对象会替换
 `this`；因此这一个可组合子集在 constructor 末尾接收 compiler-owned sink array，并在每个
 `return` 与正常落点将 writable 参数写入 sink。调用点先保存实例、再把 sink 槽位写回原始
-目标，最后产生实例值。外部或 mapped 构造函数没有该双端协议，仍必须明确失败。
+目标，最后产生实例值。编译器生成的 `base(...)` 初始化器直接传递实时位置，单一构造函数在该调用路径不接收 sink。外部或 mapped 构造函数没有该双端协议，仍必须明确失败。
 
 ### 8.7 源码运算符
 

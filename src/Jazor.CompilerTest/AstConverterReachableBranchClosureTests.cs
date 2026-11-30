@@ -729,36 +729,6 @@ public sealed class AstConverterReachableBranchClosureTests
     }
 
     [TestMethod]
-    [DataRow("ref", "value++")]
-    [DataRow("out", "value = 1")]
-    public void ConvertRuntimeClass_ByRefBaseConstructorInitializer_DiagnosesAuthoredArgument(
-        string modifier, string body)
-    {
-        var fixture = CompileModule(
-            $$"""
-            public static class TestModule
-            {
-                public class Base
-                {
-                    public Base({{modifier}} int value) => {{body}};
-                }
-
-                public sealed class Derived : Base
-                {
-                    public Derived({{modifier}} int value) : base({{modifier}} value) { }
-                }
-            }
-            """);
-        var converter = new AstConverter(fixture.Module, fixture.SemanticModel);
-
-        var exception = Assert.ThrowsExactly<OperationTransformationException>(() =>
-            converter.ConvertRuntimeClass(fixture.GetType("Derived")));
-
-        StringAssert.Contains(exception.Message, "ref/out constructor initializer arguments", StringComparison.Ordinal);
-        Assert.AreEqual($"{modifier} value", exception.SourceLocation.SourceTree!.GetText().ToString(exception.SourceLocation.SourceSpan));
-    }
-
-    [TestMethod]
     public async Task Convert_TupleDeconstructionIntoMemberClassStaticFields_UsesTheDeclaredClassBinding()
     {
         var fixture = CompileModule(

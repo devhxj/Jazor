@@ -31,13 +31,6 @@ public partial class SemanticWalker
 
     internal List<Expression> LowerConstructorInitializerArguments(IInvocationOperation initializer, SenseArgument context)
     {
-        var usesSelector = ShouldEmitMemberConstructorSelector(initializer.TargetMethod);
-        foreach (var argument in initializer.Arguments)
-        {
-            if (!usesSelector && argument.Parameter!.RefKind is RefKind.Ref or RefKind.Out)
-                throw new OperationTransformationException(argument, "Jazor member class does not support ref/out constructor initializer arguments.");
-        }
-
         var scope = EnsureScopeContext(initializer, context);
         return LowerConstructorArguments(initializer, initializer.Arguments, scope)
             .Select(static item => item.Value).ToList();
@@ -57,7 +50,9 @@ public partial class SemanticWalker
             if (argument.ArgumentKind == ArgumentKind.DefaultValue && argument.Parameter!.Ordinal > lastSupplied)
                 continue;
 
-            if (usesSelector && argument.Parameter!.RefKind is RefKind.Ref or RefKind.Out or RefKind.In)
+            var refKind = argument.Parameter!.RefKind;
+            if ((usesSelector || owner is IInvocationOperation) && refKind is RefKind.Ref or RefKind.Out ||
+                usesSelector && refKind == RefKind.In)
             {
                 var reference = argument.Parameter.RefKind == RefKind.In && !IsReadonlyConstructorLocation(argument)
                     ? CreateConstructorTemporary(LowerBoundArgument(owner, argument, context).Value)
@@ -90,7 +85,7 @@ public partial class SemanticWalker
             "This constructor reference argument requires a supported live location. Pass a local or parameter.");
     }
 
-    private static ObjectExpression CreateConstructorTemporary(Expression value)
+    internal static ObjectExpression CreateConstructorTemporary(Expression value)
         => new(NodeList.From<Node>(new ObjectProperty(
             PropertyKind.Init, new Identifier("value"), value, computed: false, shorthand: false, method: false)));
 

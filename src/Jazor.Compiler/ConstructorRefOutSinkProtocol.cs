@@ -53,7 +53,13 @@ internal static class ConstructorRefOutSinkProtocol
                     writableParameters[index])));
         }
 
-        return statements;
+        return
+        [
+            new IfStatement(
+                new NonLogicalBinaryExpression(Operator.StrictInequality, sink, new Identifier("undefined")),
+                new NestedBlockStatement(NodeList.From(statements)),
+                null)
+        ];
     }
 
     private sealed class ReturnRewriter(
