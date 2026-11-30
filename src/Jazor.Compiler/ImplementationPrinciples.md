@@ -200,7 +200,7 @@
 
 模式 switch 的 return、await、yield、continue 和带标签的转移不能被额外函数截断；保留原函数控制流，并在执行 case 测试前声明测试需要的变量。额外临时变量是保真手段。
 
-普通 goto label 支持当前代码块中的标签，包括前跳、回跳、离开嵌套块和经过 finally。跳转前的普通局部变量可以保留在分派块外。分派区内需要跨段保留的局部变量、块级 using 声明、和局部函数，均在 goto 处报告不支持。
+普通 goto label 支持当前代码块中的标签，包括前跳、回跳、离开嵌套块和经过 finally。跳转前的普通局部变量可以保留在分派块外。分派区内需要跨段保留的局部变量、块级 using 声明和局部函数，均在 goto 处报告不支持。
 
 `goto case` / `goto default` 支持常量 switch 内的跳转。首次进入时只求值一次 switch 输入，后续根据 Roslyn 绑定的目标节继续执行，保留嵌套块和 `finally` 的清理顺序。跨分派循环的 break / continue 仍指向 Roslyn 绑定的源循环或 switch。模式 switch 和跨节局部变量在原 goto 处报告不支持。
 
@@ -308,7 +308,7 @@ tuple 在 Jazor 中应视为“可擦除的复合值”：
 - record 解构赋值默认按结构属性键展开，而不是依赖实例 `Deconstruct()` runtime protocol
 - 模块层与成员层都不为 `record` 发射 runtime class 声明
 - 模块根直接声明的非泛型结构化 record 可以使用模块内的静态方法、方法组和零初始化字段。方法与字段按 Roslyn 绑定符号分配独立的模块作用域名称，跨模块调用通过所属模块的导出方法访问。静态构造函数、字段初始化器和静态属性仍需要独立契约。
-- 模块根直接声明的非泛型 record class（直接基类为 `object`）可以通过模块辅助函数执行非虚实例方法、方法组和无合成 backing field 的非虚只读计算 getter 和直接赋值的自定义 setter。调用复用对象字面量接收者并保留求值顺序。接口分派、事件订阅、record struct、属性模式和初始化器、合成 backing field 仍需要各自的协议。
+- 模块根直接声明的非泛型 record class（直接基类为 `object`）可以通过模块辅助函数执行非虚实例方法、方法组和无合成 backing field 的非虚计算 getter 和直接赋值的自定义 setter（可定义在同一属性上）。调用复用对象字面量接收者并保留求值顺序。接口分派、事件订阅、record struct、属性模式和初始化器、合成 backing field 仍需要各自的协议。
 - `Description` / `ECMAScriptName` 之类命名配置只影响结构属性键或编译期名称，不会把 `record` 抬升回 nominal class 语义
 - 普通 class 保留构造与初始化行为。仅描述 options、dictionary 或 callback 对象形状的声明应使用 record。`[Boundary]` 仅控制嵌套宿主的名称拼接
 - 对象初始化器 `[key] = value` 和集合初始化器 `{ key, value }` 使用 Roslyn 选中的单参数索引器或双参数实例 `Add`。当键参数声明为 `string`、支持的数值类型或 `ECMAScript.Symbol` 时，动态键生成 JS 计算属性。普通成员、计算属性和 `[Spread]` 按源码顺序执行，每项先求键再求值，各执行一次；同名键由后写入的值覆盖。数值 `7` 和字符串 `"7"` 指向同一属性，Symbol 保留自身标识，`"__proto__"` 作为自有数据属性写入。

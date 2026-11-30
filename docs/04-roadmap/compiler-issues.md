@@ -8,7 +8,8 @@
 | --- | --- |
 | [#11](https://github.com/devhxj/Jazor/issues/11) 普通 `goto` | 同一代码块内的标签支持前跳、回跳和从嵌套块跳出，离开 `try` 时执行 `finally`。需要跨段保留的局部声明、块级 `using`、局部函数仍有源码诊断。跨分派区的 `break` 保留外层 switch 目标。 |
 | [#12](https://github.com/devhxj/Jazor/issues/12) `goto case/default` | 常量 switch 可在绑定的节之间跳转，保留输入单次求值和清理顺序，跨分派循环的 `break` 和 `continue` 指向原循环。模式 switch 和跨节局部变量保持诊断。 |
-| [#14](https://github.com/devhxj/Jazor/issues/14) 自定义插值 handler | 按值类 handler 和源码闭包中的无状态普通结构体 handler 按绑定顺序构造并调用 Append，支持普通方法调用的接收者与前序实参、构造器 `out bool` 和布尔 Append 短路。有状态结构体、引用参数及特殊调用位置的依赖仍受限。 |
+| [#14](https://github.com/devhxj/Jazor/issues/14) 自定义插值 handler | 按值类 handler 和源码闭包中的无状态普通结构体 handler 按绑定顺序构造并调用 Append，支持普通方法调用的接收者与前序实参、构造器 `out bool` 和布尔 Append 短路。嵌套无状态 handler、前序实参与格式化表达式的隐式转换保留各自的求值顺序。有状态结构体、引用参数及特殊调用位置的依赖仍受限。 |
+| [#91](https://github.com/devhxj/Jazor/issues/91)、[#92](https://github.com/devhxj/Jazor/issues/92) 模式 switch | 嵌套分支中的 `break` 退出绑定的 switch。先测试非默认分支；写在前面的 `default` 仅在其他分支均未命中时执行。 |
 | [#101](https://github.com/devhxj/Jazor/issues/101) 枚举插值 | 从成员常量取得名称，支持标志组合、未知值、可空值、对齐及 G/F/D/X 格式。枚举仍使用擦除后的底层值，字符串枚举使用 wire 值。 |
 
 相关回归见[标签与 switch 跳转](../../src/Jazor.CompilerTest/AstConverterSwitchTransferTests.cs)和[插值 handler](../../src/Jazor.CompilerTest/AstConverterInterpolatedHandlerTests.cs)。
@@ -17,10 +18,10 @@
 
 | 议题 | 当前契约 |
 | --- | --- |
-| [#43](https://github.com/devhxj/Jazor/issues/43) `this(...)` | 按 Roslyn 绑定的目标依次求值 `this` 链，到达终点后只调用一次基类构造器，再逆序执行各构造器体。派生类型有实例字段或属性初始化器时在初始化器处诊断，以保留基类虚调用看到的状态。 |
+| [#43](https://github.com/devhxj/Jazor/issues/43) `this(...)` | 按 Roslyn 绑定的目标依次求值 `this` 链，到达终点后只调用一次基类构造器，再逆序执行各构造器体。派生类型的 `this(...)` 链含实例初始化器时在源码处诊断。普通派生构造器先求值初始化器，再求值基类实参。若基类构造器直接虚调用的重写访问派生初始化存储，会在初始化器处诊断；间接调用和外部基类仍可能观察到不同的状态。 |
 | [#45](https://github.com/devhxj/Jazor/issues/45) 基类初始化器的 `ref/out` | 单个或重载的已生成基类构造器可直接接收同一 `ref/out` 位置，构造器和调用方能立即看到写入，异常也保留已发生的写入。 |
 | [#46](https://github.com/devhxj/Jazor/issues/46) 构造重载的 `ref` | 按绑定符号选择 `ref` 重载，保留局部、参数、字段和数组元素的位置别名。接收者和索引只求值一次，空接收者或越界会在求值后续实参前失败。 |
-| [#47](https://github.com/devhxj/Jazor/issues/47) 构造重载的 `out` | `out` 重载通过同一可写位置传参，写入对别名立即可见。跨模块调用按生成方的构造器选择符分派。持久引用与 `ref-return` 位置仍受限。 |
+| [#47](https://github.com/devhxj/Jazor/issues/47) 构造重载的 `out` | `out` 重载通过同一可写位置传参，写入对别名立即可见。可省略的形参保留默认值，跨模块调用按生成方的构造器选择符分派。持久引用与 `ref-return` 位置仍受限。 |
 | [#48](https://github.com/devhxj/Jazor/issues/48) 构造重载的 `in` | 支持绑定到只读实时位置的 `in` 参数，以及按值表达式产生的临时值，两种形式均可用于重载 `new` 和受支持的 `base` 调用。 |
 | [#49](https://github.com/devhxj/Jazor/issues/49) 构造重载的 `params` | 支持数组型 `params` 的空、展开和显式数组调用，保留显式数组身份。非数组 `params` 在形参处诊断。 |
 | [#50](https://github.com/devhxj/Jazor/issues/50) `base` 字段 | 源码与恢复编译的基类字段按声明符号定位实例存储，被派生同名字段隐藏时各自保留值。会遮蔽派生访问器或方法的布局在声明处诊断。 |
@@ -37,12 +38,15 @@
 
 | 议题 | 当前契约 |
 | --- | --- |
+| [#24](https://github.com/devhxj/Jazor/issues/24) 泛型默认值 | 具有一个类型参数的模块私有静态方法可在闭合调用点取得生成 `default(T)` 的函数；直接传递相同类型参数的私有方法可转发该函数。公开且未约束的入口仍需显式传入默认值或工厂。 |
 | [#30](https://github.com/devhxj/Jazor/issues/30) 受约束泛型运算符 | 模块内私有静态 helper 直接约束 `T : IAdditionOperators<T, T, T>` 时，闭合调用可选取数值或源码实现，支持 `checked` 加法和相同约束的转发。需要该运算的公开泛型入口、无法确定实现的开放调用和需要传入运算符实现的方法组在使用处诊断。仅声明加法约束的普通方法可照常绑定。 |
+| [#31](https://github.com/devhxj/Jazor/issues/31) 数字到字符 | 定宽整数、float 和 double 可转换为 `char` 或 `char?`，遵循 checked/unchecked 上下文。空源转为 `char?` 时传播空值，转为 `char` 时抛出异常。 |
+| [#34](https://github.com/devhxj/Jazor/issues/34) 定宽整数 | 整数移位按提升后的 32 或 64 位宽度屏蔽计数，区分算术与逻辑右移，复合赋值再按目标宽度写回。 |
 | [#60](https://github.com/devhxj/Jazor/issues/60) 源码二元运算符 | 支持按 Roslyn 绑定调用源码二元运算符主体。 |
 | [#61](https://github.com/devhxj/Jazor/issues/61) 源码一元运算符 | 支持按 Roslyn 绑定调用源码一元运算符主体。 |
 | [#62](https://github.com/devhxj/Jazor/issues/62) 用户定义转换 | 支持绑定的源码隐式及显式转换主体，并保留已支持的可空提升语义。 |
 | [#63](https://github.com/devhxj/Jazor/issues/63) 自增、自减 | 支持绑定的源码运算符进入读改写流程，保留前缀和后缀各自的表达式结果。 |
-| [#64](https://github.com/devhxj/Jazor/issues/64) 复合赋值 | 支持绑定的源码运算符及输入、输出转换，目标接收者与索引只求值一次。 |
+| [#64](https://github.com/devhxj/Jazor/issues/64) 复合赋值 | 支持绑定的源码运算符及输入、输出转换，目标接收者与索引只求值一次。可空 BigInteger 复合赋值保留右操作数副作用和写回；需要额外提升转换的组合仍会诊断。 |
 | [#65](https://github.com/devhxj/Jazor/issues/65) `operator true/false` | 源码布尔运算符参与条件判断及用户定义的短路运算，右操作数按绑定规则决定是否求值。 |
 
 相关回归见[源码运算符与泛型加法](../../src/Jazor.CompilerTest/SyntaxAuditRegressionTests.SourceOperators.cs)和[自定义运算符边界](../../src/Jazor.CompilerTest/SemanticWalkerCustomOperatorBoundaryTests.cs)。
@@ -57,7 +61,7 @@
 | [#69](https://github.com/devhxj/Jazor/issues/69) 抽象事件 | 抽象声明只提供分派槽，具体类型负责字段式或自定义访问器的实现。 |
 | [#72](https://github.com/devhxj/Jazor/issues/72) 处理器组合与移除 | 保留调用列表顺序和接收者身份，移除最后一个匹配的连续子序列，空列表得到 `null`。 |
 | [#73](https://github.com/devhxj/Jazor/issues/73) 字段式事件值相等 | 相同具体委托类型的事件快照、方法组和组合结果按调用顺序逐项比较方法和接收者，同样支持空值。擦除为 `Delegate` 的值仅支持与编译期空值比较。 |
-| [#75](https://github.com/devhxj/Jazor/issues/75) 映射方法组 | 具有可稳定绑定的方法与接收者身份的外部映射可作为事件处理器。其余映射方法组按使用点诊断。 |
+| [#75](https://github.com/devhxj/Jazor/issues/75) 映射方法组 | 跨生成模块的方法组和可稳定绑定方法与接收者的外部映射可作为事件处理器；保存的委托可用于取消订阅。其余映射方法组按使用点诊断。 |
 
 相关回归见[事件与委托协议](../../src/Jazor.CompilerTest/AstConverterEventProtocolTests.cs)和[运行时类场景](../../src/Jazor.CompilerTest/AstConverterRuntimeClassScenarioTests.cs)。
 
@@ -68,16 +72,23 @@
 | [#80](https://github.com/devhxj/Jazor/issues/80) 扩展 `Deconstruct` | 按 Roslyn 选择的扩展成员调用，使用现有解构输出协议。 |
 | [#81](https://github.com/devhxj/Jazor/issues/81) 普通 struct 自定义解构 | 具有受支持标量状态的普通源码 `struct` 可使用实例 `Deconstruct`。输出依次写入绑定位置，支持嵌套目标及 `foreach`。可变字段与 byref 位置遵守值类型边界。 |
 | [#82](https://github.com/devhxj/Jazor/issues/82) `foreach` 自定义解构 | 支持每次迭代按绑定的 `Deconstruct` 协议产生局部变量，包括已支持的扩展解构。 |
-| [#133](https://github.com/devhxj/Jazor/issues/133) 扩展块实例方法 | 支持同一编译中可达源码扩展块的实例方法。按 Roslyn 绑定将接收者传入生成的辅助函数，支持重载和泛型。普通 DLL 的扩展块容器仍受限。 |
+| [#133](https://github.com/devhxj/Jazor/issues/133) 扩展块实例方法 | 支持同一编译中可达源码扩展块的实例方法。按 Roslyn 绑定将接收者传入生成的辅助函数，支持重载、泛型、捕获接收者的实例方法组和显式静态方法组。普通 DLL 的扩展块容器仍受限。 |
 | [#134](https://github.com/devhxj/Jazor/issues/134) 扩展块属性 | 支持可达源码扩展块的属性与绑定的 `get/set` 辅助函数，复合更新只求值一次接收者。需要引用存储或普通 DLL 恢复的扩展块仍受限。 |
 
 相关回归见[解构场景](../../src/Jazor.CompilerTest/SemanticWalkerCustomDeconstructionScenarioTests.cs)、[foreach 解构场景](../../src/Jazor.CompilerTest/SemanticWalkerForEachDeconstructionScenarioTests.cs)与[运行时类场景](../../src/Jazor.CompilerTest/AstConverterRuntimeClassScenarioTests.cs)。
+
+## 枚举与资源释放
+
+| 议题 | 当前契约 |
+| --- | --- |
+| [#79](https://github.com/devhxj/Jazor/issues/79) 异步释放 | `await using` 调用已绑定的显式 `IAsyncDisposable.DisposeAsync` 并等待清理。非泛型 `ValueTask` 的默认值表示已完成，多个资源按逆序释放。 |
+| [#104](https://github.com/devhxj/Jazor/issues/104) 同步枚举 | 同模块普通类的无参 `GetEnumerator`、`MoveNext` 和按值返回的 `Current` 可组成 `foreach`。提前退出和异常均按 `IDisposable` 协议清理。元素支持恒等转换和隐式引用转换。 |
 
 ## 结构化 record
 
 | 议题 | 当前契约 |
 | --- | --- |
-| [#94](https://github.com/devhxj/Jazor/issues/94) 计算属性与自定义访问器 | 模块内非虚计算 getter 和直接赋值用的自定义 setter 可执行作者逻辑并保留接收者与实参的求值顺序。合成 backing field、模式和初始化器中的自定义访问仍受限。 |
+| [#94](https://github.com/devhxj/Jazor/issues/94) 计算属性与自定义访问器 | 模块内同一非虚属性可同时定义计算 getter 和自定义 setter，读取和直接赋值各自执行作者逻辑并保留接收者与实参的求值顺序。合成 backing field、模式和初始化器中的自定义访问仍受限。 |
 | [#95](https://github.com/devhxj/Jazor/issues/95) 实例方法 | 直接绑定的模块内非虚方法和方法组复用当前对象接收者，包括已支持的继承调用。接口和虚分派需独立协议。 |
 | [#96](https://github.com/devhxj/Jazor/issues/96) 静态成员 | 模块根直接包含的非泛型 record 可使用静态辅助方法、方法组、常量和零初始化静态字段。跨模块通过拥有者导出的包装方法访问。静态构造器和字段初始化器仍受限。 |
 | [#97](https://github.com/devhxj/Jazor/issues/97) 值相等 | 能证明确切类型的位置 record class 支持生成的 `==`、`!=` 和强类型 `Equals`，逐字段比较标量及无环的密封嵌套 record。显式 `Equals` 可直接调用。继承状态、递归比较、哈希和 `Map/Set` 键仍受限。 |
