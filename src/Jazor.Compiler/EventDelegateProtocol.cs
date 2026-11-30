@@ -9,8 +9,8 @@ internal static class EventDelegateProtocol
     // The synthetic property carries callback/receiver pairs across accessor calls, snapshots,
     // and module imports. The callable value remains usable by ordinary delegate invocation.
     private const string Entries = """
-        const entriesOf = (handler, receiver = null) =>
-            handler == null ? [] : handler.$jazorEventEntries ?? [[handler, receiver]];
+        const entriesOf = (handler, receiver) =>
+            handler == null ? [] : handler.$jazorEventEntries ?? [[handler, receiver ?? undefined]];
         """;
 
     private const string LastMatch = """
@@ -31,7 +31,7 @@ internal static class EventDelegateProtocol
             const delegate = (...args) => {
                 let result;
                 for (const [handler, receiver] of entries)
-                    result = handler.apply(receiver ?? undefined, args);
+                    result = handler.apply(receiver, args);
                 return result;
             };
             delegate.$jazorEventEntries = entries;

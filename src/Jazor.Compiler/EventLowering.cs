@@ -74,10 +74,15 @@ internal static class EventLowering
         }
 
         if ((owner.TypeKind == TypeKind.Interface && (eventSymbol.IsStatic || !eventSymbol.IsAbstract)) ||
-            (eventSymbol.IsStatic && owner.IsAbstract && !owner.IsStatic && eventSymbol.IsAbstract) ||
             eventSymbol.IsExtern)
         {
             reason = "only abstract instance interface declarations and source-defined class accessors are supported.";
+            return false;
+        }
+
+        if (eventSymbol.IsStatic && owner.IsGenericType)
+        {
+            reason = "static events on generic classes require separate runtime state for each closed type.";
             return false;
         }
 
@@ -121,7 +126,7 @@ internal static class EventLowering
         if (!IsSupportedEvent(eventSymbol, out var reason))
         {
             throw new SymbolTransformationException(eventSymbol.Kind,
-                $"Jazor member class event '{eventSymbol.Name}' cannot lower: {reason}",
+                $"Jazor event '{eventSymbol.Name}' cannot lower: {reason}",
                 eventSymbol.Locations.FirstOrDefault(static location => location.IsInSource) ?? Location.None);
         }
 

@@ -1931,6 +1931,12 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         foreach (var (contract, _) in GetImplicitDisposeBindings(runtimeType))
             AddRuntimeClassJavaScriptName(instanceNames, contract, Util.GetDisposeInterfaceSlot(contract)!, runtimeType);
 
+        foreach (var (contract, _) in GetEventInterfaceBindings(runtimeType))
+        {
+            AddRuntimeClassJavaScriptName(instanceNames, contract, EventLowering.GetAddMethodName(contract), runtimeType);
+            AddRuntimeClassJavaScriptName(instanceNames, contract, EventLowering.GetRemoveMethodName(contract), runtimeType);
+        }
+
         foreach (var member in EnumerateExtensionAwareMembers(runtimeType))
         {
             // Auto-property backing fields are emitted from the property branch instead of the
@@ -2993,6 +2999,19 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         var declaredNames = new Dictionary<ISymbol, string>(SymbolEqualityComparer.Default);
         var usedDeclaredNames = new HashSet<string>(System.StringComparer.Ordinal);
 
+        foreach (var eventSymbol in EnumerateModuleMembers(classSymbol, modulePolicy).OfType<IEventSymbol>())
+        {
+            if (includeMember?.Invoke(eventSymbol) == false)
+                continue;
+            usedDeclaredNames.Add(EventLowering.GetAddMethodName(eventSymbol));
+            usedDeclaredNames.Add(EventLowering.GetRemoveMethodName(eventSymbol));
+            if (EventLowering.HasFieldLikeStorage(eventSymbol))
+            {
+                usedDeclaredNames.Add(EventLowering.GetStorageName(eventSymbol));
+                usedDeclaredNames.Add(EventLowering.GetSnapshotMethodName(eventSymbol));
+            }
+        }
+
         foreach (var member in EnumerateModuleMembers(classSymbol, modulePolicy))
         {
             if (includeMember is not null && !includeMember(member))
@@ -3104,6 +3123,15 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
 
             switch (member)
             {
+                case IEventSymbol eventSymbol:
+                    names.Add(EventLowering.GetAddMethodName(eventSymbol));
+                    names.Add(EventLowering.GetRemoveMethodName(eventSymbol));
+                    if (EventLowering.HasFieldLikeStorage(eventSymbol))
+                    {
+                        names.Add(EventLowering.GetStorageName(eventSymbol));
+                        names.Add(EventLowering.GetSnapshotMethodName(eventSymbol));
+                    }
+                    break;
                 case IFieldSymbol field when declaredNames.TryGetValue(field.OriginalDefinition, out var fieldName):
                     names.Add(fieldName);
                     break;
