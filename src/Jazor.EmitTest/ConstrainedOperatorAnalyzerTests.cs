@@ -21,6 +21,8 @@ public sealed class ConstrainedOperatorAnalyzerTests
             {
                 private static T Add<T>(T a, T b) where T : IAdditionOperators<T, T, T> => checked(a + b);
                 private static T Forward<T>(T a, T b) where T : IAdditionOperators<T, T, T> => Add(a, b);
+                private static T Identity<T>(T value) where T : IAdditionOperators<T, T, T> => value;
+                public static Func<int, int> IdentityGroup() => Identity<int>;
                 public static int Closed() => Forward(1, 2);
                 public static T Open<T>(T a, T b) where T : IAdditionOperators<T, T, T> => Add(a, b);
                 public static T PublicOperator<T>(T a, T b) where T : IAdditionOperators<T, T, T> => a + b;

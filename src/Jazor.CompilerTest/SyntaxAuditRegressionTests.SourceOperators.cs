@@ -380,6 +380,43 @@ public sealed partial class SyntaxAuditRegressionTests
     }
 
     [TestMethod]
+    public Task ConstrainedGenericUnusedOperators_PreserveClosedCallsAndMethodGroups()
+        => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(30, """
+            using System;
+            using System.Numerics;
+            public static class M
+            {
+                private static T Identity<T>(T value) where T : IAdditionOperators<T, T, T> => value;
+                private static T First<T>(T value, int remaining) where T : IAdditionOperators<T, T, T>
+                    => remaining == 0 ? Identity(value) : Second(value, remaining - 1);
+                private static T Second<T>(T value, int remaining) where T : IAdditionOperators<T, T, T>
+                    => First(value, remaining);
+
+                public static bool Run()
+                {
+                    Func<int, int> identity = Identity<int>;
+                    Func<int, int, int> first = First<int>;
+                    return identity(17) == 17 && first(21, 3) == 21 && First(3m, 2) == 3m;
+                }
+            }
+            """, null, Expected: "true"));
+
+    [TestMethod]
+    public Task ConstrainedGenericAddition_PropagatesDemandThroughRecursiveForwarders()
+        => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(30, """
+            using System.Numerics;
+            public static class M
+            {
+                private static T First<T>(T a, T b, int remaining) where T : IAdditionOperators<T, T, T>
+                    => remaining == 0 ? a + b : Second(a, b, remaining - 1);
+                private static T Second<T>(T a, T b, int remaining) where T : IAdditionOperators<T, T, T>
+                    => First(a, b, remaining);
+
+                public static int Run() => Second(17, 23, 3);
+            }
+            """, null, Expected: "40"));
+
+    [TestMethod]
     public Task ConstrainedGenericAddition_CheckedOverflowThrows()
         => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(30, """
             using System.Numerics;

@@ -1,5 +1,7 @@
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Operations;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
@@ -8,7 +10,12 @@ namespace Jazor.Compiler;
 
 internal sealed class ConstrainedOperatorWitness(Compilation compilation, INamedTypeSymbol module)
 {
-    private readonly Dictionary<IMethodSymbol, ImmutableArray<Slot>> _slots = new(SymbolEqualityComparer.Default);
+    private readonly ConcurrentDictionary<IMethodSymbol, ImmutableArray<Slot>> _slots = new(SymbolEqualityComparer.Default);
+    private readonly ConcurrentDictionary<IMethodSymbol, Usage> _usage = new(SymbolEqualityComparer.Default);
+
+    private readonly INamedTypeSymbol? _additionContract = compilation.GetTypeByMetadataName("System.Numerics.IAdditionOperators`3");
+
+    private sealed record Usage(HashSet<IMethodSymbol> Contracts, HashSet<IMethodSymbol> ForwardedMethods);
 
     internal readonly record struct Slot(IMethodSymbol Contract, BinaryOperatorKind Kind, string Name);
 
@@ -53,7 +60,7 @@ internal sealed class ConstrainedOperatorWitness(Compilation compilation, INamed
         => operation.TargetMethod.TypeArguments[0] is ITypeParameterSymbol parameter &&
             WitnessContainingMethod(operation) is { } caller &&
             SymbolEqualityComparer.Default.Equals(parameter.DeclaringMethod, caller.OriginalDefinition) &&
-            !GetSlots(caller).IsDefaultOrEmpty
+            IsEligible(caller)
             ? caller
             : null;
 
@@ -63,37 +70,83 @@ internal sealed class ConstrainedOperatorWitness(Compilation compilation, INamed
     internal ImmutableArray<Slot> GetSlots(IMethodSymbol method)
     {
         method = method.OriginalDefinition;
-        if (method is not { IsStatic: true, DeclaredAccessibility: Accessibility.Private, Arity: 1, MethodKind: MethodKind.Ordinary } ||
-            !SymbolEqualityComparer.Default.Equals(method.ContainingType, module) ||
-            method.DeclaringSyntaxReferences.Length == 0 ||
-            method.Parameters.Any(parameter => parameter.RefKind != RefKind.None || parameter.IsParams))
+        if (!IsEligible(method))
             return [];
 
         if (_slots.TryGetValue(method, out var slots))
             return slots;
 
-        var builder = ImmutableArray.CreateBuilder<Slot>();
-        // Use the declared interface contract as the slot identity. This permits forwarding
-        // the same witness even when the forwarding helper never executes the operator itself.
-        var parameter = method.TypeParameters[0];
-        var addition = compilation.GetTypeByMetadataName("System.Numerics.IAdditionOperators`3");
-        foreach (var constraint in parameter.ConstraintTypes.OfType<INamedTypeSymbol>())
+        var contracts = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default);
+        var visited = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default) { method };
+        var pending = new Queue<IMethodSymbol>();
+        pending.Enqueue(method);
+        while (pending.Count != 0)
         {
-            if (!SymbolEqualityComparer.Default.Equals(constraint.OriginalDefinition, addition) ||
-                !constraint.TypeArguments.All(type => SymbolEqualityComparer.Default.Equals(type, parameter)))
+            var current = pending.Dequeue();
+            var usage = GetUsage(current);
+            contracts.UnionWith(usage.Contracts);
+            // Follow only calls that pass the same open T. A closed call supplies its
+            // own implementation. Visit each helper once, including recursive cycles.
+            foreach (var target in usage.ForwardedMethods)
+                if (visited.Add(target))
+                    pending.Enqueue(target);
+        }
+
+        slots = contracts.OrderBy(contract => contract.MetadataName, System.StringComparer.Ordinal)
+            .Select(contract => new Slot(contract, BinaryOperatorKind.Add, "$jazorWitness_" + contract.MetadataName))
+            .ToImmutableArray();
+        _slots.TryAdd(method, slots);
+        return slots;
+    }
+
+    private bool IsEligible(IMethodSymbol method)
+    {
+        method = method.OriginalDefinition;
+        if (method is not { IsStatic: true, DeclaredAccessibility: Accessibility.Private, Arity: 1, MethodKind: MethodKind.Ordinary } ||
+            !SymbolEqualityComparer.Default.Equals(method.ContainingType, module) ||
+            method.DeclaringSyntaxReferences.Length == 0 ||
+            method.Parameters.Any(parameter => parameter.RefKind != RefKind.None || parameter.IsParams))
+            return false;
+
+        var parameter = method.TypeParameters[0];
+        return parameter.ConstraintTypes.OfType<INamedTypeSymbol>().Any(constraint =>
+            SymbolEqualityComparer.Default.Equals(constraint.OriginalDefinition, _additionContract) &&
+            constraint.TypeArguments.All(type => SymbolEqualityComparer.Default.Equals(type, parameter)));
+    }
+
+    private Usage GetUsage(IMethodSymbol method)
+    {
+        if (_usage.TryGetValue(method, out var usage))
+            return usage;
+
+        var contracts = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default);
+        var forwardedMethods = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default);
+        var implementation = method.PartialImplementationPart ?? method;
+        var parameter = implementation.TypeParameters[0];
+        foreach (var reference in implementation.DeclaringSyntaxReferences)
+        {
+            if (reference.GetSyntax() is not MethodDeclarationSyntax declaration ||
+                (declaration.Body as SyntaxNode ?? declaration.ExpressionBody) is not { } body ||
+                compilation.GetSemanticModel(body.SyntaxTree).GetOperation(body) is not { } operation)
                 continue;
 
-            foreach (var contract in constraint.GetMembers().OfType<IMethodSymbol>()
-                .Where(member => member.MetadataName is "op_Addition" or "op_CheckedAddition")
-                .OrderBy(member => member.MetadataName, System.StringComparer.Ordinal))
+            foreach (var candidate in OperationTree.EnumerateInFunction(operation))
             {
-                builder.Add(new(contract.OriginalDefinition, BinaryOperatorKind.Add,
-                    "$jazorWitness_" + contract.MetadataName));
+                if (candidate is IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, OperatorMethod: { } contract } binary &&
+                    SymbolEqualityComparer.Default.Equals(binary.ConstrainedToType, parameter) &&
+                    SymbolEqualityComparer.Default.Equals(contract.ContainingType.OriginalDefinition, _additionContract) &&
+                    contract.MetadataName is "op_Addition" or "op_CheckedAddition")
+                    contracts.Add(contract.OriginalDefinition);
+
+                if (candidate is IInvocationOperation { TargetMethod.Arity: 1 } call &&
+                    SymbolEqualityComparer.Default.Equals(call.TargetMethod.TypeArguments[0], parameter) &&
+                    IsEligible(call.TargetMethod))
+                    forwardedMethods.Add(call.TargetMethod.OriginalDefinition);
             }
         }
 
-        slots = builder.ToImmutable();
-        _slots.Add(method, slots);
-        return slots;
+        usage = new(contracts, forwardedMethods);
+        _usage.TryAdd(method, usage);
+        return usage;
     }
 }

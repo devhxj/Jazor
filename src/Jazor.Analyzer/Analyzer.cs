@@ -3,6 +3,7 @@ using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
@@ -33,6 +34,7 @@ public partial class Analyzer : DiagnosticAnalyzer
 {
     // Each compilation registers its own session. No mutable import state is shared across
     // concurrent project/TFM analyses or stored in process-global symbol registries.
+    private readonly ConcurrentDictionary<INamedTypeSymbol, ConstrainedOperatorWitness> _operatorWitnesses = new(SymbolEqualityComparer.Default);
     private Lazy<OrdinaryLibraryImportPlan?>? _libraryImports;
     private string? _libraryImportFailure;
     private OrdinaryLibraryImportPlan? ImportedLibraries
@@ -709,11 +711,11 @@ public partial class Analyzer : DiagnosticAnalyzer
 		CheckDirectType(report, typeSymbol.OriginalDefinition, location);
 	}
 
-    private static ConstrainedOperatorWitness? GetModuleOperatorWitnesses(OperationAnalysisContext context)
+    private ConstrainedOperatorWitness? GetModuleOperatorWitnesses(OperationAnalysisContext context)
     {
         for (var module = context.ContainingSymbol.ContainingType; module is not null; module = module.ContainingType)
             if (HasECMAScriptModuleAttribute(module))
-                return new(context.Compilation, module);
+                return _operatorWitnesses.GetOrAdd(module, symbol => new(context.Compilation, symbol));
 
         return null;
     }
