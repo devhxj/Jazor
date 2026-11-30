@@ -557,7 +557,7 @@ public sealed class SemanticWalkerCreationAndIndexerProtocolTests
     }
 
     [TestMethod]
-    public void Visit_CustomIndexerRangeRead_RejectsUnsupportedRangeIndexer()
+    public void Visit_CustomIndexerRangeRead_RejectsMissingBoundAccessor()
     {
         var block = GetBlockOperation("var buffer = new Buffer(); var tail = buffer[1..^1];");
 
@@ -565,7 +565,7 @@ public sealed class SemanticWalkerCreationAndIndexerProtocolTests
             new SemanticWalker(true).Visit(block, new SenseArgument()));
 
         StringAssert.Contains(exception.Message, "Range-based indexer");
-        StringAssert.Contains(exception.Message, "Expose an int-based slice member");
+        StringAssert.Contains(exception.Message, "bound");
     }
 
     private static string VisitBlock(IBlockOperation block)

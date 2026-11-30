@@ -442,13 +442,13 @@ internal static class PatternProtocolCatalog
     [
         Failure(
             "slice.range-property",
-            "carrier=custom;slice=indexer(Range);result=rejected",
+            "carrier=unemitted-source;slice=indexer(Range);result=rejected",
             """
                         var buffer = new RangePropertyBuffer();
                         bool matches = buffer is [1, .. var middle, 4];
                 """,
             "Range-based slice property",
-            "Expose a Slice(int, int) member")
+            "must bind to an emitted source indexer")
     ];
 
     private static PatternProtocolSuccessCase Success(

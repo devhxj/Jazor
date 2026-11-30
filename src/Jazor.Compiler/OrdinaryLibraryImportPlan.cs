@@ -226,12 +226,29 @@ public sealed class OrdinaryLibraryImportPlan
                     if (!isWrite || isReadWrite) Add(property.Property.GetMethod);
                     if (isWrite || isReadWrite) Add(property.Property.SetMethod);
                     break;
+                case IListPatternOperation list:
+                    // Roslyn puts the selected members on the pattern operations rather
+                    // than exposing implicit property references in the syntax tree.
+                    AddPatternMember(list.LengthSymbol);
+                    if (list.Patterns.Any(static pattern => pattern is not (IDiscardPatternOperation or ISlicePatternOperation)))
+                        AddPatternMember(list.IndexerSymbol);
+                    break;
+                case ISlicePatternOperation { Pattern: not null and not IDiscardPatternOperation } slice:
+                    AddPatternMember(slice.SliceSymbol);
+                    break;
                 case IFieldReferenceOperation field when !field.Field.HasConstantValue: Add(field.Field); break;
             }
         }
 
         static bool IsMetadata(SyntaxNode node) => node is AttributeSyntax or
             InvocationExpressionSyntax { Expression: IdentifierNameSyntax { Identifier.ValueText: "nameof" } };
+    }
+
+    private void AddPatternMember(ISymbol? member)
+    {
+        Add(member);
+        if (member is IPropertySymbol property)
+            Add(property.GetMethod);
     }
 
     private void Drain()

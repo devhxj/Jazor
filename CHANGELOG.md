@@ -10,6 +10,7 @@
 
 #### 体验优化
 
+- 源码类的 `this[Range]` 支持读写。列表模式 `[head, .. var rest, tail]` 会把 `1..^1` 交给选中的切片 getter，保留从末尾计数的边界和访问器的副作用。by @codex
 - 源码抽象类现在支持实例方法和属性。基类引用与方法组会调用派生类的重写，分别在不同层级实现的 getter 和 setter 也能一起使用。by @codex
 - 源码类可以显式实现 `IDisposable` 和 `IAsyncDisposable`。在 C# 模块和 Jolt 组件中，`using` 和 `await using` 会调用对应的清理方法，包括经由接口或基类引用使用的资源。by @codex
 - C# 快速入门分别演示用 F5 或 `dotnet watch` 调试 Vue 页面，以及在 JavaScript 中调用 C# 方法。每个示例都给出了可检查的运行结果。by @codex
@@ -33,6 +34,7 @@
 
 Improvements
 
+- Source-defined `this[Range]` indexers support reads and writes. A list pattern such as `[head, .. var rest, tail]` passes `1..^1` to the selected getter, preserving from-end bounds and accessor side effects. by @codex
 - Source abstract classes support instance methods and properties. Calls and method groups bound through a base reference reach the concrete override, including properties whose getter and setter are implemented at different levels of the hierarchy. by @codex
 - Source classes can implement `IDisposable` and `IAsyncDisposable` explicitly. C# modules and Jolt components honor those implementations in `using` and `await using`, including when a resource is accessed through an interface or base class. by @codex
 - The C# quickstarts show how to debug a Vue page with F5 or `dotnet watch` and how to call a C# method from JavaScript. Each example includes the expected result. by @codex

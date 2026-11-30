@@ -690,7 +690,8 @@ public sealed class CompilerCoverage98BoundaryTests
             typeof(IOperation),
             typeof(SenseArgument),
             typeof(List<Expression>),
-            typeof(string));
+            typeof(string),
+            typeof(bool));
         var block = CreateBlock(
             """
             public sealed class TestClass
@@ -702,7 +703,7 @@ public sealed class CompilerCoverage98BoundaryTests
             }
             """);
         var operation = block.DescendantsAndSelf().First();
-        Assert.IsNull(materialize.Invoke(new SemanticWalker(true), [null, operation, new SenseArgument(), new List<Expression>(), "null"]));
+        Assert.IsNull(materialize.Invoke(new SemanticWalker(true), [null, operation, new SenseArgument(), new List<Expression>(), "null", false]));
 
         var duplicateTarget = GetPrivateStatic(typeof(SemanticWalker), "CanDuplicateReadWriteTarget", typeof(Expression));
         Assert.IsTrue((bool)duplicateTarget.Invoke(null, [new Identifier("value")])!);

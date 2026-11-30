@@ -131,6 +131,39 @@ public sealed class OrdinaryLibraryImportTests
     }
 
     [TestMethod]
+    public async Task Import_RangeIndexerInListPattern_RecoversImplicitAccessors()
+    {
+        using var fixture = new Fixture("""
+            using System;
+            namespace Ordinary;
+            public sealed class Model
+            {
+                public int SliceCalls;
+                public int Length => 3;
+                public int this[int index] => index + 2;
+                public int[] this[Range range]
+                {
+                    get
+                    {
+                        SliceCalls++;
+                        return new[] { range.Start.Value, range.End.IsFromEnd ? range.End.Value : -1 };
+                    }
+                }
+            }
+            """, useReferenceAssembly: true);
+        await fixture.Compile("""
+            public static int Run()
+            {
+                var model = new Ordinary.Model();
+                if (model is [2, .. var rest, 4])
+                    return model.SliceCalls * 100 + rest[0] * 10 + rest[1];
+                return -1;
+            }
+            """);
+        await fixture.AssertRun(111);
+    }
+
+    [TestMethod]
     public void Import_HostPackageDependency_IsRecordedForExistingArtifactRestore()
     {
         using var fixture = new Fixture("public static class Entry { public static void Tick() { ECMAScript.Vue.NextTick(); } }",

@@ -482,7 +482,7 @@ public sealed class SemanticWalkerLongTailProtocolScenarioTests
     }
 
     [TestMethod]
-    public void Visit_ListPatternWithRangeIndexerProperty_RejectsTheUnsupportedSliceProtocol()
+    public void Visit_ListPatternWithUnemittedRangeIndexer_RejectsAtTheSlice()
     {
         var exception = Assert.ThrowsExactly<OperationTransformationException>(() =>
             VisitBlock(
@@ -510,6 +510,8 @@ public sealed class SemanticWalkerLongTailProtocolScenarioTests
                 """));
 
         StringAssert.Contains(exception.Message, "Range-based slice property", StringComparison.Ordinal);
+        StringAssert.Contains(exception.Message, "must bind to an emitted source indexer", StringComparison.Ordinal);
+        Assert.IsTrue(exception.SourceLocation?.IsInSource == true);
     }
 
     [TestMethod]

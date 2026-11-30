@@ -656,7 +656,13 @@ public partial class SemanticWalker
 		var carrierCheck = BuildListPatternCarrierCheck(operation, obj, argument);
 		Expression result;
 		var lengthExpr = BuildListPatternLengthAccess(operation, obj, argument, isIntrinsicArrayCarrier, hostType);
-		var usesLengthMultipleTimes = ListPatternUsesLengthMultipleTimes(operation);
+		var sourceIndexType = operation.IndexerSymbol is IPropertySymbol indexer &&
+			indexer.Parameters.Length == 1 && indexer.Parameters[0].Type is INamedTypeSymbol indexType &&
+			IsSystemIndexType(indexType) &&
+			IsCurrentModuleRuntimeIndexer(indexer)
+			? indexType
+			: null;
+		var usesLengthMultipleTimes = ListPatternUsesLengthMultipleTimes(operation, sourceIndexType is not null);
 		var shouldCacheLength = usesLengthMultipleTimes && !IsPureListPatternLengthAccess(operation, isIntrinsicArrayCarrier);
 		Expression? lengthInitialization;
 		if (shouldCacheLength)
@@ -704,20 +710,24 @@ public partial class SemanticWalker
 			for (int i = 0; i < operation.Patterns.Length; i++)
 			{
 				var pattern = operation.Patterns[i];
+				Expression BuildIndexExpression()
+				{
+					var fromEnd = hasSlice && i > sliceIndex;
+					var offset = fromEnd ? operation.Patterns.Length - i : i;
+					var value = new NumericLiteral(offset, offset.ToString());
+					if (sourceIndexType is not null)
+						return BuildIndexValue(pattern, sourceIndexType, value, fromEnd, argument);
+
+					return fromEnd
+						? new NonLogicalBinaryExpression(Operator.Subtraction, lengthExpr, value)
+						: value;
+				}
+
 				if (pattern.Kind == OperationKind.DiscardPattern)
 					continue;// 弃元模式忽略
 				else if (pattern.Kind == OperationKind.ConstantPattern || pattern.Kind == OperationKind.DeclarationPattern)
 				{
-					// 切片前直接使用索引，切片后需要计算反向索引
-					Expression indexExpr = new NumericLiteral(i, i.ToString());
-					if (hasSlice && i > sliceIndex)
-					{
-						var offset = operation.Patterns.Length - i;
-						var subExpr = new NumericLiteral(offset, offset.ToString());
-						indexExpr = new NonLogicalBinaryExpression(Operator.Subtraction, lengthExpr, subExpr);
-					}
-
-					var indexAccess = BuildListPatternIndexerAccess(operation, obj, indexExpr, argument, isIntrinsicArrayCarrier, hostType);
+					var indexAccess = BuildListPatternIndexerAccess(operation, obj, BuildIndexExpression(), argument, isIntrinsicArrayCarrier, hostType);
 					Expression expr;
 					if (pattern is IDeclarationPatternOperation declarationPatternOp)
 						expr = BuildDeclarationPattern(declarationPatternOp, indexAccess, argument);
@@ -738,7 +748,7 @@ public partial class SemanticWalker
 					// - 如果切片在中间 [var a, .. var rest]: slice(1)
 					// - 如果切片在中间且后面还有元素 [var a, .. var rest, var last]: slice(1, -1)
 
-					if (slicePattern.Pattern is null)
+					if (slicePattern.Pattern is null or IDiscardPatternOperation)
 						continue;
 
 					var sliceExpr = BuildListPatternSliceAccess(
@@ -770,15 +780,7 @@ public partial class SemanticWalker
 				{
 					// 嵌套列表模式或其他模式
 					// 计算索引访问表达式作为 PatternInput
-					Expression indexExpr = new NumericLiteral(i, i.ToString());
-					if (hasSlice && i > sliceIndex)
-					{
-						var offset = operation.Patterns.Length - i;
-						var subExpr = new NumericLiteral(offset, offset.ToString());
-						indexExpr = new NonLogicalBinaryExpression(Operator.Subtraction, lengthExpr, subExpr);
-					}
-
-					var indexAccess = BuildListPatternIndexerAccess(operation, obj, indexExpr, argument, isIntrinsicArrayCarrier, hostType);
+					var indexAccess = BuildListPatternIndexerAccess(operation, obj, BuildIndexExpression(), argument, isIntrinsicArrayCarrier, hostType);
 					var patternArg = argument.WithPatternInput(indexAccess);
 					var expr = Translate<Expression>(pattern, patternArg);
 					result = new LogicalExpression(Operator.LogicalAnd, result, expr);
@@ -858,7 +860,7 @@ public partial class SemanticWalker
 		return new NonLogicalBinaryExpression(Operator.Inequality, targetExpr, Null);
 	}
 
-	private static bool ListPatternUsesLengthMultipleTimes(IListPatternOperation operation)
+	private static bool ListPatternUsesLengthMultipleTimes(IListPatternOperation operation, bool usesSourceIndex)
 	{
 		var sliceIndex = -1;
 		for (var i = 0; i < operation.Patterns.Length; i++)
@@ -873,12 +875,13 @@ public partial class SemanticWalker
 		if (sliceIndex < 0)
 			return false;
 
-		if (sliceIndex < operation.Patterns.Length - 1)
+		if (sliceIndex < operation.Patterns.Length - 1 && !usesSourceIndex)
 			return true;
 
 		var slicePattern = (ISlicePatternOperation)operation.Patterns[sliceIndex];
 		return slicePattern.Pattern is not null &&
-			slicePattern.Pattern.Kind != OperationKind.DiscardPattern;
+			slicePattern.Pattern.Kind != OperationKind.DiscardPattern &&
+			slicePattern.SliceSymbol is not IPropertySymbol;
 	}
 
 	private bool IsPureListPatternLengthAccess(IListPatternOperation operation, bool isIntrinsicArrayCarrier)
@@ -956,9 +959,32 @@ public partial class SemanticWalker
 		var sliceSymbol = slicePattern.SliceSymbol!;
 		if (sliceSymbol is IPropertySymbol sliceProperty)
 		{
-			return HandleTransformationFailure<Expression>(
+			if (!IsCurrentModuleRuntimeIndexer(sliceProperty))
+			{
+				return HandleTransformationFailure<Expression>(
+					slicePattern,
+					$"Range-based slice property '{sliceProperty.OriginalDefinition.ToDisplayString(Format.NameFormat)}' must bind to an emitted source indexer.");
+			}
+
+			var rangeType = (INamedTypeSymbol)sliceProperty.Parameters[0].Type;
+			var constructor = GetRangeConstructor(rangeType);
+			var indexType = (INamedTypeSymbol)constructor.Parameters[0].Type;
+			var endExpr = new NumericLiteral(elementsAfterSlice, elementsAfterSlice.ToString());
+
+			// Roslyn passes a start-relative prefix and an end-relative suffix, including ^0.
+			// The getter can observe both Index flags, so preserve them independently of Length.
+			var start = BuildIndexValue(slicePattern, indexType, startExpr, fromEnd: false, argument);
+			var end = BuildIndexValue(slicePattern, indexType, endExpr, fromEnd: true, argument);
+			var range = BuildRangeValue(slicePattern, constructor, start, end, argument);
+			var getter = BuildListPatternBoundAccess(
 				slicePattern,
-				$"Range-based slice property '{sliceProperty.OriginalDefinition.ToDisplayString(Format.NameFormat)}' is not supported in list pattern lowering. Expose a Slice(int, int) member or configure a whitelist mapping.");
+				sliceProperty,
+				targetExpr,
+				[range],
+				argument,
+				"list pattern Range slice access",
+				hostType ?? sliceProperty.ContainingType);
+			return WithOriginIfMissing(getter, slicePattern);
 		}
 
 		// 合法非数组 list pattern 只会绑定为 range indexer 或 Slice method；

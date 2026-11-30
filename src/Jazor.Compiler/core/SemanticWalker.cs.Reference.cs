@@ -754,6 +754,15 @@ public partial class SemanticWalker
 			(property.IsIndexer || property.Parameters.Length > 0) &&
 			(TryGetCurrentModuleDeclaredName(property.ContainingType, out _) || LibraryImports?.ContainsMember(property) == true);
 
+	private void RejectUnboundRangeIndexer(IPropertyReferenceOperation operation)
+	{
+		// A Range carries two Index values. JS computed access would coerce this object to a key.
+		if (operation.Property.IsIndexer && operation.Property.Parameters.Length == 1 &&
+			IsSystemRangeType(operation.Property.Parameters[0].Type))
+			HandleTransformationFailure<Node>(operation,
+				$"Range-based indexer '{operation.Property.OriginalDefinition.ToDisplayString(Format.NameFormat)}' must be bound to an emitted accessor or an explicit host mapping.");
+	}
+
 	private bool TryBuildCurrentModuleIndexerGetterCall(
 		IPropertySymbol property,
 		Expression? instance,
@@ -2282,16 +2291,6 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 
 		// 处理属性调用的实例对象
 		var instance = Translate<Expression>(operation.Instance, argument, null);
-		if (operation.Property.IsIndexer &&
-			operation.Property.Parameters.Length == 1 &&
-			IsSystemRangeType(operation.Property.Parameters[0].Type) &&
-			operation.Arguments.Length == 1 &&
-			TryGetRangeArgument(operation.Arguments[0].Value, out _))
-		{
-			return HandleTransformationFailure<Node>(
-				operation,
-				$"Range-based indexer '{operation.Property.OriginalDefinition.ToDisplayString(Format.NameFormat)}' is not supported in JavaScript conversion. Expose an int-based slice member or configure a whitelist mapping.");
-		}
 
 		var arguments = new List<Expression>(operation.Arguments.Length);
 		foreach (var propertyArgument in operation.Arguments)
@@ -2323,6 +2322,8 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 		{
 			return WithOriginIfMissing(indexerGetterCall, operation);
 		}
+
+		RejectUnboundRangeIndexer(operation);
 
 		if (string.IsNullOrEmpty(alias) && IsStructuralMember(operation.Property))
 		{

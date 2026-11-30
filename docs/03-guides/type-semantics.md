@@ -55,6 +55,12 @@ var options = new JsOptions("release");
 
 在 `object` 或仅受 `ITuple` 约束的输入上，`value is (1, 2)` 需要在运行时查询元组长度并按索引读取元素。Jazor 的元组使用编译期已知的字段，编译器会在该位置模式上报告缺少 `ITuple` 协议。需要匹配元组时，请在匹配处保留元组参数类型。
 
+## Range 索引器与列表模式
+
+源码类声明 `this[Range range]` 后，`items[1..^2]`、`items[..]` 和保存在变量中的 `Range` 都会传给 C# 选中的 getter 或 setter。访问器可以通过 `range.End.IsFromEnd` 区分 `^2` 和 `2`。在 `items[Start()..^End()] = Value()` 中，先求接收者，再依次调用 `Start()`、`End()` 和 `Value()`，最后执行 setter。赋值表达式的结果是传入 setter 的值。
+
+在 `items is [1, .. var rest, 9]` 中，先检查长度和首元素。两者匹配后，切片 getter 收到 `1..^1`，随后才检查末元素。若末元素不匹配，切片 getter 已经执行。写成 `[1, .., 9]` 时会跳过切片 getter。对于由 Roslyn 绑定到 `Slice(int start, int length)` 的集合，调用该方法时传入的是起点和元素数。
+
 ## 宿主标注
 
 | 标注 | 职责 |

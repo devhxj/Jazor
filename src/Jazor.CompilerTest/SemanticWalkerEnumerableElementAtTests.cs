@@ -394,7 +394,7 @@ public sealed class SemanticWalkerEnumerableElementAtTests
         }
     }
 
-    private static async Task MaterializeRuntimeCatalogAsync(string root)
+    internal static async Task MaterializeRuntimeCatalogAsync(string root)
     {
         // ECMAScript is the JS-resource carrier. Test hosts consume its manifest/dist package
         // directly; pure Jazor ModuleCatalog reflection is intentionally not involved here.

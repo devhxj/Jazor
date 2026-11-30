@@ -1503,6 +1503,155 @@ public sealed class AstConverterRuntimeClassScenarioTests
     }
 
     [TestMethod]
+    public async Task ConvertModule_RangeListPattern_MatchesClrAccessorOrderAndEndpoints()
+    {
+        const string scenarioId = "ast-converter-runtime-class.range-list-pattern";
+        var fixture = CompileModule(
+            """
+            using System;
+
+            public static class TestModule
+            {
+                public sealed class Buffer
+                {
+                    private readonly int[] values;
+                    public int Trace;
+
+                    public Buffer(int[] values) => this.values = values;
+
+                    public Buffer Read()
+                    {
+                        Mark(1);
+                        return this;
+                    }
+
+                    public int Length
+                    {
+                        get
+                        {
+                            Mark(2);
+                            return values.Length;
+                        }
+                    }
+
+                    public int this[Index index]
+                    {
+                        get
+                        {
+                            Mark(index.IsFromEnd ? 4 : 3);
+                            Mark(index.Value);
+                            return values[index];
+                        }
+                    }
+
+                    public int[] this[Range range]
+                    {
+                        get
+                        {
+                            Mark(range.Start.IsFromEnd ? 6 : 5);
+                            Mark(range.Start.Value);
+                            Mark(range.End.IsFromEnd ? 8 : 7);
+                            Mark(range.End.Value);
+                            return [42];
+                        }
+                    }
+
+                    public int[] Slice(int start, int length)
+                    {
+                        Mark(9);
+                        return [99];
+                    }
+
+                    private void Mark(int digit) => Trace = Trace * 10 + digit;
+                }
+
+                public static int[] Run(int[] values, int shape)
+                {
+                    var buffer = new Buffer(values);
+                    int result;
+                    switch (shape)
+                    {
+                        case 0:
+                            result = buffer.Read() is [1, .. var middle, 9] ? middle[0] : -1;
+                            break;
+                        case 1:
+                            result = buffer.Read() is [1, .. var tail] ? tail[0] : -1;
+                            break;
+                        case 2:
+                            result = buffer.Read() is [.. var head, 9] ? head[0] : -1;
+                            break;
+                        case 3:
+                            result = buffer.Read() is [.. var whole] ? whole[0] : -1;
+                            break;
+                        case 4:
+                            result = buffer.Read() is [1, .. [var element], 9] ? element : -1;
+                            break;
+                        default:
+                            result = buffer.Read() is [1, .. _, 9] ? 1 : -1;
+                            break;
+                    }
+                    return [result, buffer.Trace];
+                }
+            }
+            """,
+            scenarioId);
+        var module = await new AstConverter(fixture.Module, fixture.SemanticModel).Convert();
+        Assert.IsNotNull(module);
+        var script = module.ToKnRECMAScript();
+        Assert.AreEqual(script, (await new AstConverter(fixture.Module, fixture.SemanticModel).Convert())?.ToKnRECMAScript());
+        _ = new Parser().ParseModule(script);
+
+        (int[] Values, int Shape)[] inputs =
+        [
+            ([1, 7, 9], 0), ([0, 7, 9], 0), ([1, 7, 0], 0), ([1], 0),
+            ([1, 7, 9], 1), ([1, 7, 9], 2), ([], 3), ([1, 7, 9], 4), ([1, 7, 9], 5)
+        ];
+        // Run the exact same pattern source under Roslyn's CLR backend to observe its accessor protocol.
+        using var assembly = new MemoryStream();
+        var emit = fixture.SemanticModel.Compilation.Emit(assembly);
+        Assert.IsTrue(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics));
+        assembly.Position = 0;
+        var loadContext = new System.Runtime.Loader.AssemblyLoadContext(scenarioId, isCollectible: true);
+        try
+        {
+            var run = loadContext.LoadFromStream(assembly).GetType("TestModule")!.GetMethod("Run")!;
+            var cases = inputs.Select(input => new
+            {
+                input.Values,
+                input.Shape,
+                Expected = (int[])run.Invoke(null, [input.Values, input.Shape])!
+            }).ToArray();
+            var root = RepositoryTemp.CreateDirectory("jazor-range-list-pattern-");
+            try
+            {
+                await SemanticWalkerEnumerableElementAtTests.MaterializeRuntimeCatalogAsync(root);
+                await File.WriteAllTextAsync(Path.Combine(root, "scenario.mjs"), script);
+                var testPath = Path.Combine(root, "scenario.test.mjs");
+                await File.WriteAllTextAsync(testPath, $$"""
+                    import assert from "node:assert/strict";
+                    import { Run } from "./scenario.mjs";
+
+                    globalThis.__jazorTest("Range list patterns preserve the CLR trace", () => {
+                        for (const { Values, Shape, Expected } of {{System.Text.Json.JsonSerializer.Serialize(cases)}}) {
+                            assert.deepEqual(Run(Values, Shape), Expected, JSON.stringify({ Values, Shape }));
+                        }
+                    });
+                    """);
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                await NodeModuleRunner.RunAsync(root, testPath, cancellationToken: timeout.Token);
+            }
+            finally
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+        finally
+        {
+            loadContext.Unload();
+        }
+    }
+
+    [TestMethod]
     public async Task ConvertModule_OverloadedRuntimeClassIndexers_UseDistinctSymbolBoundHelpersOnNodeApi()
     {
         const string scenarioId = "ast-converter-runtime-class.overloaded-indexers";

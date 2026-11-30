@@ -412,22 +412,29 @@ public sealed class SemanticWalkerReachableBranchClosureTests
     }
 
     [TestMethod]
-    public void Visit_CustomRangeIndexerWithExplicitRangeBoundary_RejectsUnsupportedSliceProtocol()
+    [DataRow("return buffer[(Range)(1..^1)];", DisplayName = "CastRangeRead")]
+    [DataRow("return buffer[range];", DisplayName = "StoredRangeRead")]
+    [DataRow("return buffer[range] = 2;", DisplayName = "StoredRangeWrite")]
+    public void Visit_CustomRangeIndexer_RejectsMissingBoundAccessor(string body)
     {
         var block = GetBlock(
-            """
+            $$"""
             using System;
 
             sealed class Buffer
             {
-                public int this[Range range] => 0;
+                public int this[Range range]
+                {
+                    get => 0;
+                    set { }
+                }
             }
 
             static class TestClass
             {
-                static int TestMethod(Buffer buffer)
+                static int TestMethod(Buffer buffer, Range range)
                 {
-                    return buffer[(Range)(1..^1)];
+                    {{body}}
                 }
             }
             """);
@@ -436,7 +443,7 @@ public sealed class SemanticWalkerReachableBranchClosureTests
             new SemanticWalker(true).Visit(block, new SenseArgument()));
 
         StringAssert.Contains(exception.Message, "Range-based indexer", StringComparison.Ordinal);
-        StringAssert.Contains(exception.Message, "int-based slice member", StringComparison.Ordinal);
+        StringAssert.Contains(exception.Message, "bound", StringComparison.Ordinal);
     }
 
     [TestMethod]

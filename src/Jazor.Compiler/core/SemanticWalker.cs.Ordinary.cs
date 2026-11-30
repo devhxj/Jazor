@@ -780,10 +780,11 @@ public partial class SemanticWalker
 		var whenNotNull = Translate<Expression>(operation.WhenNotNull, whenNotNullArg);
 		var assign = new AssignmentExpression(Operator.Assignment, tempId, operand);
 		var isNullish = new NonLogicalBinaryExpression(Operator.Equality, tempId, Null);
-		// An empty multicast event has a null snapshot. Its conditional Invoke
-		// must produce C# null for value consumers, which compare with strict null.
+		// Conditional calls to generated accessors and event delegates yield C# null.
 		Expression missing = operation.Type is { SpecialType: not SpecialType.System_Void } &&
-			TryGetEventReference(operation.Operation, out _) ? Null : Undefined;
+			(TryGetEventReference(operation.Operation, out _) ||
+			 operation.WhenNotNull is IPropertyReferenceOperation indexed && IsCurrentModuleRuntimeIndexer(indexed.Property))
+			? Null : Undefined;
 		var guarded = new ConditionalExpression(isNullish, missing, whenNotNull);
 		expression = new SequenceExpression(NodeList.From<Expression>(assign, guarded));
 		return true;
@@ -798,7 +799,8 @@ public partial class SemanticWalker
 		{
 			case IPropertyReferenceOperation property:
 				var getter = property.Property.GetMethod!;
-				if (Util.HasRequiredRead(property.Property) || TryGetEcmascriptInlineTemplate(getter, out _) ||
+				if (IsCurrentModuleRuntimeIndexer(property.Property) ||
+					Util.HasRequiredRead(property.Property) || TryGetEcmascriptInlineTemplate(getter, out _) ||
 					TryGetWhiteListValue(_whiteListCompiles, getter, out _, out _) ||
 					(TryGetWhiteListValue(WhiteList.Members, getter, out _, out var entry) &&
 					 !(entry.Op == Op.Alias && property.Arguments.Length == 0)))
@@ -1090,7 +1092,7 @@ public partial class SemanticWalker
 
 		// System.Range also carries the implicit parameterless value-type constructor; the bound
 		// range expression selects the single two-Index constructor from the framework surface.
-		var constructor = rangeType.InstanceConstructors.Single(static candidate => candidate.Parameters.Length == 2);
+		var constructor = GetRangeConstructor(rangeType);
 
 		var indexType = (INamedTypeSymbol)constructor.Parameters[0].Type;
 		var start = operation.LeftOperand is null
@@ -1100,7 +1102,20 @@ public partial class SemanticWalker
 			? BuildDefaultRangeBoundary(operation, indexType, "End", argument)
 			: Translate<Expression>(operation.RightOperand, argument);
 
-		// The generated CLR whitelist owns this constructor as part of the supported Range value protocol.
+		return BuildRangeValue(operation, constructor, start, end, argument);
+	}
+
+	private static IMethodSymbol GetRangeConstructor(INamedTypeSymbol rangeType)
+		=> rangeType.InstanceConstructors.Single(static candidate => candidate.Parameters.Length == 2);
+
+	private Expression BuildRangeValue(
+		IOperation operation,
+		IMethodSymbol constructor,
+		Expression start,
+		Expression end,
+		SenseArgument argument)
+	{
+		// The generated CLR whitelist owns the Range carrier used by both authored and synthetic values.
 		return WithOriginIfMissing(GetWhiteListExpression(constructor, argument, [start, end], out _, operation)!, operation);
 	}
 
@@ -1128,12 +1143,21 @@ public partial class SemanticWalker
 	private Expression BuildStandaloneFromEndIndex(IUnaryOperation operation, SenseArgument argument)
 	{
 		var indexType = (INamedTypeSymbol)operation.Type!;
+		var value = Translate<Expression>(operation.Operand, argument);
+		return BuildIndexValue(operation, indexType, value, fromEnd: true, argument);
+	}
 
-		var factory = indexType.GetMembers("FromEnd")
+	private Expression BuildIndexValue(
+		IOperation operation,
+		INamedTypeSymbol indexType,
+		Expression value,
+		bool fromEnd,
+		SenseArgument argument)
+	{
+		var factory = indexType.GetMembers(fromEnd ? "FromEnd" : "FromStart")
 			.OfType<IMethodSymbol>()
 			.Single();
 
-		var value = Translate<Expression>(operation.Operand, argument);
 		return GetWhiteListExpression(factory, argument, [value], out _, operation)!;
 	}
 
@@ -1242,9 +1266,13 @@ public partial class SemanticWalker
 			foreach (var propertyArgument in propertyReference.Arguments)
 				propertyArguments.Add(Translate<Expression>(propertyArgument.Value, argument));
 
-			return WithOriginIfMissing(
-				BuildPropertySetterAssignment(propertyReference, argument, instance, propertyArguments, value),
-				operation);
+			// The setter returns void. Capture the RHS in its argument slot so the receiver
+			// and index still run first, even if the setter assigns to its value parameter.
+			var assigned = operation.Parent is not IExpressionStatementOperation && IsCurrentModuleRuntimeIndexer(propertyReference.Property)
+				? CreatePropertyMutationTemp(operation, argument, "assigned") : null;
+			var setterValue = assigned is null ? value : new AssignmentExpression(Operator.Assignment, assigned, value);
+			var write = BuildPropertySetterAssignment(propertyReference, argument, instance, propertyArguments, setterValue);
+			return WithOriginIfMissing(assigned is null ? write : new SequenceExpression(NodeList.From<Expression>(write, assigned)), operation);
 		}
 
 		if (operation.Target is IImplicitIndexerReferenceOperation implicitIndexer)
@@ -2106,18 +2134,20 @@ public partial class SemanticWalker
 		if (!RequiresPropertyMutationBridge(propertyReference))
 			return false;
 
+		// A source accessor or the RHS can rebind a captured local between the read and the write.
+		var snapshotLocals = IsCurrentModuleRuntimeIndexer(propertyReference.Property);
 		instance = MaterializePropertyMutationOperand(
 			Translate<Expression>(propertyReference.Instance, argument, null),
 			ownerOperation,
 			argument,
 			initializations,
-			"instance");
+			"instance", snapshotLocals);
 
 		for (var i = 0; i < propertyReference.Arguments.Length; i++)
 		{
 			var propertyArgument = propertyReference.Arguments[i];
 			var rawArgument = Translate<Expression>(propertyArgument.Value, argument);
-			arguments.Add(MaterializePropertyMutationOperand(rawArgument, ownerOperation, argument, initializations, $"arg{i}"));
+			arguments.Add(MaterializePropertyMutationOperand(rawArgument, ownerOperation, argument, initializations, $"arg{i}", snapshotLocals));
 		}
 
 		if (Util.HasRequiredRead(propertyReference.Property) && instance is not null)
@@ -2169,12 +2199,13 @@ public partial class SemanticWalker
 		IOperation ownerOperation,
 		SenseArgument argument,
 		List<Expression> initializations,
-		string slot)
+		string slot,
+		bool snapshotLocals = false)
 	{
 		if (expression is null)
 			return null!;
 
-		if (!NeedsSingleEvaluationCaching(expression))
+		if (!NeedsSingleEvaluationCaching(expression) && !(snapshotLocals && expression is Identifier))
 			return expression;
 
 		var tempId = CreatePropertyMutationTemp(ownerOperation, argument, slot);
@@ -2286,6 +2317,8 @@ public partial class SemanticWalker
 		if (TryBuildImportedModulePropertySetterCall(propertyReference.Property, argument, value, out var importedSetterCall) &&
 			importedSetterCall is not null)
 			return importedSetterCall;
+
+		RejectUnboundRangeIndexer(propertyReference);
 
 		if (string.IsNullOrEmpty(setterAlias))
 			RejectUnsupportedRuntimeFallback(propertyReference, setter, "property assignment", propertyReference.Instance?.Type ?? propertyReference.Property.ContainingType);
