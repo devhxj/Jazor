@@ -742,7 +742,7 @@ public sealed class SourceTypeCompilationTests
 
             public static class TestModule
             {
-                public static int Run(Host host)
+                public static int Read(Host host)
                 {
                     Func<int, int?, int> select = host.Select;
                     return host.Select(7) + select(8, 0);
@@ -751,7 +751,22 @@ public sealed class SourceTypeCompilationTests
             """);
         StringAssert.Contains(script, "host.Select(7, void 0, false)");
         StringAssert.Contains(script, "__jz_optionalCall(__jz_fixedArg0, __jz_fixedArg1, false)");
-        StringAssert.Contains(script, ".bind(host)");
+        StringAssert.Contains(script, "callback.bind(receiver)");
+        StringAssert.Contains(script, ")(host, \"Select\")");
+
+        await AssertRun(script + """
+
+            export function Run() {
+              const host = {
+                Select(value, offset, fixed) {
+                  if (this !== host || arguments.length !== 3 || fixed !== false)
+                    throw new Error('invalid host call');
+                  return value + (offset === undefined ? 10 : offset);
+                }
+              };
+              return Read(host);
+            }
+            """, 25);
     }
 
     [TestMethod]
@@ -1286,7 +1301,30 @@ public sealed class SourceTypeCompilationTests
 
         Assert.AreEqual(2, script.Split("$callback($value ?? null) ?? void 0").Length - 1, script);
         Assert.AreEqual(1, script.Split("supply()").Length - 1, script);
-        StringAssert.Contains(script, ".bind(store)");
+        StringAssert.Contains(script, "callback.bind(receiver)");
+        StringAssert.Contains(script, ")(store, \"Update\")");
+
+        await AssertRun(script + """
+
+            export function Run() {
+              let calls = 0;
+              const store = {
+                Update(key, write) {
+                  if (this !== store || key !== 'key' || write() !== undefined)
+                    throw new Error('invalid host call');
+                  return undefined;
+                }
+              };
+              const callback = value => {
+                if (value !== null) throw new Error('missing callback value was not normalized');
+                calls++;
+                return null;
+              };
+              if (Direct(store, () => callback) !== null || Capture(store)('key', callback) !== null)
+                throw new Error('missing result was not normalized');
+              return calls;
+            }
+            """, 2);
     }
 
     [TestMethod]
@@ -1312,7 +1350,8 @@ public sealed class SourceTypeCompilationTests
         Assert.AreEqual(2, script.Split("...$args").Length - 1, script);
         Assert.AreEqual(2, script.Split("$args.map(").Length - 1, script);
         Assert.AreEqual(1, script.Split("supply()").Length - 1, script);
-        StringAssert.Contains(script, ".bind(host)");
+        StringAssert.Contains(script, "callback.bind(receiver)");
+        StringAssert.Contains(script, ")(host, \"register\")");
 
         await AssertRun(script + """
 

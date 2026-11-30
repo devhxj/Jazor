@@ -385,10 +385,10 @@ internal static class ESGeneratorScenarioCatalog
             "Generator.Invalid.Event",
             [Source(
                 "BrokenModule.cs",
-                "[ECMAScript.ECMAScriptModule(\"broken\")] public static class BrokenModule { public static event Action? Changed; }")],
+                "[ECMAScript.ECMAScriptModule(\"broken\")] public static class BrokenModule { public static event Action? Changed = () => { }; }")],
             ESGeneratorCatalogOutcome.None,
             expectedModuleErrors: 1,
-            expectedDiagnosticFragment: "BrokenModule"),
+            expectedDiagnosticFragment: "field-like event initializers"),
         Case(
             "es-generator.valid-and-invalid-modules",
             "partial-success-with-diagnostic",
@@ -405,14 +405,14 @@ internal static class ESGeneratorScenarioCatalog
                 [ECMAScript.ECMAScriptModule("invalid")]
                 public static class InvalidModule
                 {
-                    public static event Action? Changed;
+                    public static event Action? Changed = () => { };
                 }
                 """)],
             ESGeneratorCatalogOutcome.ModuleAndSourceMap,
             ["valid.js"],
             ["function Read()"],
             expectedModuleErrors: 1,
-            expectedDiagnosticFragment: "InvalidModule"),
+            expectedDiagnosticFragment: "field-like event initializers"),
         Case(
             "es-generator.multiple-modules-sorted",
             "deterministic-relative-path-order",

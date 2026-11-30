@@ -33,7 +33,7 @@ public sealed class ESGeneratorLiveEditorTests
             [ECMAScriptModule("unsupported.mjs")]
             public static class Unsupported
             {
-                public static event System.Action? Changed;
+                public static event System.Action? Changed = () => { };
             }
             """;
         var syntax = CSharpSyntaxTree.ParseText(source, TestMetadataReferences.PreviewParseOptions, "App.cs");
@@ -47,7 +47,9 @@ public sealed class ESGeneratorLiveEditorTests
         var diagnostics = result.Diagnostics.Where(diagnostic => diagnostic.Id == "JAZORG001").ToArray();
 
         Assert.HasCount(diagnosticCount, diagnostics, string.Join(Environment.NewLine, result.Diagnostics));
-        Assert.IsTrue(diagnostics.Any(diagnostic => diagnostic.GetMessage().Contains("Unsupported", StringComparison.Ordinal)));
+        var unsupported = diagnostics.Single(diagnostic =>
+            diagnostic.GetMessage().Contains("field-like event initializers", StringComparison.Ordinal));
+        Assert.AreEqual("Changed", source.Substring(unsupported.Location.SourceSpan.Start, unsupported.Location.SourceSpan.Length));
         Assert.AreEqual(diagnosticCount == 2,
             diagnostics.Any(diagnostic => diagnostic.GetMessage().Contains("Pending", StringComparison.Ordinal)));
         var catalog = result.GeneratedTrees.Single().GetText().ToString();

@@ -3311,22 +3311,24 @@ Numbers = createDefault();
     }
 
     [TestMethod]
-    public async Task Convert_ClassWithEvent_ThrowsNotSupportedException()
+    public async Task Convert_ClassWithEventInitializer_ReportsDeclaration()
     {
         // Arrange
         var code = """
             public static class TestClass
             {
-                public static event System.EventHandler MyEvent;
+                public static event System.EventHandler MyEvent = (_, _) => { };
             }
             """;
 
         var (classSymbol, semanticModel) = CompileAndGetSymbol(code);
         var converter = new AstConverter(classSymbol, semanticModel);
 
-        // Act & Assert - 事件声明本身当前不支持导出
-        var exception = await Assert.ThrowsAsync<NotSupportedException>(converter.Convert);
-        Assert.AreEqual("Jazor module class does not support Event:MyEvent.", exception.Message);
+        var exception = await Assert.ThrowsExactlyAsync<SymbolTransformationException>(converter.Convert);
+        StringAssert.Contains(exception.Message, "field-like event initializers");
+        Assert.IsNotNull(exception.SourceLocation);
+        Assert.AreEqual("MyEvent", code.Substring(
+            exception.SourceLocation.SourceSpan.Start, exception.SourceLocation.SourceSpan.Length));
     }
 
     [TestMethod]
