@@ -83,7 +83,7 @@ public partial class SemanticWalker
                 return CreateConstructorReference(Translate<Expression>(local, context), writable);
             case IFieldReferenceOperation field when field.Instance?.Type?.IsValueType != true:
                 if (writable)
-                    RejectImportedFieldWrite(field, context);
+                    ValidateFieldWrite(field, context);
                 var fieldLocation = Translate<Expression>(field, context);
                 return fieldLocation is MemberExpression fieldMember
                     ? CaptureConstructorMemberReference(fieldMember, writable, checkArrayBounds: false)
@@ -243,7 +243,7 @@ public partial class SemanticWalker
 
         // The caller writes each ref/out result back after the invocation.
         var target = UnwrapImplicitConversions(operation.Value);
-        RejectImportedFieldWrite(target, argument);
+        ValidateFieldWrite(target, argument);
         List<Expression> initializations;
         Expression writeBackTarget;
         if (rewrittenValue is null && target is IArrayElementReferenceOperation arrayElement)

@@ -25,14 +25,11 @@ public sealed class ESGeneratorDiagnosticLocationTests
     }
 
     [TestMethod]
-    [DataRow("public struct Value { public int Number; public Value(int number) => Number = number; }",
+    [DataRow("public struct Value { public int Number; public Value(int number) => Number = number; public void Reset() => Number = 0; }",
         "public static int Run() => new Value(2).Number;", "requires value copies and zero initialization")]
-    [DataRow("public struct Value { public int Number; }",
-        "public static int Run() { Value[] values = new Value[1]; Value copy = values[0]; return Read(copy); } private static int Read(Value value) => value.Number;",
+    [DataRow("public struct Value { public int[] Numbers; }",
+        "public static int Run() { Value[] values = new Value[1]; return values.Length; }",
         "requires value copies and zero initialization")]
-    [DataRow("public ref struct Value { public int Number; }",
-        "public static int Run() { Value value = default; return value.Number; }",
-        "requires value copies and a by-reference storage-location protocol")]
     [DataRow("public ref struct Value { public ref int Number; public Value(ref int number) => Number = ref number; }",
         "public static int Run() { int number = 1; Value value = new(ref number); Value copy = value; return Read(copy); } private static int Read(Value value) => value.Number;",
         "requires value copies and a by-reference storage-location protocol")]

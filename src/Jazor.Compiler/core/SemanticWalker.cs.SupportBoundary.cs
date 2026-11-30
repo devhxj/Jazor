@@ -140,6 +140,11 @@ public partial class SemanticWalker
         if (boxedType is not null && IsLoweredReadonlyStruct(boxedType))
             HandleTransformationFailure<Node>(operation, "Boxing a readonly source struct requires an independent CLR object identity.");
 
+        if (operation is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance, Type: INamedTypeSymbol instanceType } &&
+            IsLoweredReadonlyStruct(instanceType) && ReadonlySourceStruct.HasMutableFields(instanceType) &&
+            operation.Parent is not IFieldReferenceOperation)
+            HandleTransformationFailure<Node>(operation, "A mutable source struct constructor cannot expose its receiver before initialization completes.");
+
         if (operation is IWithOperation { Operand.Type: { } withType } && IsLoweredReadonlyStruct(withType))
             HandleTransformationFailure<Node>(operation, "A readonly source struct with-expression requires a carrier-preserving copy.");
 

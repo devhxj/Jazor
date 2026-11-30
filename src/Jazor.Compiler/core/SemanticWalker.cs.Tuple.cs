@@ -568,7 +568,7 @@ public partial class SemanticWalker
 
 		Expression BuildDeconstructionFieldWriteTarget(IFieldReferenceOperation fieldReference)
 		{
-			RejectImportedFieldWrite(fieldReference, argument);
+			ValidateFieldWrite(fieldReference, argument);
 
 			if (IsBaseInstanceReference(fieldReference.Instance))
 				return Translate<Expression>(fieldReference, argument, null)!;

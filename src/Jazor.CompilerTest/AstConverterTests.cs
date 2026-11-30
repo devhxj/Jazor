@@ -861,7 +861,7 @@ Assert.AreEqual(
             {
                 public struct Data
                 {
-                    public int Value;
+                    public int[] Value;
                 }
             }
             """;

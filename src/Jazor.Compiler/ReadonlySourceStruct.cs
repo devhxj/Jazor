@@ -10,12 +10,19 @@ internal static class ReadonlySourceStruct
     public static bool NeedsZeroSelector(INamedTypeSymbol type)
         => type.InstanceConstructors.Any(static constructor => !constructor.IsImplicitlyDeclared);
 
+    public static bool HasMutableFields(INamedTypeSymbol type)
+        => type.GetMembers().OfType<IFieldSymbol>().Any(static field => !field.IsReadOnly && !field.IsStatic);
+
     public static bool CanLower(INamedTypeSymbol type)
         => type is { TypeKind: TypeKind.Struct, IsRecord: false, IsGenericType: false } &&
             // Interpolated handlers have a separate, class-only runtime protocol.
             !Util.HasAttribute(type, "System.Runtime.CompilerServices.InterpolatedStringHandlerAttribute") &&
             type.AllInterfaces.IsEmpty &&
-            (!type.IsRefLikeType || type.IsReadOnly && type.GetMembers().OfType<IFieldSymbol>().All(static field => field.RefKind == RefKind.None)) &&
+            // Fields-only mutable layouts support construction and reads. Instance methods
+            // could expose mutations that require independent copies at storage boundaries.
+            (!HasMutableFields(type) || type.GetMembers().All(static member =>
+                member is IFieldSymbol { IsImplicitlyDeclared: false, DeclaredAccessibility: Accessibility.Public or Accessibility.Internal } or
+                    IMethodSymbol { MethodKind: MethodKind.Constructor })) &&
             type.InstanceConstructors.Count(static constructor => !constructor.IsImplicitlyDeclared) <= 1 &&
             type.InstanceConstructors.Where(static constructor => !constructor.IsImplicitlyDeclared).All(static constructor =>
                 constructor.DeclaringSyntaxReferences.All(reference =>
@@ -24,7 +31,7 @@ internal static class ReadonlySourceStruct
             type.GetMembers().All(static member => member switch
             {
                 IFieldSymbol field => field.IsConst ||
-                    !field.IsStatic && field.IsReadOnly && IsScalar(field.Type) &&
+                    !field.IsStatic && field.RefKind == RefKind.None && IsScalar(field.Type) &&
                     field.DeclaringSyntaxReferences.All(reference =>
                         reference.GetSyntax() is VariableDeclaratorSyntax { Initializer: null }),
                 IPropertySymbol property => !property.IsIndexer && property.SetMethod is null && property.RefKind == RefKind.None &&

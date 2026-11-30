@@ -1274,7 +1274,7 @@ public partial class SemanticWalker
 			return WithOriginIfMissing(discardValue, operation);
 		}
 
-		RejectImportedFieldWrite(operation.Target, argument);
+		ValidateFieldWrite(operation.Target, argument);
 
 		// tuple 赋值不依赖 Roslyn 恰好插入 conversion。
 		// 只要目标静态类型是另一套 tuple 视图，这里就按目标协议主动重映射。
@@ -1380,7 +1380,7 @@ public partial class SemanticWalker
 	/// <returns>Acornima的ESTree的Node</returns>
 	public override Node? VisitCompoundAssignment(ICompoundAssignmentOperation operation, SenseArgument argument)
 	{
-		RejectImportedFieldWrite(operation.Target, argument);
+		ValidateFieldWrite(operation.Target, argument);
 
 		if (operation.Target is IPropertyReferenceOperation propertyReference &&
 			TryPreparePropertyMutationAccess(propertyReference, operation, argument, out var initializations, out var readExpression, out var propertyInstance, out var propertyArguments))
@@ -1529,7 +1529,7 @@ public partial class SemanticWalker
 	/// <returns>Acornima的ESTree的Node</returns>
 	public override Node? VisitCoalesceAssignment(ICoalesceAssignmentOperation operation, SenseArgument argument)
 	{
-		RejectImportedFieldWrite(operation.Target, argument);
+		ValidateFieldWrite(operation.Target, argument);
 
 		if (operation.Target is IPropertyReferenceOperation propertyReference &&
 			TryPreparePropertyMutationAccess(propertyReference, operation, argument, out var initializations, out var readExpression, out var propertyInstance, out var propertyArguments))
@@ -1911,7 +1911,7 @@ public partial class SemanticWalker
 	/// <returns>Acornima的ESTree的Node</returns>
 	public override Node? VisitIncrementOrDecrement(IIncrementOrDecrementOperation operation, SenseArgument argument)
 	{
-		RejectImportedFieldWrite(operation.Target, argument);
+		ValidateFieldWrite(operation.Target, argument);
 
 		if (operation.Target is IPropertyReferenceOperation propertyReference &&
 			TryPreparePropertyMutationAccess(propertyReference, operation, argument, out var initializations, out var readExpression, out var propertyInstance, out var propertyArguments))
@@ -2281,8 +2281,17 @@ public partial class SemanticWalker
 		return new MemberExpression(instance, property, member.Computed, optional: false);
 	}
 
-	private void RejectImportedFieldWrite(IOperation target, SenseArgument argument)
+	private void ValidateFieldWrite(IOperation target, SenseArgument argument)
 	{
+		if (target is IFieldReferenceOperation { Instance.Type: INamedTypeSymbol receiverType } sourceField &&
+			IsLoweredReadonlyStruct(receiverType) && ReadonlySourceStruct.HasMutableFields(receiverType) &&
+			!(sourceField.Instance is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } &&
+				sourceField.Parent is ISimpleAssignmentOperation assignment && ReferenceEquals(assignment.Target, sourceField) &&
+				sourceField.SemanticModel?.GetEnclosingSymbol(sourceField.Syntax.SpanStart) is IMethodSymbol { MethodKind: MethodKind.Constructor } constructor &&
+				SymbolEqualityComparer.Default.Equals(constructor.ContainingType, receiverType)))
+			HandleTransformationFailure<Node>(sourceField,
+				"Writing a mutable source struct field outside its constructor requires value copies and a storage-location protocol.");
+
 		if (target is not IFieldReferenceOperation { Field.IsStatic: true, Instance: null } fieldReference)
 			return;
 

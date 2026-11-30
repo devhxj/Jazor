@@ -159,7 +159,81 @@ public sealed class ReadonlySourceStructTests
     }
 
     [TestMethod]
-    [DataRow("struct Value { public int Number; }", "requires value copies and zero initialization")]
+    public async Task ConvertModule_MutableScalarStruct_ConstructsAndReadsArraySlots()
+    {
+        var converter = Compile("""
+            public static class App
+            {
+                public struct Counter
+                {
+                    public int Value;
+                    public Counter(int value) => Value = value;
+                }
+
+                private static Counter Identity(Counter value) => value;
+
+                public static int Run()
+                {
+                    Counter original = new Counter(2);
+                    var array = new Counter[2];
+                    array[0] = Identity(original);
+                    original = new Counter(3);
+                    return original.Value * 100 + array[0].Value * 10 + array[1].Value;
+                }
+            }
+            """);
+
+        await RunOnNode(converter, 320);
+    }
+
+    [TestMethod]
+    public async Task ConvertModule_MutableScalarRefStruct_DefaultZeroInitializes()
+    {
+        var converter = Compile("""
+            public static class App
+            {
+                public ref struct Counter { public int Value; }
+
+                public static int Run()
+                {
+                    Counter value = default;
+                    return value.Value;
+                }
+            }
+            """);
+
+        await RunOnNode(converter, 0);
+    }
+
+    [TestMethod]
+    [DataRow("value.Number = 1;", "value.Number")]
+    [DataRow("value.Number++;", "value.Number")]
+    [DataRow("(value.Number, _) = (1, 2);", "value.Number")]
+    [DataRow("Change(ref value.Number);", "value.Number")]
+    [DataRow("value = new Value { Number = 1 };", "Number")]
+    public async Task ConvertModule_MutableScalarStruct_RejectsFieldWritesAfterConstruction(string statement, string expectedSpan)
+    {
+        var converter = Compile($$"""
+            public static class App
+            {
+                public struct Value { public int Number; }
+                private static void Change(ref int number) => number = 1;
+                public static int Run()
+                {
+                    Value value = default;
+                    {{statement}}
+                    return value.Number;
+                }
+            }
+            """);
+
+        var error = await Assert.ThrowsExactlyAsync<OperationTransformationException>(converter.Convert);
+        StringAssert.Contains(error.Message, "requires value copies and a storage-location protocol", StringComparison.Ordinal);
+        Assert.AreEqual(expectedSpan, error.SourceLocation.SourceTree!.GetText().ToString(error.SourceLocation.SourceSpan));
+    }
+
+    [TestMethod]
+    [DataRow("struct Value { private int Number; }", "requires value copies and zero initialization")]
     [DataRow("struct Value { public int Number; public void Deconstruct(out int value) => value = Number++; }", "requires value copies and zero initialization")]
     [DataRow("readonly struct Value { public readonly int[] Numbers; }", "requires value copies and zero initialization")]
     public async Task ConvertModule_UnsupportedStruct_ReportsDeclaration(string declaration, string message)

@@ -1490,6 +1490,7 @@ public partial class SemanticWalker
 				else
 				{
 					var fieldReferenceOp = (IFieldReferenceOperation)simpleAssignmentOp.Target;
+					ValidateFieldWrite(fieldReferenceOp, argument);
 					var fieldInstance = Translate<Expression>(fieldReferenceOp.Instance, argument, null) ?? obj;
 					var fieldName = ResolveInitializerAssignmentMemberName(
 						simpleAssignmentOp,
