@@ -541,12 +541,16 @@ public sealed class AstConverterConstructorRefOutScenarioTests
     }
 
     [TestMethod]
-    [DataRow("Observed = Probe(0);", true, 7, DisplayName = "Private helper dispatches on the base receiver")]
-    [DataRow("Observed = Probe(2);", true, 7, DisplayName = "Recursive private helper reaches virtual dispatch")]
-    [DataRow("Observed = new Base(4).Probe(0);", false, 4, DisplayName = "Private helper dispatches on another receiver")]
-    [DataRow("System.Func<int> unused = () => Read(); Observed = 4;", false, 4, DisplayName = "Deferred virtual call is never invoked")]
+    [DataRow("Observed = Probe(0);", true, 7, "return _storage;", DisplayName = "Private helper dispatches on the base receiver")]
+    [DataRow("Observed = Probe(2);", true, 7, "return _storage;", DisplayName = "Recursive private helper reaches virtual dispatch")]
+    [DataRow("Observed = new Base(4).Probe(0);", false, 4, "return _storage;", DisplayName = "Private helper dispatches on another receiver")]
+    [DataRow("System.Func<int> unused = () => Read(); Observed = 4;", false, 4, "return _storage;", DisplayName = "Deferred virtual call is never invoked")]
+    [DataRow("System.Func<int> read = () => Read(); Observed = read();", true, 7, "return _storage;", DisplayName = "Invoked lambda dispatches virtually")]
+    [DataRow("int ReadLocal() => Read(); Observed = ReadLocal();", true, 7, "return _storage;", DisplayName = "Invoked local function dispatches virtually")]
+    [DataRow("Observed = Read();", true, 7, "System.Func<int> read = () => _storage; return read();", DisplayName = "Invoked override lambda reads derived storage")]
+    [DataRow("Observed = Read();", false, 4, "System.Func<int> unused = () => _storage; return 4;", DisplayName = "Unused override lambda does not read derived storage")]
     public async Task ConvertModule_BaseConstructorPrivateHelper_ChecksDispatchOnCurrentReceiver(
-        string constructorBody, bool requiresPreBaseStorage, int expected)
+        string constructorBody, bool requiresPreBaseStorage, int expected, string overrideBody)
     {
         var fixture = CompileModule($$"""
             public static class TestModule
@@ -563,7 +567,7 @@ public sealed class AstConverterConstructorRefOutScenarioTests
                 public sealed class Derived : Base
                 {
                     private int _storage = 7;
-                    public override int Read() => _storage;
+                    public override int Read() { {{overrideBody}} }
                 }
             }
             """, "ast-converter.base-private-helper");

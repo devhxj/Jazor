@@ -41,15 +41,16 @@ internal static class OperationTree
         return false;
     }
 
-    internal static IEnumerable<IOperation> EnumerateInFunction(IOperation operation)
+    internal static IEnumerable<IOperation> EnumerateInFunction(IOperation operation,
+        Func<IOperation, bool>? includeNestedFunction = null)
     {
         yield return operation;
         foreach (var child in EnumerateContainedOperations(operation))
         {
-            if (child is IAnonymousFunctionOperation or ILocalFunctionOperation)
+            if (child is IAnonymousFunctionOperation or ILocalFunctionOperation && includeNestedFunction?.Invoke(child) != true)
                 continue;
 
-            foreach (var nested in EnumerateInFunction(child))
+            foreach (var nested in EnumerateInFunction(child, includeNestedFunction))
                 yield return nested;
         }
     }

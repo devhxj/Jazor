@@ -2520,7 +2520,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                         .Select(reference => reference.GetSyntax(cancellationToken))
                         .Select(syntax => GetSemanticModel(syntax).GetOperation(syntax, cancellationToken))
                         .Where(operation => operation is not null)
-                        .SelectMany(operation => OperationTree.EnumerateInFunction(operation!))
+                        .SelectMany(operation => EnumeratePotentiallyInvokedOperations(operation!))
                         .Select(operation => operation switch
                         {
                             IFieldReferenceOperation { Instance: IInstanceReferenceOperation
@@ -2544,12 +2544,12 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
 
         IEnumerable<IOperation> EnumerateConstructionOperations(IOperation body)
         {
-            foreach (var operation in OperationTree.EnumerateInFunction(body))
+            foreach (var operation in EnumeratePotentiallyInvokedOperations(body))
             {
                 yield return operation;
 
                 // Private calls on this receiver have a fixed target. Their bodies execute
-                // during construction, while nested functions have their own execution context.
+                // during construction whenever this call can run.
                 if (operation is not IInvocationOperation
                     {
                         Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance },
@@ -2568,6 +2568,35 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                         yield return nested;
                 }
             }
+        }
+
+        static IEnumerable<IOperation> EnumeratePotentiallyInvokedOperations(IOperation body)
+        {
+            return OperationTree.EnumerateInFunction(body, nested =>
+            {
+                // Only discard a declaration whose bound symbol has no references in the
+                // enclosing body. Other delegate shapes may escape or be invoked immediately.
+                return nested switch
+                {
+                    IAnonymousFunctionOperation
+                    {
+                        Parent: IDelegateCreationOperation
+                        {
+                            Parent: IVariableInitializerOperation { Parent: IVariableDeclaratorOperation variable }
+                        }
+                    } => body.Descendants().OfType<ILocalReferenceOperation>().Any(reference =>
+                        SymbolEqualityComparer.Default.Equals(reference.Local, variable.Symbol)),
+                    ILocalFunctionOperation local => body.Descendants().Any(operation => operation switch
+                    {
+                        IInvocationOperation call => SymbolEqualityComparer.Default.Equals(
+                            call.TargetMethod.OriginalDefinition, local.Symbol.OriginalDefinition),
+                        IMethodReferenceOperation reference => SymbolEqualityComparer.Default.Equals(
+                            reference.Method.OriginalDefinition, local.Symbol.OriginalDefinition),
+                        _ => false
+                    }),
+                    _ => true
+                };
+            });
         }
 
         static IMethodSymbol?[] GetDispatchedAccessors(IPropertyReferenceOperation property)
