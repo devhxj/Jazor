@@ -577,22 +577,19 @@ public sealed class SemanticWalkerLanguageProtocolScenarioTests
     }
 
     [TestMethod]
-    public void Visit_LabelAndGoto_RejectsTheUnsupportedJavaScriptControlFlowModel()
+    [DataRow("if (value > 0) goto done; value++; done: return value;", "goto done;", DisplayName = "Forward jump")]
+    [DataRow("retry: value++; if (value < 0) goto retry; return value;", "goto retry;", DisplayName = "Backward jump")]
+    [DataRow("{ if (value > 0) goto done; value++; } done: return value;", "goto done;", DisplayName = "Jump out of nested scope")]
+    [DataRow("try { if (value > 0) goto done; } finally { value++; } done: return value;", "goto done;", DisplayName = "Jump through finally")]
+    public void Visit_LabelGoto_ReportsTheAuthoredJump(string body, string jump)
     {
         var block = GetBlock(
-            """
+            $$"""
             static class TestClass
             {
                 static int TestMethod(int value)
                 {
-                    var count = 0;
-
-                retry:
-                    count++;
-                    if (count < value)
-                        goto retry;
-
-                    return count;
+                    {{body}}
                 }
             }
             """);
@@ -600,7 +597,10 @@ public sealed class SemanticWalkerLanguageProtocolScenarioTests
         var exception = Assert.ThrowsExactly<OperationTransformationException>(() =>
             new SemanticWalker(true).Visit(block, new SenseArgument()));
 
+        Assert.AreEqual(OperationKind.Branch, exception.Kind);
         StringAssert.Contains(exception.Message, "Goto statements are not supported", StringComparison.Ordinal);
+        var location = exception.SourceLocation;
+        Assert.AreEqual(jump, location.SourceTree!.GetText().ToString(location.SourceSpan));
     }
 
     [TestMethod]
