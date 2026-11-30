@@ -62,6 +62,40 @@ public sealed class StructuralRecordBoundaryTests
     }
 
     [TestMethod]
+    public async Task Convert_RecordStaticHelpers_ShareModuleStorageAndKeepObjectLiterals()
+    {
+        const string source = """
+            private static int first = Rules.Advance(1);
+            public sealed record Rules(int Value)
+            {
+                internal static int Count;
+                public static int Advance(int n) => n == 0 ? Count : ++Count + Advance(n - 1);
+                public static int Advance() => Advance(1);
+            }
+            public static Row First() => new Row(first + Rules.Advance(2));
+            public static int Second() { System.Func<int> next = Rules.Advance; return next(); }
+            public static Rules Data(int count) => new Rules(count);
+            public static int Current() => Rules.Count;
+            """;
+        var script = (await CreateConverter(source).Convert())!.ToKnRECMAScript();
+        var repeated = (await CreateConverter(source).Convert())!.ToKnRECMAScript();
+        Assert.AreEqual(script, repeated);
+
+        await RunScriptAsync(script, """
+            import * as module from './app.mjs';
+            import assert from 'node:assert/strict';
+            globalThis.__jazorTest('record static helpers', () => {
+                assert.equal(module.Current(), 1);
+                assert.deepEqual(module.First(), { Value: 10 });
+                assert.equal(module.Second(), 8);
+                assert.equal(module.Current(), 4);
+                assert.deepEqual(module.Data(5), { Value: 5 });
+                assert.deepEqual(Object.keys(module).sort(), ['Current', 'Data', 'First', 'Nominal', 'Second']);
+            });
+            """);
+    }
+
+    [TestMethod]
     [DataRow("int", "Rules.Count", "Rules.Count", DisplayName = "Mutable static storage")]
     [DataRow("int", "Rules.Count++", "Rules.Count", DisplayName = "Static update")]
     [DataRow("int", "Rules.Limit", "Rules.Limit", DisplayName = "Readonly initialized field")]

@@ -23,6 +23,25 @@ public static class StructuralRecordSupport
 	internal static bool IsRecordConstant(IFieldSymbol field)
 		=> field is { IsConst: true, HasConstantValue: true, ContainingType.IsRecord: true };
 
+	// Flatten source-owned record statics to module bindings. Authored initialization
+	// requires a first-access protocol and therefore excludes the declaring record.
+	internal static bool IsModuleLocalRecordStaticMember(ISymbol symbol)
+	{
+		if (symbol is not { IsStatic: true, IsImplicitlyDeclared: false,
+			ContainingType: { IsRecord: true, IsGenericType: false, ContainingType: { IsStatic: true, ContainingType: null } } owner } ||
+			symbol.DeclaringSyntaxReferences.Length == 0 ||
+			owner.StaticConstructors.Any(constructor => !constructor.IsImplicitlyDeclared))
+			return false;
+
+		if (symbol is not (IFieldSymbol { IsConst: false } or IMethodSymbol { MethodKind: MethodKind.Ordinary, IsExtern: false }))
+			return false;
+
+		return !owner.GetMembers().OfType<IFieldSymbol>().Any(field => field.IsStatic && !field.IsConst &&
+			(field.DeclaringSyntaxReferences.Any(reference => reference.GetSyntax() is VariableDeclaratorSyntax { Initializer: not null }) ||
+			 field.AssociatedSymbol?.DeclaringSyntaxReferences.Any(reference =>
+				reference.GetSyntax() is PropertyDeclarationSyntax { Initializer: not null }) == true));
+	}
+
 	public static bool IsStructuralRecordMember(ISymbol? symbol)
 		=> symbol switch
 		{

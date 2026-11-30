@@ -713,6 +713,10 @@ public sealed partial class SemanticWalker : OperationVisitor<SenseArgument, Nod
         if (Util.IsECMAScriptRecordProxyMember(symbol, hostType))
             return true;
 
+        if (StructuralRecordSupport.IsModuleLocalRecordStaticMember(symbol) &&
+            TryGetCurrentModuleDeclaredName(symbol, out _))
+            return true;
+
         if (IsNonStructuralRuntimeMember(symbol, hostType))
             return false;
 

@@ -280,6 +280,19 @@ public partial class Analyzer : DiagnosticAnalyzer
 		CheckTypeParameterConstraints(ctx.ReportDiagnostic, symbol.TypeParameters);
 	}
 
+	private static bool IsOwnedRecordStaticMember(OperationAnalysisContext context, ISymbol member)
+	{
+		if (!StructuralRecordSupport.IsModuleLocalRecordStaticMember(member))
+			return false;
+
+		var owner = member.ContainingType.ContainingType;
+		for (var current = context.ContainingSymbol.ContainingType; current is not null; current = current.ContainingType)
+			if (SymbolEqualityComparer.Default.Equals(current.OriginalDefinition, owner.OriginalDefinition))
+				return true;
+
+		return false;
+	}
+
 	private static bool IsSourceOrHostType(ITypeSymbol typeSymbol)
 	{
 		// Source declarations are checked through the compilation-root scope. This predicate
@@ -792,7 +805,8 @@ public partial class Analyzer : DiagnosticAnalyzer
 					CheckTypeArguments(ctx.ReportDiagnostic, invocation.TargetMethod.TypeArguments, invocation.Syntax.GetLocation());
 
 					var key = invocation.TargetMethod.OriginalDefinition.ToDisplayString(Format.NameFormat);
-					if (Util.IsObjectLiteralAddInitializer(invocation) || ReportErasedRecordInstanceMethod(ctx))
+					if (Util.IsObjectLiteralAddInitializer(invocation) || ReportErasedRecordInstanceMethod(ctx) ||
+						IsOwnedRecordStaticMember(ctx, invocation.TargetMethod))
 						return;
 
 					if (!Util.IsECMAScriptRecordProxyMember(
@@ -851,7 +865,8 @@ public partial class Analyzer : DiagnosticAnalyzer
 
                     CheckType(ctx.ReportDiagnostic, operation.Field.ContainingType, operation.Syntax.GetLocation());
                     CheckType(ctx.ReportDiagnostic, operation.Field.Type, operation.Syntax.GetLocation());
-					if (StructuralRecordSupport.IsRecordConstant(operation.Field))
+					if (StructuralRecordSupport.IsRecordConstant(operation.Field) ||
+						IsOwnedRecordStaticMember(ctx, operation.Field))
 						return;
 					if (!Util.IsECMAScriptRecordProxyMember(
 							operation.Field,
@@ -930,7 +945,7 @@ public partial class Analyzer : DiagnosticAnalyzer
 					var key = operation.Method.OriginalDefinition.ToDisplayString(Format.NameFormat);
                     CheckType(ctx.ReportDiagnostic, operation.Method.ContainingType, operation.Syntax.GetLocation());
 					CheckTypeArguments(ctx.ReportDiagnostic, operation.Method.TypeArguments, operation.Syntax.GetLocation());
-					if (ReportErasedRecordInstanceMethod(ctx))
+					if (ReportErasedRecordInstanceMethod(ctx) || IsOwnedRecordStaticMember(ctx, operation.Method))
 						return;
 					if (!Util.IsECMAScriptRecordProxyMember(
 							operation.Method,

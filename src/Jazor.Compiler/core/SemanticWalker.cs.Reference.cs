@@ -2234,6 +2234,10 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 		if (StructuralRecordSupport.IsRecordConstant(operation.Field))
 			return WithOriginIfMissing(GetFieldName(operation.Field), operation);
 
+		if (StructuralRecordSupport.IsModuleLocalRecordStaticMember(operation.Field) &&
+			TryGetCurrentModuleDeclaredName(operation.Field, out var recordStorageName))
+			return WithOriginIfMissing(new Identifier(recordStorageName), operation);
+
 		if (string.IsNullOrEmpty(alias) && IsStructuralMember(operation.Field))
 		{
 			alias = GetCurrentModuleDeclaredOrConfigName(operation.Field);
@@ -2672,6 +2676,10 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 		SenseArgument argument,
 		ITypeSymbol runtimeHostType)
 	{
+		if (StructuralRecordSupport.IsModuleLocalRecordStaticMember(operation.Method) &&
+			TryGetCurrentModuleDeclaredName(operation.Method, out var recordMethodName))
+			return new Identifier(recordMethodName);
+
 		if (runtimeHostType is INamedTypeSymbol namedRuntimeHost &&
 			TryBuildImportedModuleMember(namedRuntimeHost, methodName, argument, out var importedMethod, operation.Method) &&
 			importedMethod is not null)

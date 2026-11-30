@@ -144,8 +144,8 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         // Host overrides can deliberately omit instance fields projected to state/DI. Only
         // merge newly owned source types; merging ordinary root fields changes that protocol.
         foreach (var pair in _moduleNamePlan.DeclaredNames)
-            if (pair.Key is INamedTypeSymbol type &&
-                _moduleNamePlan.SourceTypes.Contains(type, SymbolEqualityComparer.Default))
+            if (StructuralRecordSupport.IsModuleLocalRecordStaticMember(pair.Key) ||
+                pair.Key is INamedTypeSymbol type && _moduleNamePlan.SourceTypes.Contains(type, SymbolEqualityComparer.Default))
                 names[pair.Key] = pair.Value;
         return names;
     }
@@ -226,9 +226,10 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         // module. Product hosts own their setup/state initialization phases themselves.
         var defaultStorage = _options.Host is null && EnumerateModuleMembersForConversion()
             .OfType<IFieldSymbol>().Where(ShouldIncludeModuleMember)
-            .Any(field => GetFieldInitializerSyntax(field) is { } initializer &&
-                initializer.Value is not DefaultExpressionSyntax && !initializer.Value.IsKind(SyntaxKind.DefaultLiteralExpression) &&
-                !GetSemanticModel(initializer).GetConstantValue(initializer.Value).HasValue)
+            .Any(field => StructuralRecordSupport.IsModuleLocalRecordStaticMember(field) ||
+                (GetFieldInitializerSyntax(field) is { } initializer &&
+                 initializer.Value is not DefaultExpressionSyntax && !initializer.Value.IsKind(SyntaxKind.DefaultLiteralExpression) &&
+                 !GetSemanticModel(initializer).GetConstantValue(initializer.Value).HasValue))
                 ? new List<Statement>() : null;
         var emittedMemberClasses = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
         // Source helpers are local implementations, not additional public module exports.
@@ -2643,7 +2644,10 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         AstConverterModulePolicy modulePolicy)
         => modulePolicy
             .EnumerateModuleTypes(classSymbol)
-            .SelectMany(static type => type.GetMembers());
+            .SelectMany(static type => type.GetMembers())
+            .SelectMany(static member => member is INamedTypeSymbol { IsRecord: true } record
+                ? new[] { member }.Concat(record.GetMembers().Where(StructuralRecordSupport.IsModuleLocalRecordStaticMember))
+                : new[] { member });
 
     private static ModuleNamePlan BuildModuleNamePlan(
         INamedTypeSymbol classSymbol,
@@ -2786,7 +2790,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         foreach (var type in modulePolicy.EnumerateModuleTypes(classSymbol))
         foreach (var syntaxRef in type.DeclaringSyntaxReferences)
         {
-            if (syntaxRef.GetSyntax() is not ClassDeclarationSyntax classSyntax)
+            if (syntaxRef.GetSyntax() is not TypeDeclarationSyntax classSyntax)
                 continue;
 
             var collector = new DeclaredNameCollector();
@@ -3115,5 +3119,6 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         => accessibility != Accessibility.Public && accessibility != Accessibility.Internal;
 
     private bool ShouldExportModuleMember(ISymbol symbol)
-        => _modulePolicy.ShouldExportModuleMember(_classSymbol, symbol);
+        => !StructuralRecordSupport.IsModuleLocalRecordStaticMember(symbol) &&
+            _modulePolicy.ShouldExportModuleMember(_classSymbol, symbol);
 }
