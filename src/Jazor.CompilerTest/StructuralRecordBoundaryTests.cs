@@ -215,7 +215,7 @@ public sealed class StructuralRecordBoundaryTests
     {
         var converter = CreateConverter("""
             private static int trace;
-            public sealed record Counter(int Value)
+            public record Counter(int Value)
             {
                 public int Twice => this.Value * 2;
                 public int Computed { get { trace = trace * 10 + 4; return Twice + Value; } }
@@ -228,6 +228,8 @@ public sealed class StructuralRecordBoundaryTests
                 return new Counter(value);
             }
             private static int Argument() { trace = trace * 10 + 2; return 7; }
+            public sealed record Derived(int Value) : Counter(Value);
+            public static int Inherited() => new Derived(5).NoReceiver();
             public static Counter Data() => new Counter(11);
             public static int Direct() => Make(1, 5).Read(Argument());
             public static System.Func<int, int> Bind() => Make(5, 7).Read;
@@ -256,6 +258,7 @@ public sealed class StructuralRecordBoundaryTests
                 assert.throws(() => module.NullCall(null), TypeError);
                 assert.throws(() => module.NullBind(null), TypeError);
                 assert.deepEqual(module.Data(), { Value: 11 });
+                assert.equal(module.Inherited(), 9);
             });
             """);
     }

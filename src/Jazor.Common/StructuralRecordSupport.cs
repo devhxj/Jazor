@@ -44,8 +44,8 @@ public static class StructuralRecordSupport
 
 	internal static bool IsModuleLocalRecordInstanceHelper(ISymbol symbol)
 		=> symbol is IMethodSymbol { IsStatic: false, IsImplicitlyDeclared: false, IsGenericMethod: false,
-			IsExtern: false, IsOverride: false, MethodKind: MethodKind.Ordinary or MethodKind.PropertyGet,
-			ContainingType: { IsRecord: true, IsSealed: true, IsValueType: false, IsGenericType: false,
+			IsExtern: false, IsOverride: false, IsVirtual: false, IsAbstract: false, MethodKind: MethodKind.Ordinary or MethodKind.PropertyGet,
+			ContainingType: { IsRecord: true, IsValueType: false, IsGenericType: false,
 				BaseType.SpecialType: SpecialType.System_Object, ContainingType: { IsStatic: true, ContainingType: null } } } method &&
 			(method.MethodKind == MethodKind.Ordinary ||
 			 method.AssociatedSymbol is IPropertySymbol { IsIndexer: false, SetMethod: null } property &&
