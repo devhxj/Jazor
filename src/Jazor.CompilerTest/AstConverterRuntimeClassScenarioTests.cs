@@ -3184,7 +3184,7 @@ public sealed class AstConverterRuntimeClassScenarioTests
                         trace += "F";
                     }
                 }
-                public sealed class Bare
+                public class Bare
                 {
                     private bool started;
                     public Bare GetAsyncEnumerator() => this;
@@ -3198,15 +3198,24 @@ public sealed class AstConverterRuntimeClassScenarioTests
                         return next;
                     }
                 }
+                public sealed class DisposableBare : Bare, IAsyncDisposable
+                {
+                    async ValueTask IAsyncDisposable.DisposeAsync()
+                    {
+                        await Task.CompletedTask;
+                        trace += "Q";
+                    }
+                }
                 public static async Task<string> Run(int selection)
                 {
                     trace = "";
                     mode = selection;
                     try
                     {
-                        if (mode == 7)
+                        if (mode >= 7)
                         {
-                            await foreach (var item in new Bare()) if (item) trace += "N";
+                            Bare cursor = mode == 7 ? new Bare() : new DisposableBare();
+                            await foreach (var item in cursor) if (item) trace += "N";
                         }
                         else
                         {
@@ -3233,13 +3242,16 @@ public sealed class AstConverterRuntimeClassScenarioTests
         try
         {
             var method = loadContext.LoadFromStream(image).GetType("TestModule")!.GetMethod("Run")!;
-            for (var mode = 0; mode < 8; mode++)
+            for (var mode = 0; mode < 9; mode++)
                 expected.Add(await (Task<string>)method.Invoke(null, [mode])!);
         }
         finally
         {
             loadContext.Unload();
         }
+
+        Assert.AreEqual("VNVZ", expected[7]);
+        Assert.AreEqual("VNVZ", expected[8]);
 
         var module = await new AstConverter(fixture.Module, fixture.SemanticModel).Convert();
         var root = Path.Combine(RepositoryTemp.Root, "jazor-async-source-foreach-" + Guid.NewGuid().ToString("N"));

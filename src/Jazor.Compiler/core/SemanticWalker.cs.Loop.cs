@@ -84,11 +84,12 @@ public partial class SemanticWalker
 				model.Compilation.GetTypeByMetadataName("System.IAsyncDisposable"));
 		if (asynchronous &&
 			(!IsPromiseCursorResult(moveNext.ReturnType, model.Compilation, returnsBoolean: true) ||
-			 (disposeMethod is null ? !cursorType.IsSealed :
-				!IsPromiseCursorResult(disposeMethod.ReturnType, model.Compilation, returnsBoolean: false) ||
-				!usesAsyncDisposeSlot && !IsSourceCursorMember(disposeMethod))))
+			 disposeMethod is not null &&
+				(disposeMethod.Parameters.Length != 0 ||
+				 !IsPromiseCursorResult(disposeMethod.ReturnType, model.Compilation, returnsBoolean: false) ||
+				 !usesAsyncDisposeSlot && !IsSourceCursorMember(disposeMethod))))
 			return HandleTransformationFailure<Statement>(operation,
-				"Async source enumerator patterns require Task<bool> or ValueTask<bool> for MoveNextAsync, and a bound Task or ValueTask DisposeAsync or a sealed cursor with no cleanup.");
+				"Async source enumerator patterns require Task<bool> or ValueTask<bool> for MoveNextAsync, and a parameterless bound Task or ValueTask DisposeAsync when cleanup is selected.");
 
 		var collection = Translate<Expression>(UnwrapImplicitConversions(operation.Collection), argument);
 		var cursor = new Identifier(AllocateUniqueName(operation, argument, LoweringSite.UsingResourceTemp("enumerator")));
@@ -107,6 +108,8 @@ public partial class SemanticWalker
 		var loop = LabelDispatchTarget(operation, new WhileStatement(asynchronous ? new AwaitExpression(advance) : advance,
 			new NestedBlockStatement(NodeList.From<Statement>(bind, body))));
 
+		// Unlike synchronous foreach, async foreach does not probe a runtime subtype
+		// for disposal when Roslyn binds no DisposeAsync method.
 		if (asynchronous ? disposeMethod is null : cursorType.IsSealed &&
 			!cursorType.AllInterfaces.Any(static type => type.SpecialType == SpecialType.System_IDisposable))
 			return new NestedBlockStatement(NodeList.From<Statement>(acquire, loop));
