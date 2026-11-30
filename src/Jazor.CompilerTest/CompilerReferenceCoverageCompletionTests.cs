@@ -416,15 +416,12 @@ public sealed class CompilerReferenceCoverageCompletionTests
         Assert.IsFalse((bool)inlineTemplate.Invoke(null, [blank])!);
         Assert.IsFalse((bool)inlineTemplate.Invoke(null, [ordinary])!);
 
-        var runtimeMarker = typeof(Util).GetMethod(
-            "IsRuntimeMarkerType",
-            BindingFlags.Static | BindingFlags.NonPublic)!;
         var moduleMarker = typeof(Util).GetMethod(
             "IsECMAScriptModuleType",
             BindingFlags.Static | BindingFlags.NonPublic)!;
-        Assert.IsTrue((bool)runtimeMarker.Invoke(null, [record])!);
-        Assert.IsFalse((bool)runtimeMarker.Invoke(null, [module])!);
-        Assert.IsFalse((bool)runtimeMarker.Invoke(null, [null])!);
+        Assert.IsTrue(Util.IsECMAScriptHostType(record));
+        Assert.IsFalse(Util.IsECMAScriptHostType(module));
+        Assert.IsFalse(Util.IsECMAScriptHostType(null));
         Assert.IsTrue((bool)moduleMarker.Invoke(null, [module])!);
         Assert.IsFalse((bool)moduleMarker.Invoke(null, [record])!);
         Assert.IsFalse((bool)moduleMarker.Invoke(null, [null])!);

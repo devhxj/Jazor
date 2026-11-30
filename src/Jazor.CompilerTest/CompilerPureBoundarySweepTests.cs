@@ -454,9 +454,8 @@ public sealed class CompilerPureBoundarySweepTests
         var plain = compilation.GetTypeByMetadataName("Plain")!;
         var methodSymbol = plain.GetMembers("Method").OfType<IMethodSymbol>().Single();
         var propertySymbol = plain.GetMembers("Property").OfType<IPropertySymbol>().Single();
-        var runtimeMarker = GetPrivateStatic(typeof(Util), "IsRuntimeMarkerType", typeof(ISymbol));
         var moduleMarker = GetPrivateStatic(typeof(Util), "IsECMAScriptModuleType", typeof(ITypeSymbol));
-        Assert.IsFalse((bool)runtimeMarker.Invoke(null, [null])!);
+        Assert.IsFalse(Util.IsECMAScriptHostType(null));
         Assert.IsFalse((bool)moduleMarker.Invoke(null, [null])!);
 
         var inlineTemplate = GetPrivateStatic(typeof(Util), "HasECMAScriptInlineTemplate", typeof(IMethodSymbol));
@@ -1268,11 +1267,10 @@ public sealed class CompilerPureBoundarySweepTests
         Assert.AreEqual(tupleField.Name, Util.GetConfigOrSymbolName(tupleField));
         Assert.AreEqual("Plain", Util.GetConfigOrSymbolName(plain));
 
-        var runtimeMarker = GetPrivateStatic(typeof(Util), "IsRuntimeMarkerType", typeof(ISymbol));
         var moduleMarker = GetPrivateStatic(typeof(Util), "IsECMAScriptModuleType", typeof(ITypeSymbol));
-        Assert.IsTrue((bool)runtimeMarker.Invoke(null, [host])!);
-        Assert.IsFalse((bool)runtimeMarker.Invoke(null, [plain])!);
-        Assert.IsFalse((bool)runtimeMarker.Invoke(null, [plainHost])!);
+        Assert.IsTrue(Util.IsECMAScriptHostType(host));
+        Assert.IsFalse(Util.IsECMAScriptHostType(plain));
+        Assert.IsFalse(Util.IsECMAScriptHostType(plainHost));
         Assert.IsTrue((bool)moduleMarker.Invoke(null, [compilation.GetTypeByMetadataName("ModuleHost")!])!);
         Assert.IsFalse((bool)moduleMarker.Invoke(null, [host])!);
         Assert.IsFalse((bool)moduleMarker.Invoke(null, [plainHost])!);

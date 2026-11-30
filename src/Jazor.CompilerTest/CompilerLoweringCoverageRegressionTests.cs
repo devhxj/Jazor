@@ -2649,9 +2649,6 @@ public sealed class CompilerLoweringCoverageRegressionTests
         var hasDirectMarker = typeof(Util).GetMethod(
             "HasDirectECMAScriptSupportMarker",
             BindingFlags.Static | BindingFlags.NonPublic)!;
-        var isRuntimeMarker = typeof(Util).GetMethod(
-            "IsRuntimeMarkerType",
-            BindingFlags.Static | BindingFlags.NonPublic)!;
         var isModule = typeof(Util).GetMethod(
             "IsECMAScriptModuleType",
             BindingFlags.Static | BindingFlags.NonPublic)!;
@@ -2665,9 +2662,9 @@ public sealed class CompilerLoweringCoverageRegressionTests
         Assert.IsFalse(InvokePrivateStatic<bool>(hasDirectMarker, new object?[] { null }));
         Assert.IsTrue(InvokePrivateStatic<bool>(hasDirectMarker, record));
         Assert.IsFalse(InvokePrivateStatic<bool>(hasDirectMarker, plain));
-        Assert.IsFalse(InvokePrivateStatic<bool>(isRuntimeMarker, new object?[] { null }));
-        Assert.IsTrue(InvokePrivateStatic<bool>(isRuntimeMarker, record));
-        Assert.IsFalse(InvokePrivateStatic<bool>(isRuntimeMarker, module));
+        Assert.IsFalse(Util.IsECMAScriptHostType(null));
+        Assert.IsTrue(Util.IsECMAScriptHostType(record));
+        Assert.IsFalse(Util.IsECMAScriptHostType(module));
         Assert.IsFalse(InvokePrivateStatic<bool>(isModule, new object?[] { null }));
         Assert.IsTrue(InvokePrivateStatic<bool>(isModule, module));
         Assert.IsFalse(InvokePrivateStatic<bool>(isModule, plain));
