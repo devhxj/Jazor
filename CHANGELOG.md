@@ -12,8 +12,8 @@
 - Enum interpolation supports names, flags, decimal and fixed-width hex. Record constants are inlined, and record initializers accept runtime string and numeric keys. Checked `char` conversions detect overflow. by @codex
 - 解构与 `foreach` 支持实例及扩展 `Deconstruct`。源码 `Range` 索引器可用于读写和列表模式切片，并保留实参和访问器的求值顺序。by @codex
 - Deconstruction and `foreach` support instance and extension `Deconstruct`. Source `Range` indexers support reads, writes and list-pattern slices, preserving evaluation order. by @codex
-- 源码类支持抽象成员分派、具名基类构造实参和显式资源释放。模块和成员类可声明委托。泛型和接口类型检查支持静态可证明的匹配。by @codex
-- Source classes support abstract member dispatch, named base-constructor arguments and explicit disposal. Modules and member classes can declare delegates. Generic and interface type checks handle statically provable matches. by @codex
+- 源码类支持抽象成员分派、具名基类构造实参和显式资源释放。模块和成员类可声明委托，事件可订阅和移除直接映射的宿主方法。泛型和接口类型检查支持静态可证明的匹配。by @codex
+- Source classes support abstract member dispatch, named base-constructor arguments and explicit disposal. Modules and member classes can declare delegates. Events can add and remove directly mapped host methods. Generic and interface type checks handle statically provable matches. by @codex
 
 **问题修复 · Bug Fixes**
 

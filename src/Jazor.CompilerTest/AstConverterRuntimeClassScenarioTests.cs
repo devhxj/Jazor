@@ -4220,6 +4220,132 @@ public sealed class AstConverterRuntimeClassScenarioTests
     }
 
     [TestMethod]
+    public async Task ConvertModule_HostMethodGroupEvents_PreserveCallbackAndReceiverIdentity()
+    {
+        var fixture = CompileModule("""
+            using System;
+            using ECMAScript;
+
+            [ECMAScript]
+            public static class EventHost
+            {
+                [ECMAScriptName("tick")] public static extern void Tick(int value);
+                [ECMAScript("./sink.mjs"), ECMAScriptName("record")] public static extern void Record(int value);
+                [ECMAScript("./sink.mjs"), ECMAScriptName("record"), ECMAScriptInline("record(__arg1 + 10)")]
+                public static extern void Adapt(int value);
+            }
+            [ECMAScript]
+            public sealed class Listener
+            {
+                [ECMAScriptName("on-value")] public extern void Read(int value);
+            }
+            public static class TestModule
+            {
+                public sealed class Emitter
+                {
+                    public event Action<int>? Changed;
+                    public void Raise(int value) => Changed?.Invoke(value);
+                    public void AddStatic() { Changed += EventHost.Tick; Changed += EventHost.Record; }
+                    public void RemoveStatic() { Changed -= EventHost.Tick; Changed -= EventHost.Record; }
+                    public void AddImport() => Changed += EventHost.Record;
+                    public void RemoveSavedImport() { Action<int> saved = EventHost.Record; Changed -= saved; }
+                    public void Add(Func<Emitter> target, Func<Listener> receiver) => target().Changed += receiver().Read;
+                    public void Remove(Func<Emitter> target, Func<Listener> receiver) => target().Changed -= receiver().Read;
+                    public void AddAdapted() => Changed += _adapted;
+                    public void RemoveAdapted() => Changed -= _adapted;
+                    private Action<int> _adapted = value => EventHost.Adapt(value);
+                }
+            }
+            """, "host-event-method-groups",
+            MetadataReference.CreateFromFile(typeof(ECMAScript.ECMAScriptNameAttribute).Assembly.Location));
+        var module = await new AstConverter(fixture.Module, fixture.SemanticModel).Convert();
+        Assert.IsNotNull(module);
+        var script = module.ToKnRECMAScript();
+        Assert.AreEqual(script, (await new AstConverter(fixture.Module, fixture.SemanticModel).Convert())?.ToKnRECMAScript());
+        var root = RepositoryTemp.CreateDirectory("host-event-method-groups-");
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(root, "events.mjs"), script);
+            await File.WriteAllTextAsync(Path.Combine(root, "sink.mjs"),
+                """
+                export function record(value) {
+                    if (this !== undefined) throw new Error("named imports must be called without a receiver");
+                    globalThis.trace.push("import:" + value);
+                }
+                """);
+            var testPath = Path.Combine(root, "events.test.mjs");
+            await File.WriteAllTextAsync(testPath, """
+                import assert from "node:assert/strict";
+                import { Emitter } from "./events.mjs";
+                globalThis.__jazorTest("host event handlers preserve callback, receiver and evaluation order", () => {
+                    globalThis.trace = [];
+                    globalThis.EventHost = { tick(value) { assert.equal(this, EventHost); trace.push("static:" + value); } };
+                    class Listener {
+                        constructor(id) { this.id = id; }
+                        ["on-value"](value) { trace.push(this.id + ":" + value); }
+                    }
+                    const emitter = new Emitter();
+                    const a = new Listener("a"), b = new Listener("b");
+                    const order = [];
+                    const target = () => { order.push("event"); return emitter; };
+                    const receiver = value => () => { order.push(value.id); return value; };
+                    emitter.AddStatic();
+                    emitter.Add(target, receiver(a));
+                    emitter.Add(target, receiver(b));
+                    emitter.Add(target, receiver(a));
+                    emitter.AddAdapted();
+                    emitter.Raise(1);
+                    assert.deepEqual(trace.splice(0), ["static:1", "import:1", "a:1", "b:1", "a:1", "import:11"]);
+                    emitter.RemoveStatic();
+                    emitter.Remove(target, receiver(a));
+                    emitter.RemoveAdapted();
+                    emitter.Raise(2);
+                    assert.deepEqual(trace, ["a:2", "b:2"]);
+                    assert.deepEqual(order, ["event", "a", "event", "b", "event", "a", "event", "a"]);
+                    const imported = new Emitter();
+                    imported.AddImport();
+                    imported.RemoveSavedImport();
+                    imported.Raise(3);
+                    assert.deepEqual(trace, ["a:2", "b:2"]);
+                });
+                """);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await NodeModuleRunner.RunAsync(root, testPath, cancellationToken: timeout.Token);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    [DataRow("[ECMAScriptInline(\"transform(__arg1)\")] public static extern void Adapt(int value);", "Action<int>", "Host.Adapt")]
+    [DataRow("[ECMAScriptFixedBooleanArgument(0, true)] public extern void Adapt(int value);", "Action<int>", "host.Adapt")]
+    [DataRow("public extern void Adapt(params int[] values);", "Action<int[]>", "host.Adapt")]
+    public void ConvertRuntimeClass_HostMethodGroupEvents_RejectCallAdaptersAtTheMethodGroup(
+        string method, string handlerType, string methodGroup)
+    {
+        var fixture = CompileModule($$"""
+            using System;
+            using ECMAScript;
+            [ECMAScript] public sealed class Host { {{method}} }
+            public static class TestModule
+            {
+                public sealed class Emitter
+                {
+                    public event {{handlerType}}? Changed;
+                    public void Attach(Host host) => Changed += {{methodGroup}};
+                }
+            }
+            """, "host-event-call-adapter",
+            MetadataReference.CreateFromFile(typeof(ECMAScript.ECMAScriptNameAttribute).Assembly.Location));
+        var converter = new AstConverter(fixture.Module, fixture.SemanticModel);
+        var error = Assert.ThrowsExactly<OperationTransformationException>(() => converter.ConvertRuntimeClass(fixture.GetType("Emitter")));
+        Assert.Contains("Store a forwarding lambda", error.Message);
+        Assert.AreEqual(methodGroup, error.SourceLocation.SourceTree!.GetText().ToString(error.SourceLocation.SourceSpan));
+    }
+
+    [TestMethod]
     public void ConvertRuntimeClass_FieldLikeEvent_RejectsExternalMethodGroupsAndDelegateCombination()
     {
         var cases = new[]

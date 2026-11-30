@@ -1,10 +1,11 @@
 // File: SemanticWalker.cs.Event.cs
 // Purpose: Lowers supported event add/remove and invocation operations through EventLowering.
 // 事件语义走明确 runtime seam；没有映射的 CLR event 场景必须保持不支持而非猜测 JavaScript 行为。
+using Acornima;
 using Acornima.Ast;
+using ECMAScript.Contract;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Operations;
-using System.Collections.Generic;
 
 namespace Jazor.Compiler;
 
@@ -22,7 +23,12 @@ public sealed partial class SemanticWalker
     private readonly record struct EventHandlerBinding(
         Expression Callback,
         Expression Receiver,
-        bool CallbackUsesReceiver);
+        bool CallbackUsesReceiver,
+        bool Computed = false);
+
+    // apply() must give an unbound function the same this as a bare ESM call.
+    // void 0 also keeps direct method groups and saved delegates on the same removal key.
+    private static Expression UnboundEventReceiver => new NonUpdateUnaryExpression(Operator.Void, new NumericLiteral(0, "0"));
 
     public override Node? VisitEventReference(IEventReferenceOperation operation, SenseArgument argument)
     {
@@ -82,7 +88,7 @@ public sealed partial class SemanticWalker
                     new MemberExpression(
                         handlerTargets[0],
                         handler.Callback,
-                        computed: false,
+                        computed: handler.Computed,
                         optional: false),
                     handlerTargets[0]));
         }
@@ -113,7 +119,7 @@ public sealed partial class SemanticWalker
         {
             return new EventHandlerBinding(
                 Translate<Expression>(operation, argument),
-                Null,
+                UnboundEventReceiver,
                 CallbackUsesReceiver: false);
         }
 
@@ -123,7 +129,7 @@ public sealed partial class SemanticWalker
             // containing instance as the delegate target. Keep it as the invocation receiver so
             // snapshot apply() preserves the original this and -= can compare the same pair.
             var localReceiver = methodReference.Method.IsStatic || methodReference.Instance is null
-                ? Null
+                ? UnboundEventReceiver
                 : Translate<Expression>(methodReference.Instance, argument);
 
             return new EventHandlerBinding(
@@ -132,29 +138,22 @@ public sealed partial class SemanticWalker
                 CallbackUsesReceiver: false);
         }
 
-        if (methodReference.Method.IsStatic)
-        {
-            if (!IsModuleDeclaredEventHandlerMethod(methodReference.Method))
-            {
-                return HandleTransformationFailure<EventHandlerBinding>(
-                    operation,
-                    $"Static method-group handler '{methodReference.Method.OriginalDefinition.ToDisplayString(Jazor.Common.Format.NameFormat)}' is outside the compiler-owned event protocol. Assign it to a delegate local before subscribing, or use a source-declared module method.");
-            }
-
-            return new EventHandlerBinding(
-                Translate<Expression>(methodReference, argument),
-                Null,
-                CallbackUsesReceiver: false);
-        }
+        // Both += and -= need the original function AND its owner. A bound function
+        // or forwarding adapter created separately at each site cannot match on removal.
+        if (methodReference.Method.IsExtern && HasEcmascriptSupportMarker(methodReference.Method))
+            return BuildHostEventHandlerBinding(methodReference, argument);
 
         // Event handlers bind the receiver and callback separately, bypassing VisitMethodReference.
         RejectErasedRecordInstanceMethod(methodReference);
         if (!IsModuleDeclaredEventHandlerMethod(methodReference.Method))
         {
             return HandleTransformationFailure<EventHandlerBinding>(
-                operation,
-                $"Instance method-group handler '{methodReference.Method.OriginalDefinition.ToDisplayString(Jazor.Common.Format.NameFormat)}' is outside the compiler-owned event protocol. Assign it to a stable delegate local before subscribing.");
+                methodReference,
+                $"{(methodReference.Method.IsStatic ? "Static" : "Instance")} method-group handler '{methodReference.Method.OriginalDefinition.ToDisplayString(Jazor.Common.Format.NameFormat)}' is outside the compiler-owned event protocol. Store a forwarding lambda in one delegate and reuse it for subscription and removal.");
         }
+
+        if (methodReference.Method.IsStatic)
+            return new EventHandlerBinding(Translate<Expression>(methodReference, argument), UnboundEventReceiver, CallbackUsesReceiver: false);
 
         // A non-static IMethodReferenceOperation always has a bound receiver.
         var instance = methodReference.Instance!;
@@ -173,6 +172,31 @@ public sealed partial class SemanticWalker
             new Identifier(methodName),
             methodReceiver,
             CallbackUsesReceiver: true);
+    }
+
+    private EventHandlerBinding BuildHostEventHandlerBinding(IMethodReferenceOperation reference, SenseArgument argument)
+    {
+        var method = reference.Method;
+        var hasMapping = TryGetWhiteListValue(WhiteList.Members, method, out _, out var mapping);
+        if (TryGetEcmascriptInlineTemplate(method, out _) || ReadFixedArguments(method).Length != 0 ||
+            method.Parameters.Any(NeedsArgumentAdapter) || Util.HasOptionalRead(method) ||
+            method.Parameters.Any(PropertyPathSelector.IsPathParameter) || IsPartialRecordRead(method) ||
+            method.Parameters.Any(p => p.IsParams && !HasPreserveAttribute(p)) ||
+            GetBoundExtensionMethodReferenceReceiver(reference) is not null ||
+            TryGetWhiteListValue(_whiteListCompiles, method, out _, out _) ||
+            hasMapping && mapping.Op is not (Op.Alias or Op.Allowed))
+            return HandleTransformationFailure<EventHandlerBinding>(reference,
+                $"Host method '{method.Name}' requires a call adapter. Store a forwarding lambda in one delegate and reuse it for subscription and removal.");
+
+        var hostType = GetRuntimeMemberHostType(reference, method, reference.Instance?.Type);
+        RejectUnsupportedNativeMapSetEqualityBoundaryIfNeeded(reference, hostType, "event handler");
+        var name = hasMapping && mapping.Op == Op.Alias ? mapping.Value! : GetCurrentModuleDeclaredOrConfigName(method);
+        var callee = method.IsStatic
+            ? NormalizeRuntimeReceiverHostCallee(BuildStaticMethodReferenceCallee(reference, name, argument, hostType), method)
+            : BuildAliasedPropertyAccess(Translate<Expression>(reference.Instance!, argument), name, optional: false);
+        return callee is MemberExpression member
+            ? new EventHandlerBinding(member.Property, member.Object, CallbackUsesReceiver: true, Computed: member.Computed)
+            : new EventHandlerBinding(callee, UnboundEventReceiver, CallbackUsesReceiver: false);
     }
 
     private static IOperation UnwrapEventHandlerValue(IOperation operation)
