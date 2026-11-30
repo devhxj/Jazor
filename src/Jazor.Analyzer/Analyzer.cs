@@ -1442,11 +1442,18 @@ public partial class Analyzer : DiagnosticAnalyzer
 			return false;
 
 		var runtimeType = eventSymbol.ContainingType;
-		if (runtimeType.IsStatic && runtimeType.ContainingType is null)
-			return HasECMAScriptAttribute(runtimeType);
-		return runtimeType.ContainingType is INamedTypeSymbol moduleType &&
-			moduleType.ContainingType is null &&
-			HasECMAScriptAttribute(moduleType);
+		// The default module converter flattens nested runtime classes recursively.
+		// Deeper interfaces are outside that walk, but direct module interfaces provide event contracts.
+		while (runtimeType.ContainingType is { } parent)
+		{
+			if (runtimeType.TypeKind != TypeKind.Class && parent.ContainingType is not null ||
+				runtimeType.IsRecord)
+				return false;
+
+			runtimeType = parent;
+		}
+
+		return runtimeType.IsStatic && HasECMAScriptAttribute(runtimeType);
 	}
 
 	private static Location GetLocation(ImmutableArray<Location> locations)
