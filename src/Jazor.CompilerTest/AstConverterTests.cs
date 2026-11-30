@@ -807,7 +807,7 @@ Assert.AreEqual(
     }
 
     [TestMethod]
-    public async Task Convert_ClassWithStaticNestedClass_ThrowsNotSupportedException()
+    public async Task Convert_ClassWithStaticNestedClass_EmitsLocalClass()
     {
         var code = """
             public static class TestClass
@@ -822,9 +822,13 @@ Assert.AreEqual(
         var (classSymbol, semanticModel) = CompileAndGetSymbol(code);
         var converter = new AstConverter(classSymbol, semanticModel);
 
-        var exception = await Assert.ThrowsAsync<NotSupportedException>(converter.Convert);
+        var module = await converter.Convert();
 
-        Assert.AreEqual("Jazor module class does not support static member class NestedHelpers.", exception.Message);
+        Assert.IsNotNull(module);
+        var declaration = module.Body.OfType<ClassDeclaration>().Single();
+        Assert.AreEqual("NestedHelpers", declaration.Id!.Name);
+        Assert.IsEmpty(module.Body.OfType<ExportNamedDeclaration>());
+        StringAssert.Contains(module.ToKnRECMAScript(), "static Value = 1");
     }
 
     [TestMethod]
