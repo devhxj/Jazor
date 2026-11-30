@@ -187,6 +187,9 @@ public partial class SemanticWalker
 		if (operation.BranchKind == BranchKind.Continue)
 			return new ContinueStatement(GetBranchLabel(operation));
 
+		if (IsSwitchTransfer(operation))
+			return VisitSwitchTransfer(operation);
+
 		// Roslyn only models break, continue and goto through IBranchOperation. Goto remains an
 		// explicit product boundary because JavaScript has no equivalent structured target.
 		return HandleTransformationFailure<Node>(operation, "Goto statements are not supported in JavaScript.");

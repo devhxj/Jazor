@@ -1,0 +1,146 @@
+using System.Runtime.Loader;
+using Jazor.Compiler;
+using Jazor.ComplierTest;
+using Jazor.NodeHost;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+
+namespace Jazor.CompilerTest;
+
+[TestClass]
+public sealed class AstConverterSwitchTransferTests
+{
+    [TestMethod]
+    public async Task Convert_ConstantSwitchTransfers_MatchClrSelectionCleanupAndScope()
+    {
+        var compilation = Compile("""
+            public static int Run(int input)
+            {
+                int trace = 0;
+                int Read() { trace = trace * 10 + 1; return input; }
+                switch (Read())
+                {
+                    default:
+                        trace = trace * 10 + 8;
+                        goto case 5;
+                    case 0:
+                    {
+                        int step = 2;
+                        trace = trace * 10 + step;
+                        try { goto case 2; }
+                        finally { trace = trace * 10 + 3; }
+                    }
+                    case 1:
+                    case 2:
+                    {
+                        int step = 4;
+                        trace = trace * 10 + step;
+                        while (true)
+                        {
+                            if (input == 0)
+                                goto default;
+                            break;
+                        }
+                        goto case 5;
+                    }
+                    case 5:
+                        trace = trace * 10 + 9;
+                        break;
+                }
+                switch (input)
+                {
+                    case 0: return trace;
+                    default: return trace * 10;
+                }
+            }
+
+            public static int RunUnmatched(int input)
+            {
+                int trace = 1;
+                switch (input)
+                {
+                    case 10: goto case 20;
+                    case 20: trace = 2; break;
+                }
+                return trace;
+            }
+            """);
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.IsTrue(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        image.Position = 0;
+        var context = new AssemblyLoadContext("switch-transfer", isCollectible: true);
+        try
+        {
+            var type = context.LoadFromStream(image).GetType("Fixture")!;
+            var inputs = new[] { 0, 1, 2, 5, 10, 20, 42 };
+            var assertions = new List<string>();
+            foreach (var methodName in new[] { "Run", "RunUnmatched" })
+            {
+                var method = type.GetMethod(methodName)!;
+                foreach (var input in inputs)
+                {
+                    var expected = (int)method.Invoke(null, [input])!;
+                    assertions.Add(FormattableString.Invariant($"assert.equal({methodName}({input}), {expected});"));
+                }
+            }
+
+            var script = (await Convert(compilation))!.ToKnRECMAScript();
+            Assert.AreEqual(script, (await Convert(compilation))!.ToKnRECMAScript());
+            var root = Path.Combine(RepositoryTemp.Root, "switch-transfer-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                await File.WriteAllTextAsync(Path.Combine(root, "app.mjs"), script);
+                var testPath = Path.Combine(root, "test.mjs");
+                await File.WriteAllTextAsync(testPath, """
+                    import { Run, RunUnmatched } from './app.mjs';
+                    import assert from 'node:assert/strict';
+                    globalThis.__jazorTest('CLR switch transfers', () => {
+                    """ + Environment.NewLine + string.Join(Environment.NewLine, assertions) + Environment.NewLine + "});");
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                await NodeModuleRunner.RunAsync(root, testPath, cancellationToken: timeout.Token);
+            }
+            finally
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+        finally
+        {
+            context.Unload();
+        }
+    }
+
+    [TestMethod]
+    [DataRow("switch (input) { case int n when n == 0: goto default; default: break; }",
+        "constant-only switch", DisplayName = "Pattern section")]
+    [DataRow("while (input-- > 0) { switch (input) { case 0: goto default; default: continue; } }",
+        "switch-local control flow", DisplayName = "Continue to enclosing loop")]
+    [DataRow("switch (input) { case 0: int x = 1; goto default; default: x = 2; return x; }",
+        "local variables scoped to one section", DisplayName = "Local storage referenced across sections")]
+    public async Task Convert_UnsupportedSwitchTransfer_ReportsTheAuthoredGoto(string body, string message)
+    {
+        var compilation = Compile($"public static int Run(int input) {{ {body} return 0; }}");
+        var failure = await Assert.ThrowsExactlyAsync<OperationTransformationException>(() => Convert(compilation));
+        Assert.Contains(message, failure.Message);
+        var location = failure.SourceLocation;
+        Assert.AreEqual("switch-transfer.cs", location.SourceTree!.FilePath);
+        Assert.AreEqual("goto default;", location.SourceTree.GetText().ToString(location.SourceSpan));
+    }
+
+    private static CSharpCompilation Compile(string body)
+    {
+        var tree = CSharpSyntaxTree.ParseText($"public static class Fixture {{ {body} }}",
+            TestMetadataReferences.PreviewParseOptions, "switch-transfer.cs");
+        var compilation = CSharpCompilation.Create("SwitchTransfer", [tree], TestMetadataReferences.Net11,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var errors = compilation.GetDiagnostics().Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ToArray();
+        Assert.IsEmpty(errors, string.Join(Environment.NewLine, errors.Select(error => error.ToString())));
+        return compilation;
+    }
+
+    private static Task<Acornima.Ast.Module?> Convert(CSharpCompilation compilation)
+        => new AstConverter(compilation.GetTypeByMetadataName("Fixture")!,
+            compilation.GetSemanticModel(compilation.SyntaxTrees.Single())).Convert();
+}

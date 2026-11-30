@@ -1,10 +1,14 @@
 // File: SemanticWalker.cs.Switch.cs
 // Purpose: Lowers switch statements and switch expressions into JavaScript branching AST.
 // 负责 discriminant 单次求值、arm/case 顺序和表达式位置的 IIFE/temporary 协议。
+using Acornima;
 using Acornima.Ast;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Operations;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 
 namespace Jazor.Compiler;
@@ -18,6 +22,11 @@ namespace Jazor.Compiler;
 /// </remarks>
 public partial class SemanticWalker
 {
+	private sealed record SwitchDispatch(
+		ISwitchOperation Operation, Identifier State, Identifier Loop, Dictionary<ILabelSymbol, int> Targets);
+
+	private SwitchDispatch? _switchDispatch;
+
 	/// <summary>
 	/// 处理 switch 语句操作
 	/// C# 示例：
@@ -45,6 +54,15 @@ public partial class SemanticWalker
 		var hasPatternCase = operation.Cases
 			.Any(x=>x.Clauses.Any(y=>y.CaseKind == CaseKind.Pattern));
 
+		var firstTransfer = operation.Descendants().OfType<IBranchOperation>()
+			.FirstOrDefault(branch => IsSwitchTransfer(branch) && ReferenceEquals(FindEnclosingSwitch(branch), operation));
+		if (firstTransfer is not null)
+		{
+			if (hasPatternCase)
+				return RejectSwitchTransfer(firstTransfer);
+			return BuildSwitchDispatch(operation, argument, firstTransfer);
+		}
+
 		// 模式匹配根据控制流选择结构化 switch 或简单 IIFE。
 		if (hasPatternCase)
 		{
@@ -60,6 +78,122 @@ public partial class SemanticWalker
 		// 否则转换为传统的 switch 语句
 		return VisitSwitchTraditional(operation, argument);
 	}
+
+	private static bool IsSwitchTransfer(IBranchOperation branch)
+		=> branch.Syntax.IsKind(SyntaxKind.GotoCaseStatement) || branch.Syntax.IsKind(SyntaxKind.GotoDefaultStatement);
+
+	private static ISwitchOperation? FindEnclosingSwitch(IBranchOperation branch)
+	{
+		for (var parent = branch.Parent; parent is not null; parent = parent.Parent)
+		{
+			if (parent is ISwitchOperation @switch)
+				return @switch;
+			if (parent is IAnonymousFunctionOperation or ILocalFunctionOperation)
+				break;
+		}
+		return null;
+	}
+
+	private Node BuildSwitchDispatch(ISwitchOperation operation, SenseArgument argument, IBranchOperation firstTransfer)
+	{
+		// The generated loop must never capture an authored continue, and a fresh case block
+		// cannot model storage carried from another section. Reject these shapes at the goto.
+		var localSections = new Dictionary<ILocalSymbol, ISwitchCaseOperation>(SymbolEqualityComparer.Default);
+		foreach (var section in operation.Cases)
+		{
+			foreach (var variable in section.Descendants().OfType<IVariableDeclaratorOperation>())
+				localSections[variable.Symbol] = section;
+			foreach (var local in section.Descendants().OfType<ILocalReferenceOperation>())
+				if (local.IsDeclaration)
+					localSections[local.Local] = section;
+		}
+
+		foreach (var section in operation.Cases)
+		{
+			if (OperationTree.ContainsOperation(section, child =>
+				child is IBranchOperation { BranchKind: BranchKind.Continue } branch && ContinuesOutsideSwitch(branch, operation)) ||
+				section.Descendants().OfType<ILocalReferenceOperation>().Any(local =>
+					localSections.TryGetValue(local.Local, out var owner) && owner != section))
+				return HandleTransformationFailure<Node>(firstTransfer,
+					"Goto case/default requires switch-local control flow and local variables scoped to one section.");
+		}
+
+		var context = EnsureScopeContext(operation, argument).EnterScope(operation, ScopeSite.NestedBlock());
+		var state = new Identifier(AllocateUniqueName(operation.Value, context, LoweringSite.SwitchDispatch("state")));
+		var loop = new Identifier(AllocateUniqueName(operation.Value, context, LoweringSite.SwitchDispatch("loop")));
+		var discriminant = Translate<Expression>(operation.Value, context);
+		var targets = new Dictionary<ILabelSymbol, int>(SymbolEqualityComparer.Default);
+		var selection = new List<SwitchCase>();
+		var sections = new List<SwitchCase>();
+		for (var index = 0; index < operation.Cases.Length; index++)
+		{
+			var section = operation.Cases[index];
+			foreach (var clause in section.Clauses)
+			{
+				if (clause.Label is { } label)
+					targets.Add(label, index);
+				var test = clause.CaseKind == CaseKind.Default ? null : Translate<Expression>(clause, context);
+				var select = new NonSpecialExpressionStatement(new AssignmentExpression(Operator.Assignment, state, SwitchSectionNumber(index)));
+				selection.Add(WithOrigin(new SwitchCase(test, NodeList.From<Statement>(select, new BreakStatement(null))), clause));
+			}
+		}
+
+		var previous = _switchDispatch;
+		_switchDispatch = new SwitchDispatch(operation, state, loop, targets);
+		try
+		{
+			for (var index = 0; index < operation.Cases.Length; index++)
+			{
+				var section = operation.Cases[index];
+				var sectionContext = context.EnterScope(section, ScopeSite.SwitchCaseBody());
+				var body = MaterializeScopedStatements(sectionContext, TranslateOperationsToStatements(section.Body, sectionContext));
+				var block = WithOrigin(new NestedBlockStatement(NodeList.From(body)), section);
+				sections.Add(new SwitchCase(SwitchSectionNumber(index), NodeList.From<Statement>(block)));
+			}
+		}
+		finally
+		{
+			_switchDispatch = previous;
+		}
+
+		// Select once, then dispatch by the Roslyn-bound section, even across JS finally.
+		// An authored switch break exits the inner switch and reaches the synthetic loop break.
+		var dispatch = new SwitchStatement(state, NodeList.From(sections));
+		var reenter = new LabeledStatement(loop, new WhileStatement(new BooleanLiteral(true, "true"),
+			new NestedBlockStatement(NodeList.From<Statement>(dispatch, new BreakStatement(null)))));
+		var declaration = new VariableDeclaration(VariableDeclarationKind.Let,
+			NodeList.From(new VariableDeclarator(state, null)));
+		var selectSection = new SwitchStatement(discriminant, NodeList.From(selection));
+		return new NestedBlockStatement(NodeList.From(MaterializeScopedStatements(context,
+			new Statement[] { declaration, selectSection, reenter })));
+	}
+
+	private static bool ContinuesOutsideSwitch(IBranchOperation branch, ISwitchOperation operation)
+	{
+		for (var parent = branch.Parent; parent is not null && parent != operation; parent = parent.Parent)
+			if (parent is ILoopOperation loop && SymbolEqualityComparer.Default.Equals(loop.ContinueLabel, branch.Target))
+				return false;
+		return branch.Syntax is not ContinueStatementSyntax { Name: not null };
+	}
+
+	private static NumericLiteral SwitchSectionNumber(int index)
+		=> new(index, index.ToString(CultureInfo.InvariantCulture));
+
+	private Node VisitSwitchTransfer(IBranchOperation branch)
+	{
+		if (_switchDispatch is not { } dispatch ||
+			!ReferenceEquals(dispatch.Operation, FindEnclosingSwitch(branch)) ||
+			!dispatch.Targets.TryGetValue(branch.Target, out var index))
+			return RejectSwitchTransfer(branch);
+
+		var select = new NonSpecialExpressionStatement(
+			new AssignmentExpression(Operator.Assignment, dispatch.State, SwitchSectionNumber(index)));
+		return new NestedBlockStatement(NodeList.From<Statement>(select, new ContinueStatement(dispatch.Loop)));
+	}
+
+	private Node RejectSwitchTransfer(IBranchOperation branch)
+		=> HandleTransformationFailure<Node>(branch,
+			"Goto statements are not supported in this switch. Goto case/default requires a constant-only switch.");
 
 	/// <summary>
 	/// 处理传统的 switch 语句（常量 case）

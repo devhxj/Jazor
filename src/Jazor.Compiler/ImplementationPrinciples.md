@@ -202,6 +202,8 @@
 
 普通 `goto label` 在跳转语句处报告不支持，包括前跳、回跳、离开嵌套块或经过 `finally` 的跳转。任意标签跳转需要先有能够保留作用域、确定赋值和清理顺序的控制流 lowering。
 
+`goto case` / `goto default` 支持常量 switch 内的跳转。首次进入时只求值一次 switch 输入，后续根据 Roslyn 绑定的目标节继续执行，保留嵌套块和 `finally` 的清理顺序。模式 switch、跨节局部变量以及需要跨出 switch 的无标签 `continue` 在原 goto 处报告不支持。
+
 当前不实现 C# 动态绑定器、表达式树对象模型、固定内存/指针、持久 ref 位置、共享位置 ref/out、多播委托、每个闭合泛型的静态存储、接口默认体/静态抽象分派、可变 record struct 隐式复制、可执行 record 构造器以及自定义枚举器/awaiter 协议。这些形式必须带源码位置明确失败。安全的现有 ref/out、JS iterable/Promise 宿主协议继续使用原有 lowering。
 
 普通源码 `struct` 声明需要同时定义零初始化、嵌套字段与数组元素存储、赋值/传参/返回复制和对原位置的成员写入，当前在声明处报告诊断。`ref struct` 还需要 byref 字段及方法边界的存储位置协议，继续保留 Roslyn 的逃逸检查并在声明处报告该边界。已从宿主或现有 CLR 映射取得语义的值类型仍按相应协议处理。
