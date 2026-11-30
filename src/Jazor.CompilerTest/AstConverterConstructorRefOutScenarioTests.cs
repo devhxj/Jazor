@@ -652,6 +652,108 @@ public sealed class AstConverterConstructorRefOutScenarioTests
         }
     }
 
+    [TestMethod]
+    public async Task ConvertModule_ConstructorReferenceAddress_FailsBeforeLaterArgumentsAndBody()
+    {
+        var fixture = CompileModule(
+            """
+            using System;
+
+            public static class TestModule
+            {
+                private static int trace;
+                private static int Next(int digit)
+                {
+                    trace = trace * 10 + digit;
+                    return digit;
+                }
+
+                public static int Run(int mode)
+                {
+                    trace = 0;
+                    Holder? holder = null;
+                    int[]? values = mode == 1 ? null : new int[1];
+                    try
+                    {
+                        if (mode == 0)
+                            _ = new Probe(out holder!.Value, Next(2));
+                        else
+                            _ = new Probe(out values![Next(1)], Next(2));
+                    }
+                    catch (Exception)
+                    {
+                        trace = trace * 10 + 4;
+                    }
+
+                    return trace;
+                }
+
+                public static int Readonly(int value)
+                {
+                    trace = 0;
+                    var holder = new Holder(value);
+                    var probe = new Probe(in holder.ReadonlyValue, holder.Property, true);
+                    return trace * 100 + probe.Value;
+                }
+
+                public sealed class Holder
+                {
+                    public Holder() { }
+                    public Holder(int value) { ReadonlyValue = value; }
+                    public int Value;
+                    public readonly int ReadonlyValue;
+                    public int Property => Next(5);
+                }
+
+                public sealed class Probe
+                {
+                    public int Value;
+                    public Probe() { }
+                    public Probe(out int value, int later)
+                    {
+                        Next(3);
+                        value = later;
+                    }
+                    public Probe(in int value, in int property, bool marker)
+                    {
+                        Next(6);
+                        Value = value + property;
+                    }
+                }
+            }
+            """,
+            "ast-converter.constructor-reference-address");
+        var module = await new AstConverter(fixture.Module, fixture.SemanticModel).Convert();
+        Assert.IsNotNull(module);
+
+        var root = Path.Combine(RepositoryTemp.Root, "jazor-constructor-address-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(root, "module.mjs"), module.ToKnRECMAScript());
+            var testPath = Path.Combine(root, "constructor-address.test.mjs");
+            await File.WriteAllTextAsync(
+                testPath,
+                """
+                import { Run, Readonly } from "./module.mjs";
+
+                globalThis.__jazorTest("constructor reference addresses validate before later arguments", () => {
+                  const actual = [Run(0), Run(1), Run(2), Readonly(2)];
+                  const expected = [4, 14, 14, 5607];
+                  if (String(actual) !== String(expected))
+                    throw new Error(`expected ${expected}, got ${actual}`);
+                });
+                """);
+
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await NodeModuleRunner.RunAsync(root, testPath, cancellationToken: timeout.Token);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     private static ConstructorFixture CompileModule(string source, string scenarioId)
     {
         var sourceTree = CSharpSyntaxTree.ParseText(

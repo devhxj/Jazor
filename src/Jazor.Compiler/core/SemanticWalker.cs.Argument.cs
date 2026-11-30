@@ -86,13 +86,13 @@ public partial class SemanticWalker
                     RejectImportedFieldWrite(field, context);
                 var fieldLocation = Translate<Expression>(field, context);
                 return fieldLocation is MemberExpression fieldMember
-                    ? CaptureConstructorMemberReference(fieldMember, writable)
+                    ? CaptureConstructorMemberReference(fieldMember, writable, checkArrayBounds: false)
                     : CreateConstructorReference(fieldLocation, writable);
             case IArrayElementReferenceOperation element:
                 var initializations = new List<Expression>();
                 var arrayLocation = BuildArrayElementMutationTarget(
                     element, context, initializations, cacheForRepeatedReadWrite: true);
-                var reference = CaptureConstructorMemberReference((MemberExpression)arrayLocation, writable);
+                var reference = CaptureConstructorMemberReference((MemberExpression)arrayLocation, writable, checkArrayBounds: true);
                 if (initializations.Count == 0)
                     return reference;
                 initializations.Add(reference);
@@ -103,7 +103,7 @@ public partial class SemanticWalker
             "This constructor reference argument requires a supported live location. Pass a local, parameter, field or array element.");
     }
 
-    private static Expression CaptureConstructorMemberReference(MemberExpression member, bool writable)
+    private static Expression CaptureConstructorMemberReference(MemberExpression member, bool writable, bool checkArrayBounds)
     {
         var receiver = new Identifier("$receiver");
         var key = new Identifier("$key");
@@ -115,10 +115,32 @@ public partial class SemanticWalker
         var arguments = member.Computed
             ? NodeList.From<Expression>((Expression)member.Object, (Expression)member.Property)
             : NodeList.From<Expression>((Expression)member.Object);
-        // The IIFE captures each evaluated receiver and key before subsequent arguments.
-        // Array lowering can reuse its scratch variables after this cell has been created.
+        // A managed reference validates its address during argument evaluation, before
+        // later arguments and even when the constructor never reads or writes this location.
+        var statements = new List<Statement>
+        {
+            new IfStatement(
+                new NonLogicalBinaryExpression(Operator.Equality, receiver, new NullLiteral("null")),
+                new ThrowStatement(new NewExpression(new Identifier("TypeError"),
+                    NodeList.From<Expression>(CreateStringLiteral("Cannot take a reference through a null receiver.")))),
+                null)
+        };
+        if (checkArrayBounds)
+        {
+            var length = new MemberExpression(receiver, new Identifier("length"), computed: false, optional: false);
+            statements.Add(new IfStatement(
+                new LogicalExpression(Operator.LogicalOr,
+                    new NonLogicalBinaryExpression(Operator.LessThan, key, new NumericLiteral(0, "0")),
+                    new NonLogicalBinaryExpression(Operator.GreaterThanOrEqual, key, length)),
+                new ThrowStatement(new NewExpression(new Identifier("RangeError"),
+                    NodeList.From<Expression>(CreateStringLiteral("Array index is outside the bounds of the array.")))),
+                null));
+        }
+
+        statements.Add(new ReturnStatement(CreateConstructorReference(access, writable)));
         return new CallExpression(
-            new ArrowFunctionExpression(parameters, CreateConstructorReference(access, writable), expression: true, async: false),
+            new ArrowFunctionExpression(parameters, new FunctionBody(NodeList.From(statements), strict: true),
+                expression: false, async: false),
             arguments, optional: false);
     }
 
