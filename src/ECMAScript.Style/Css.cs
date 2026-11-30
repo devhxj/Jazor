@@ -463,7 +463,9 @@ public static partial class css
             stateB = Math.Imul(stateB, 33) ^ codeUnit;
         }
 
-        return NumberValue(stateA >>> 0).ToString(36) + "-" + NumberValue(stateB >>> 0).ToString(36);
+        // Imul carries signed bits between rounds. Format each final hash as UInt32.
+        return NumberValue(unchecked((uint)stateA)).ToString(36) + "-" +
+            NumberValue(unchecked((uint)stateB)).ToString(36);
     }
 
     private static void ValidateDeclarationName(string name)
