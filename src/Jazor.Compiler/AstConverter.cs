@@ -589,7 +589,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             if (symbol.IsImplicitlyDeclared)
                 return;
 
-            throw new NotSupportedException($"Jazor module class does not support static constructor {symbol.Name}.");
+            throw RejectStaticConstructor(symbol, "module");
         }
 
         if (Util.IsBodylessInitAccessor(symbol))
@@ -841,7 +841,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             ? GetMemberFieldDefaultValue(symbol)
             : GetMemberFieldInitializer(symbol);
 
-        Expression identifier = ShouldBePrivate(symbol.DeclaredAccessibility)
+        Expression identifier = ShouldBePrivate(symbol.DeclaredAccessibility) && !Util.RequiresProtectedFieldStorage(symbol)
             ? CreatePrivateStorageKey(symbol, name)
             : new Identifier(name);
         return new PropertyDefinition(
@@ -1656,7 +1656,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                     break;
                 case IMethodSymbol ctor when ctor.MethodKind == MethodKind.SharedConstructor:
                     if (!ctor.IsImplicitlyDeclared)
-                        throw new NotSupportedException($"Jazor member class does not support static constructor {ctor.Name}.");
+                        throw RejectStaticConstructor(ctor, "member");
                     break;
                 case IMethodSymbol accessor when accessor.AssociatedSymbol is IEventSymbol:
                     break;
@@ -1840,7 +1840,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                     continue;
 
                 var name = GetMemberFieldDeclaredName(field);
-                if (ShouldBePrivate(field.DeclaredAccessibility))
+                if (ShouldBePrivate(field.DeclaredAccessibility) && !Util.RequiresProtectedFieldStorage(field))
                     name = GetRuntimeClassPrivateStorageName(field, name);
 
                 AddRuntimeClassJavaScriptName(
@@ -2232,7 +2232,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         var fieldName = GetMemberFieldDeclaredName(field);
         return new MemberExpression(
             new ThisExpression(),
-            ShouldBePrivate(field.DeclaredAccessibility)
+            ShouldBePrivate(field.DeclaredAccessibility) && !Util.RequiresProtectedFieldStorage(field)
                 ? CreatePrivateStorageKey(field, fieldName)
                 : new Identifier(fieldName),
             computed: false,
@@ -2306,7 +2306,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         if (symbol.AssociatedSymbol is IPropertySymbol && symbol.IsImplicitlyDeclared)
             return Format.HashName(symbol.AssociatedSymbol!.OriginalDefinition.ToDisplayString(Format.NameFormat));
 
-        return Util.GetConfigOrSymbolName(symbol);
+        return Util.GetRuntimeClassFieldName(symbol);
     }
 
     private IFieldSymbol? GetMemberBackingFieldSymbol(IPropertySymbol property)
@@ -2371,30 +2371,34 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         yield return CreateNamedExport(localName, exportName);
     }
 
+    private static SymbolTransformationException RejectStaticConstructor(IMethodSymbol constructor, string classKind)
+        => new(constructor.Kind, $"Jazor {classKind} class does not support static constructor {constructor.Name}.",
+            constructor.Locations.FirstOrDefault() ?? Location.None);
+
     private INamedTypeSymbol? GetSupportedMemberBaseType(INamedTypeSymbol symbol)
-    {
-        if (symbol.BaseType is not INamedTypeSymbol baseType ||
-            baseType.SpecialType == SpecialType.System_Object)
-            return null;
-
-        if (!ModuleDeclaredNames.ContainsKey(baseType.OriginalDefinition))
-            throw new NotSupportedException($"Jazor member class does not support inheritance {symbol.Name} : {baseType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}.");
-
-        return baseType;
-    }
+        => GetSupportedBaseType(symbol, "member");
 
     private INamedTypeSymbol? GetSupportedRuntimeClassBaseType(INamedTypeSymbol symbol)
+        => GetSupportedBaseType(symbol, "runtime");
+
+    private INamedTypeSymbol? GetSupportedBaseType(INamedTypeSymbol symbol, string classKind)
     {
         if (symbol.BaseType is not INamedTypeSymbol baseType ||
             baseType.SpecialType == SpecialType.System_Object)
-        {
             return null;
-        }
 
         if (ModuleDeclaredNames.ContainsKey(baseType.OriginalDefinition))
             return baseType;
 
-        throw new NotSupportedException($"Jazor runtime class does not support inheritance {symbol.Name} : {baseType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}.");
+        var authoredBase = symbol.DeclaringSyntaxReferences
+            .Select(reference => reference.GetSyntax())
+            .OfType<TypeDeclarationSyntax>()
+            .SelectMany(declaration => declaration.BaseList?.Types ?? default)
+            .FirstOrDefault(declaration => SymbolEqualityComparer.Default.Equals(
+                GetSemanticModel(declaration).GetTypeInfo(declaration.Type).Type, baseType));
+        throw new SymbolTransformationException(symbol.Kind,
+            $"Jazor {classKind} class does not support inheritance {symbol.Name} : {baseType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}.",
+            authoredBase?.Type.GetLocation() ?? symbol.Locations.FirstOrDefault() ?? Location.None);
     }
 
     private MethodDefinition CreateImplicitBaseConstructor(INamedTypeSymbol derivedType, CancellationToken cancellationToken)

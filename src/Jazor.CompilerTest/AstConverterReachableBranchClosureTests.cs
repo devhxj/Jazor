@@ -644,11 +644,12 @@ public sealed class AstConverterReachableBranchClosureTests
             """);
         var converter = new AstConverter(fixture.Module, fixture.SemanticModel);
 
-        var exception = Assert.ThrowsExactly<NotSupportedException>(() =>
+        var exception = Assert.ThrowsExactly<SymbolTransformationException>(() =>
             converter.ConvertRuntimeClass(fixture.GetType("ExternalDerived")));
 
         StringAssert.Contains(exception.Message, "does not support inheritance", StringComparison.Ordinal);
         StringAssert.Contains(exception.Message, "List<int>", StringComparison.Ordinal);
+        Assert.AreEqual("List<int>", exception.SourceLocation.SourceTree!.GetText().ToString(exception.SourceLocation.SourceSpan));
     }
 
     [TestMethod]
@@ -1055,10 +1056,11 @@ public sealed class AstConverterReachableBranchClosureTests
             }
             """);
 
-        var exception = await Assert.ThrowsExactlyAsync<NotSupportedException>(async () =>
+        var exception = await Assert.ThrowsExactlyAsync<SymbolTransformationException>(async () =>
             await new AstConverter(fixture.Module, fixture.SemanticModel).Convert());
 
         StringAssert.Contains(exception.Message, "static constructor", StringComparison.Ordinal);
+        Assert.AreEqual("ReleaseSession", exception.SourceLocation.SourceTree!.GetText().ToString(exception.SourceLocation.SourceSpan));
     }
 
     [TestMethod]

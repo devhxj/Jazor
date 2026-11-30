@@ -900,7 +900,7 @@ Assert.AreEqual(
     }
 
     [TestMethod]
-    public async Task Convert_ClassWithNestedClassStaticConstructor_ThrowsNotSupportedException()
+    public async Task Convert_ClassWithNestedClassStaticConstructor_ReportsAuthoredLocation()
     {
         var code = """
             public static class TestClass
@@ -917,9 +917,10 @@ Assert.AreEqual(
         var (classSymbol, semanticModel) = CompileAndGetSymbol(code);
         var converter = new AstConverter(classSymbol, semanticModel);
 
-        var exception = await Assert.ThrowsAsync<NotSupportedException>(converter.Convert);
+        var exception = await Assert.ThrowsAsync<SymbolTransformationException>(converter.Convert);
 
         Assert.AreEqual("Jazor member class does not support static constructor .cctor.", exception.Message);
+        Assert.AreEqual("NestedClass", exception.SourceLocation.SourceTree!.GetText().ToString(exception.SourceLocation.SourceSpan));
     }
 
     [TestMethod]
@@ -1811,7 +1812,7 @@ export class NestedClass extends BaseClass {
     }
 
     [TestMethod]
-    public async Task Convert_ClassWithNestedClassBaseFieldAccess_ThrowsOperationTransformationException()
+    public async Task Convert_ClassWithNestedClassBaseFieldAccess_UsesInstanceStorage()
     {
         var code = """
             public static class TestClass
@@ -1834,13 +1835,13 @@ export class NestedClass extends BaseClass {
         var (classSymbol, semanticModel) = CompileAndGetSymbol(code);
         var converter = new AstConverter(classSymbol, semanticModel);
 
-        var exception = await Assert.ThrowsAsync<OperationTransformationException>(converter.Convert);
-
-        Assert.AreEqual("Base field access 'Value' is not supported because member-class fields lower to instance-owned state rather than prototype members. Use a property or method seam instead.", exception.Message);
+        var module = await converter.Convert();
+        Assert.IsNotNull(module);
+        StringAssert.Contains(module.ToKnRECMAScript(), "return this.Value");
     }
 
     [TestMethod]
-    public async Task Convert_ClassWithExternalBaseType_ThrowsNotSupportedException()
+    public async Task Convert_ClassWithExternalBaseType_ReportsAuthoredLocation()
     {
         var code = """
             [ECMAScript.ECMAScript]
@@ -1859,9 +1860,10 @@ export class NestedClass extends BaseClass {
         var (classSymbol, semanticModel) = CompileAndGetSymbol(code, "TestClass");
         var converter = new AstConverter(classSymbol, semanticModel);
 
-        var exception = await Assert.ThrowsAsync<NotSupportedException>(converter.Convert);
+        var exception = await Assert.ThrowsAsync<SymbolTransformationException>(converter.Convert);
 
         Assert.AreEqual("Jazor member class does not support inheritance NestedClass : ExternalBase.", exception.Message);
+        Assert.AreEqual("ExternalBase", exception.SourceLocation.SourceTree!.GetText().ToString(exception.SourceLocation.SourceSpan));
     }
 
     [TestMethod]
@@ -3224,7 +3226,7 @@ export function Method_04bbed0f7a07bb40(a, b) {
     }
 
     [TestMethod]
-    public async Task Convert_ClassWithStaticConstructor_ThrowsNotSupportedException()
+    public async Task Convert_ClassWithStaticConstructor_ReportsAuthoredLocation()
     {
         // Arrange
         var code = """
@@ -3242,9 +3244,9 @@ export function Method_04bbed0f7a07bb40(a, b) {
         var converter = new AstConverter(classSymbol, semanticModel);
 
         // Assert
-        var exception = await Assert.ThrowsAsync<NotSupportedException>(converter.Convert);
+        var exception = await Assert.ThrowsAsync<SymbolTransformationException>(converter.Convert);
         Assert.AreEqual("Jazor module class does not support static constructor .cctor.", exception.Message);
-
+        Assert.AreEqual("TestClass", exception.SourceLocation.SourceTree!.GetText().ToString(exception.SourceLocation.SourceSpan));
     }
 
     #endregion

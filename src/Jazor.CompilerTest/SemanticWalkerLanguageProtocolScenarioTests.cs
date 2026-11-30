@@ -1228,6 +1228,7 @@ public sealed class SemanticWalkerLanguageProtocolScenarioTests
             """));
 
         StringAssert.Contains(exception.Message, "Base field access", StringComparison.Ordinal);
+        Assert.AreEqual("base.Revision", exception.SourceLocation.SourceTree!.GetText().ToString(exception.SourceLocation.SourceSpan));
     }
 
     [TestMethod]

@@ -60,7 +60,7 @@ public sealed class OrdinaryLibraryImportTests
             namespace Ordinary;
             public static class Entry { public static int Value; static Entry() { Value = 3; } public static int Read() => Value; }
             """);
-        await Assert.ThrowsAsync<NotSupportedException>(() => fixture.Compile("public static int Run() => Ordinary.Entry.Read();"));
+        await Assert.ThrowsAsync<SymbolTransformationException>(() => fixture.Compile("public static int Run() => Ordinary.Entry.Read();"));
     }
 
     [TestMethod]

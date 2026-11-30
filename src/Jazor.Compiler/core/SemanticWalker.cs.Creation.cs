@@ -1319,7 +1319,7 @@ public partial class SemanticWalker
 		if (!IsStructuralMember(symbol))
 			RejectUnsupportedRuntimeFallback(operation, validationSymbol, usage, hostType);
 
-		return GetCurrentModuleDeclaredOrConfigName(symbol);
+		return symbol is IFieldSymbol field ? GetRuntimeFieldName(field) : GetCurrentModuleDeclaredOrConfigName(symbol);
 	}
 
 	private string ResolveInitializerAccessMemberName(IOperation operation, ISymbol symbol, string usage, ITypeSymbol hostType)

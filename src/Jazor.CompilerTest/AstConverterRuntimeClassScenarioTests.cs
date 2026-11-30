@@ -13,6 +13,73 @@ namespace Jazor.CompilerTest;
 public sealed class AstConverterRuntimeClassScenarioTests
 {
     [TestMethod]
+    public async Task ConvertModule_BaseFields_KeepHiddenSlotsSeparateAcrossUpdatesAndRefCalls()
+    {
+        var fixture = CompileModule(
+            """
+            public static class TestModule
+            {
+                public class Parent
+                {
+                    public int Value = 1;
+                    protected int Revision = 2;
+                    private int Secret = 3;
+                    public int Read() => Value * 100 + Revision * 10 + Secret;
+                }
+                public class Child : Parent
+                {
+                    public new int Value = 9;
+                    public int Change()
+                    {
+                        base.Value += 4;
+                        base.Revision++;
+                        Increment(ref base.Value);
+                        (base.Revision, Value) = (7, 8);
+                        return Read() * 10 + Value;
+                    }
+                }
+                private static void Increment(ref int value) { value++; }
+                public static int Run()
+                {
+                    int calls = 0;
+                    Child child = new();
+                    Child Get() { calls++; return child; }
+                    Get().Value++;
+                    return Get().Change() * 10 + calls;
+                }
+            }
+            """,
+            "ast-converter-runtime-class.bound-base-fields");
+        var module = await new AstConverter(fixture.Module, fixture.SemanticModel).Convert();
+
+        Assert.IsNotNull(module);
+        var script = module.ToKnRECMAScript();
+        _ = new Parser().ParseModule(script);
+        var root = Path.Combine(RepositoryTemp.Root, "jazor-bound-base-fields-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(root, "module.mjs"), script);
+            var testPath = Path.Combine(root, "module.test.mjs");
+            await File.WriteAllTextAsync(testPath,
+                """
+                import { Run } from "./module.mjs";
+                globalThis.__jazorTest("base field symbol storage", () => {
+                    const result = Run();
+                    if (result !== 67382)
+                        throw new Error("unexpected base field result: " + result);
+                });
+                """);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await NodeModuleRunner.RunAsync(root, testPath, cancellationToken: timeout.Token);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
     public async Task ConvertModule_NestedClasses_KeepCollidingTypesAndStaticHelperStateSeparate()
     {
         const string scenarioId = "ast-converter-runtime-class.nested-classes";
@@ -293,7 +360,7 @@ public sealed class AstConverterRuntimeClassScenarioTests
             AstConverterProfile.Standard,
             RuntimeClassPrivateStorage: RuntimeClassPrivateStorage.ProxySafeMangledProperties);
 
-        var exception = Assert.ThrowsExactly<NotSupportedException>(
+        var exception = Assert.ThrowsExactly<SymbolTransformationException>(
             () => new AstConverter(fixture.Module, fixture.SemanticModel, options)
                 .ConvertRuntimeClass(fixture.GetType("Widget")),
             scenarioId);
@@ -301,6 +368,7 @@ public sealed class AstConverterRuntimeClassScenarioTests
         StringAssert.Contains(exception.Message, "duplicate JavaScript member name", StringComparison.Ordinal, scenarioId);
         StringAssert.Contains(exception.Message, storageName, StringComparison.Ordinal, scenarioId);
         StringAssert.Contains(exception.Message, "Read", StringComparison.Ordinal, scenarioId);
+        Assert.AreEqual("ReleaseSession", exception.SourceLocation.SourceTree!.GetText().ToString(exception.SourceLocation.SourceSpan));
     }
 
     [TestMethod]
@@ -3374,11 +3442,12 @@ public sealed class AstConverterRuntimeClassScenarioTests
             scenarioId);
         var converter = new AstConverter(fixture.Module, fixture.SemanticModel);
 
-        var exception = Assert.ThrowsExactly<NotSupportedException>(
+        var exception = Assert.ThrowsExactly<SymbolTransformationException>(
             () => converter.ConvertRuntimeClass(fixture.GetType("Derived")));
 
         StringAssert.Contains(exception.Message, "runtime class does not support inheritance", StringComparison.Ordinal, scenarioId);
         StringAssert.Contains(exception.Message, "Derived : ExternalBase", StringComparison.Ordinal, scenarioId);
+        Assert.AreEqual("ExternalBase", exception.SourceLocation.SourceTree!.GetText().ToString(exception.SourceLocation.SourceSpan));
     }
 
     [TestMethod]

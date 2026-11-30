@@ -439,7 +439,6 @@ JavaScript 原生支持 `class extends`、`super(...)` 和 prototype dispatch。
 
 当前必须继续显式拒绝的路径是：
 
-- `base.Field`；
 - `this(...)` 构造函数链，诊断定位到源码中的初始化器；
 - 外部基类；
 - 基类构造函数初始化器中的 `ref/out` 回写，诊断定位到具体实参；
@@ -455,11 +454,9 @@ JavaScript 原生支持 `class extends`、`super(...)` 和 prototype dispatch。
 同时也要区分成员种类：
 
 - base method / accessor 与 JS prototype 语义相近，可以走 `super`；
-- base field 与当前 member-class field lowering 不相近，不能假装 `super.Field` 就等价。
-
-当前 member-class field 的运行时形态是实例自有状态，而不是原型上的 descriptor。  
-JS 的 `super.Field` 查找的是基类原型链，不会自然命中这类实例字段。  
-因此在 base field 还没有单独协议前，显式失败比生成错误 JavaScript 更正确。
+- 同模块 `base.Field` 按 Roslyn 绑定使用实例上的字段槽。隐藏字段用按声明符号生成的名称隔离，
+  protected 字段用派生类可访问的同类槽；private 字段继续走现有私有存储。
+- 编译器无法确认字段的声明归属时显式失败并定位到整个字段引用。
 
 需要明确排除或单独设计的内容：
 

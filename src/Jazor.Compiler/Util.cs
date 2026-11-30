@@ -387,6 +387,34 @@ public static class Util
         return AppendMethodOverloadSuffixIfNeeded(symbol, tupleFallbackName ?? symbol.Name);
     }
 
+    internal static bool RequiresProtectedFieldStorage(IFieldSymbol field)
+        => !field.IsStatic && field.DeclaredAccessibility is Accessibility.Protected
+            or Accessibility.ProtectedAndInternal or Accessibility.ProtectedOrInternal;
+
+    internal static string GetRuntimeClassFieldName(IFieldSymbol field)
+    {
+        var name = GetConfigOrSymbolName(field);
+        if (field.IsStatic || field.DeclaredAccessibility == Accessibility.Private)
+            return name;
+
+        // A hidden field must stay addressable through its bound C# symbol. Protected
+        // fields also need a stable key that a derived JS class can read and write.
+        if (RequiresProtectedFieldStorage(field))
+            return GetFieldStorageName(field);
+        for (var parent = field.ContainingType.BaseType; parent is not null; parent = parent.BaseType)
+        {
+            if (parent.GetMembers().Any(member => !member.IsStatic &&
+                member.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal &&
+                string.Equals(GetConfigOrSymbolName(member), name, StringComparison.Ordinal)))
+                return GetFieldStorageName(field);
+        }
+
+        return name;
+    }
+
+    private static string GetFieldStorageName(IFieldSymbol field)
+        => "$field" + Format.HashName(field.OriginalDefinition.ToDisplayString(Format.NameFormat));
+
     internal static ISymbol GetRuntimeClassMemberSlot(ISymbol symbol)
     {
         // The slot introducer owns the JS name for every override. Roslyn can bind a

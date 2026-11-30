@@ -568,6 +568,9 @@ public partial class SemanticWalker
 		{
 			RejectImportedFieldWrite(fieldReference, argument);
 
+			if (IsBaseInstanceReference(fieldReference.Instance))
+				return Translate<Expression>(fieldReference, argument, null)!;
+
 			var instance = TranslateWriteOperand(fieldReference.Instance, "instance");
 			var fieldName = ResolveInitializerAssignmentMemberName(
 				fieldReference,

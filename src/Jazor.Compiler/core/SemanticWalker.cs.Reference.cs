@@ -862,12 +862,18 @@ public partial class SemanticWalker
 		if (symbol.IsConst)
 			return BuildValueLiteral(symbol.Type, symbol.ConstantValue)!;
 
-		return new Identifier(GetCurrentModuleDeclaredOrConfigName(symbol));
+		return new Identifier(GetRuntimeFieldName(symbol));
 	}
+
+	private string GetRuntimeFieldName(IFieldSymbol field)
+		=> TryGetCurrentModuleDeclaredName(field.ContainingType, out _)
+			? Util.GetRuntimeClassFieldName(field)
+			: GetCurrentModuleDeclaredOrConfigName(field);
 
 	private bool IsPrivateRuntimeClassField(IFieldSymbol field)
 	{
 		if (field.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal ||
+			Util.RequiresProtectedFieldStorage(field) ||
 			field.ContainingType is null ||
 			_moduleRootType is null ||
 			SymbolEqualityComparer.Default.Equals(field.ContainingType.OriginalDefinition, _moduleRootType.OriginalDefinition))
@@ -2201,16 +2207,18 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 	/// <returns>Acornima的ESTree的Node</returns>
 	public override Node? VisitFieldReference(IFieldReferenceOperation operation, SenseArgument argument)
 	{
-		// 处理字段的实例对象
-		var instance = Translate<Expression>(operation.Instance, argument, null);
-		var runtimeHostType = GetRuntimeMemberHostType(operation, operation.Field, operation.Instance?.Type);
-
-		if (IsBaseInstanceReference(operation.Instance))
+		var isBaseAccess = IsBaseInstanceReference(operation.Instance);
+		if (isBaseAccess && !TryGetCurrentModuleDeclaredName(operation.Field.ContainingType, out _))
 		{
 			return HandleTransformationFailure<Node>(
 				operation,
-				$"Base field access '{operation.Field.Name}' is not supported because member-class fields lower to instance-owned state rather than prototype members. Use a property or method seam instead.");
+				$"Base field access '{operation.Field.Name}' requires compiler-owned instance storage.");
 		}
+
+		// The field symbol selects the slot on the instance. JavaScript super looks
+		// on the prototype and cannot address an instance-owned field.
+		var instance = isBaseAccess ? new ThisExpression() : Translate<Expression>(operation.Instance, argument, null);
+		var runtimeHostType = GetRuntimeMemberHostType(operation, operation.Field, operation.Instance?.Type);
 
 		if (Host?.RewriteFieldReference(operation, argument, instance) is Expression hostExpression)
 			return WithOriginIfMissing(hostExpression, operation);
@@ -2245,7 +2253,7 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 
 		// 获取字段名称（支持别名）
 		var fieldName = string.IsNullOrEmpty(alias)
-			? GetCurrentModuleDeclaredOrConfigName(operation.Field)
+			? GetRuntimeFieldName(operation.Field)
 			: alias;
 
 		if (instance is not null)
