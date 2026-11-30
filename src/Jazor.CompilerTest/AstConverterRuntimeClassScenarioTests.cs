@@ -13,6 +13,57 @@ namespace Jazor.CompilerTest;
 public sealed class AstConverterRuntimeClassScenarioTests
 {
     [TestMethod]
+    public async Task ConvertModule_IntegralShifts_PreserveWidthSignAndCompoundWriteback()
+    {
+        var fixture = CompileModule(
+            """
+            public static class TestModule
+            {
+                public static uint UnsignedRight(uint x, int count) => x >> count;
+                public static uint UnsignedLeft(uint x, int count) => x << count;
+                public static long SignedWideRight(long x, int count) => x >> count;
+                public static long LogicalWideRight(long x, int count) => x >>> count;
+                public static ulong UnsignedWideLeft(ulong x, int count) => x << count;
+                public static byte SmallCompound(byte x, int count) => checked(x <<= count);
+                public static uint IndexedCompound()
+                {
+                    uint[] values = [0x80000000u];
+                    int index = 0;
+                    values[index++] >>= 1;
+                    return values[0] + (uint)index;
+                }
+            }
+            """,
+            "integral-shifts");
+
+        var root = RepositoryTemp.CreateDirectory("jazor-integral-shifts-");
+        try
+        {
+            var module = await new AstConverter(fixture.Module, fixture.SemanticModel).Convert();
+            Assert.IsNotNull(module);
+            await File.WriteAllTextAsync(Path.Combine(root, "module.mjs"), module.ToKnRECMAScript());
+            var test = Path.Combine(root, "test.mjs");
+            await File.WriteAllTextAsync(test, """
+                import assert from 'node:assert/strict';
+                import * as m from './module.mjs';
+                assert.equal(m.UnsignedRight(0x80000000, 33), 0x40000000);
+                assert.equal(m.UnsignedLeft(1, -1), 0x80000000);
+                assert.equal(m.SignedWideRight(-4n, 65), -2n);
+                assert.equal(m.LogicalWideRight(-1n, 1), 0x7fffffffffffffffn);
+                assert.equal(m.LogicalWideRight(-1n, 64), -1n);
+                assert.equal(m.UnsignedWideLeft(3n, -1), 0x8000000000000000n);
+                assert.equal(m.SmallCompound(128, 1), 0);
+                assert.equal(m.IndexedCompound(), 0x40000001);
+                """);
+            await NodeModuleRunner.RunAsync(root, test);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
     public async Task ConvertModule_StaticConstructors_InitializeOnDemandAndCacheFailure()
     {
         var fixture = CompileModule(

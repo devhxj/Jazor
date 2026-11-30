@@ -101,6 +101,8 @@ internal static class NumericAuditOracle
 
     public static bool Covers(string id)
         => id.StartsWith("numeric-conversion.", StringComparison.Ordinal) ||
+           (id.StartsWith("binary-operator.shift.", StringComparison.Ordinal) ||
+            id.StartsWith("compound-assignment.shift.", StringComparison.Ordinal)) && IsIntegral(id.Split('.')[2]) ||
            id.StartsWith("binary-operator.arithmetic.", StringComparison.Ordinal) && IsIntegral(id.Split('.')[2]) ||
            id.StartsWith("mixed-numeric-binary.arithmetic.", StringComparison.Ordinal) && id.Split('.')[2] is "sbyte-short" or "byte-short" or "short-uint" or "int-uint" or "int-long" or "uint-long" or "uint-ulong" ||
            id.StartsWith("compound-assignment.arithmetic.", StringComparison.Ordinal) && IsIntegral(id.Split('.')[2]) ||

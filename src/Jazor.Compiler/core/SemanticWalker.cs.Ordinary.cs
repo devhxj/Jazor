@@ -1015,6 +1015,9 @@ public partial class SemanticWalker
 			return IntegralBinary(operation.OperatorKind, left, right, operation.Type!, operation.IsChecked);
 		}
 
+		if (operation.OperatorMethod is null && IntegralWidth(operation.Type).Bits != 0 && IsIntegralShift(operation.OperatorKind))
+			return IntegralShift(operation.OperatorKind, left, right, operation.Type!);
+
 		// 逻辑运算符 → LogicalExpression
 		if (@operator is Operator.LogicalAnd or Operator.LogicalOr)
 			return Optimizer.OptimizeLogical(new LogicalExpression(@operator, left, right));
@@ -1517,12 +1520,13 @@ public partial class SemanticWalker
 		var (@operator, _) = GetCompoundAssignmentOperators(operation.OperatorKind);
 
 		if (operation.OperatorMethod is null && IntegralWidth(operation.Target.Type).Bits != 0 &&
-			operation.OperatorKind is BinaryOperatorKind.Add or BinaryOperatorKind.Subtract or BinaryOperatorKind.Multiply or BinaryOperatorKind.Divide or BinaryOperatorKind.Remainder)
+			(IsIntegralShift(operation.OperatorKind) ||
+			 operation.OperatorKind is BinaryOperatorKind.Add or BinaryOperatorKind.Subtract or BinaryOperatorKind.Multiply or BinaryOperatorKind.Divide or BinaryOperatorKind.Remainder))
 		{
 			targetInitializations ??= [];
 			left = PrepareRepeatedReadWriteTarget(left, operation, argument, targetInitializations);
 			return WithOrigin(WrapTarget(new AssignmentExpression(Operator.Assignment, left,
-				IntegralBinary(operation.OperatorKind, left, right, operation.Target.Type!, operation.IsChecked))), operation);
+				BuildCompoundAssignmentValue(operation, argument, left, right))), operation);
 		}
 		return WithOrigin(WrapTarget(new AssignmentExpression(@operator, left, right)), operation);
 	}
@@ -2115,6 +2119,9 @@ public partial class SemanticWalker
 		if (operation.OperatorMethod is not null &&
 			TryBuildCompoundOperatorCall(operation, argument, left, right, usesMutationBridge: true) is { } compoundValue)
 			return compoundValue;
+
+		if (operation.OperatorMethod is null && IntegralWidth(operation.Target.Type).Bits != 0 && IsIntegralShift(operation.OperatorKind))
+			return IntegralShift(operation.OperatorKind, left, right, operation.Target.Type!);
 
 		var (_, binaryOperator) = GetCompoundAssignmentOperators(operation.OperatorKind);
 		if (operation.OperatorMethod is null && IntegralWidth(operation.Target.Type).Bits != 0 &&

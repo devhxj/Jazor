@@ -63,6 +63,34 @@ public partial class SemanticWalker
         => new CallExpression(new ArrowFunctionExpression(NodeList.From<Node>(parameter),
             new FunctionBody(NodeList.From<Statement>(check, new ReturnStatement(result)), true), false, false), NodeList.From(value), false);
 
+    private static bool IsIntegralShift(BinaryOperatorKind kind)
+        => kind is BinaryOperatorKind.LeftShift or BinaryOperatorKind.RightShift or BinaryOperatorKind.UnsignedRightShift;
+
+    private static Expression IntegralShift(BinaryOperatorKind kind, Expression left, Expression right, ITypeSymbol type)
+    {
+        var width = IntegralWidth(type);
+        var shift = CSharpBinaryOperators[kind];
+        // Small compound targets shift as Int32 before narrowing. JS BigInt shifts
+        // need an explicit CLR count mask and have no unsigned right-shift operator.
+        if (width.Bits == 64)
+        {
+            right = new CallExpression(new Identifier("BigInt"), NodeList.From<Expression>(
+                new NonLogicalBinaryExpression(Operator.BitwiseAnd, right, new NumericLiteral(63, "63"))), false);
+            if (kind == BinaryOperatorKind.UnsignedRightShift)
+            {
+                left = NormalizeIntegral(left, (64, false), isChecked: false);
+                shift = Operator.RightShift;
+            }
+        }
+        else if (kind == BinaryOperatorKind.RightShift && width is (32, false))
+        {
+            shift = Operator.UnsignedRightShift;
+        }
+
+        // Checked contexts do not add overflow checks to shifts or their compound writeback.
+        return NormalizeIntegral(new NonLogicalBinaryExpression(shift, left, right), width, isChecked: false);
+    }
+
     private static Expression IntegralBinary(BinaryOperatorKind kind, Expression left, Expression right, ITypeSymbol type, bool isChecked)
     {
         var width = IntegralWidth(type);
