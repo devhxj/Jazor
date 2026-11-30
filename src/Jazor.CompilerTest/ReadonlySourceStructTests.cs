@@ -321,6 +321,60 @@ public sealed class ReadonlySourceStructTests
     }
 
     [TestMethod]
+    [DataRow("Box(value)", DisplayName = "Direct generic boxing")]
+    [DataRow("Box<Value>", DisplayName = "Closed boxing method group")]
+    [DataRow("Forward(value)", DisplayName = "Forwarded generic boxing")]
+    public async Task ConvertModule_GenericStructBoxing_ReportsClosedCall(string call)
+    {
+        var converter = Compile($$"""
+            public static class App
+            {
+                private readonly struct Value
+                {
+                    public readonly int Number;
+                    public Value(int number) => Number = number;
+                }
+
+                private static object Box<T>(T value) => value;
+                private static object Forward<T>(T value) => Box(value);
+
+                public static object Run()
+                {
+                    var value = new Value(1);
+                    {{(call == "Box<Value>" ? "System.Func<Value, object> box = Box<Value>; return box(value);" : $"return {call};")}}
+                }
+            }
+            """);
+
+        var error = await Assert.ThrowsExactlyAsync<OperationTransformationException>(converter.Convert);
+
+        StringAssert.Contains(error.Message, "requires an independent CLR object identity", StringComparison.Ordinal);
+        Assert.AreEqual(call, error.SourceLocation.SourceTree!.GetText().ToString(error.SourceLocation.SourceSpan));
+    }
+
+    [TestMethod]
+    public async Task ConvertModule_GenericReferenceBoxing_PreservesForwardingAndMethodGroups()
+    {
+        var converter = Compile("""
+            public static class App
+            {
+                private static object Box<T>(T value) => value;
+                private static object Forward<T>(T value) => Box(value);
+
+                public static int Run()
+                {
+                    var value = new object();
+                    System.Func<object, object> box = Box<object>;
+                    return object.ReferenceEquals(value, Forward(value)) &&
+                        object.ReferenceEquals(value, box(value)) ? 1 : 0;
+                }
+            }
+            """);
+
+        await RunOnNode(converter, 1);
+    }
+
+    [TestMethod]
     public async Task ConvertModule_WholeStructReceiverReplacement_ReportsStorageBoundary()
     {
         var converter = Compile("""

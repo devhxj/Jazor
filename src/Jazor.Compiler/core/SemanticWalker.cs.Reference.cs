@@ -2489,6 +2489,7 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 	/// <returns>Acornima的ESTree的Node</returns>
 	public override Node? VisitMethodReference(IMethodReferenceOperation operation, SenseArgument argument)
 	{
+		RejectGenericSourceStructBoxing(operation, operation.Method);
 		if (RuntimeWitnesses?.GetSlots(operation.Method).IsDefaultOrEmpty == false)
 			return HandleTransformationFailure<Node>(operation, GenericRuntimeWitness.DirectCallRequired);
 
@@ -3037,6 +3038,7 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 			}
 		}
 
+		RejectGenericSourceStructBoxing(operation, operation.TargetMethod);
 		AppendRuntimeWitnesses(operation, argument, arguments);
 
 		InsertFixedArguments(arguments, fixedArguments);

@@ -11,12 +11,24 @@ public partial class SemanticWalker
 {
     internal GenericRuntimeWitness? RuntimeWitnesses { get; init; }
 
+    private void RejectGenericSourceStructBoxing(IOperation operation, IMethodSymbol method)
+    {
+        // A closed binding exposes T's concrete carrier. The witness scan follows
+        // same-T calls between eligible private helpers without adding call arguments.
+        if (RuntimeWitnesses is { } witnesses && method.Arity == 1 &&
+            IsLoweredReadonlyStruct(method.TypeArguments[0]) && witnesses.BoxesTypeParameter(method))
+            HandleTransformationFailure<Node>(operation, "Boxing a readonly source struct requires an independent CLR object identity.");
+    }
+
     private void AppendRuntimeWitnesses(IInvocationOperation operation, SenseArgument argument, List<Expression> arguments)
     {
-        if (RuntimeWitnesses is not { } witnesses || witnesses.GetSlots(operation.TargetMethod) is not { IsDefaultOrEmpty: false } slots)
+        if (RuntimeWitnesses is not { } witnesses || operation.TargetMethod.Arity != 1)
             return;
 
         var type = operation.TargetMethod.TypeArguments[0];
+        if (witnesses.GetSlots(operation.TargetMethod) is not { IsDefaultOrEmpty: false } slots)
+            return;
+
         if (witnesses.GetForwardingCaller(operation) is { } caller)
         {
             var available = witnesses.GetSlots(caller);

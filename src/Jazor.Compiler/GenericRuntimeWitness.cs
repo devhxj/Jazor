@@ -1,4 +1,5 @@
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Operations;
 using System.Collections.Concurrent;
@@ -10,12 +11,14 @@ namespace Jazor.Compiler;
 
 internal sealed class GenericRuntimeWitness(Compilation compilation, INamedTypeSymbol module)
 {
-    private readonly ConcurrentDictionary<IMethodSymbol, ImmutableArray<Slot>> _slots = new(SymbolEqualityComparer.Default);
+    private readonly ConcurrentDictionary<IMethodSymbol, Requirements> _requirements = new(SymbolEqualityComparer.Default);
     private readonly ConcurrentDictionary<IMethodSymbol, Usage> _usage = new(SymbolEqualityComparer.Default);
 
     private readonly INamedTypeSymbol? _additionContract = compilation.GetTypeByMetadataName("System.Numerics.IAdditionOperators`3");
 
-    private sealed record Usage(HashSet<IMethodSymbol> Contracts, HashSet<IMethodSymbol> ForwardedMethods, bool UsesDefault);
+    private sealed record Usage(HashSet<IMethodSymbol> Contracts, HashSet<IMethodSymbol> ForwardedMethods, bool UsesDefault, bool BoxesTypeParameter);
+
+    private readonly record struct Requirements(ImmutableArray<Slot> Slots, bool BoxesTypeParameter);
 
     internal readonly record struct Slot(IMethodSymbol? Contract, BinaryOperatorKind Kind, string Name);
 
@@ -76,16 +79,23 @@ internal sealed class GenericRuntimeWitness(Compilation compilation, INamedTypeS
     internal const string ClosedCallRequired = "Generic calls that use runtime type witnesses require a closed type argument or an available forwarding witness.";
 
     internal ImmutableArray<Slot> GetSlots(IMethodSymbol method)
+        => GetRequirements(method).Slots;
+
+    internal bool BoxesTypeParameter(IMethodSymbol method)
+        => GetRequirements(method).BoxesTypeParameter;
+
+    private Requirements GetRequirements(IMethodSymbol method)
     {
         method = (method.PartialDefinitionPart ?? method).OriginalDefinition;
         if (!IsEligible(method))
-            return [];
+            return new([], false);
 
-        if (_slots.TryGetValue(method, out var slots))
-            return slots;
+        if (_requirements.TryGetValue(method, out var requirements))
+            return requirements;
 
         var contracts = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default);
         var usesDefault = false;
+        var boxesTypeParameter = false;
         var visited = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default) { method };
         var pending = new Queue<IMethodSymbol>();
         pending.Enqueue(method);
@@ -95,6 +105,7 @@ internal sealed class GenericRuntimeWitness(Compilation compilation, INamedTypeS
             var usage = GetUsage(current);
             contracts.UnionWith(usage.Contracts);
             usesDefault |= usage.UsesDefault;
+            boxesTypeParameter |= usage.BoxesTypeParameter;
             // Follow only calls that pass the same open T. A closed call supplies its
             // own implementation. Visit each helper once, including recursive cycles.
             foreach (var target in usage.ForwardedMethods)
@@ -102,13 +113,14 @@ internal sealed class GenericRuntimeWitness(Compilation compilation, INamedTypeS
                     pending.Enqueue(target);
         }
 
-        slots = contracts.OrderBy(contract => contract.MetadataName, System.StringComparer.Ordinal)
+        var slots = contracts.OrderBy(contract => contract.MetadataName, System.StringComparer.Ordinal)
             .Select(contract => new Slot(contract, BinaryOperatorKind.Add, "$jazorWitness_" + contract.MetadataName))
             .ToImmutableArray();
         if (usesDefault)
             slots = slots.Add(new Slot(null, default, DefaultSlotName));
-        _slots.TryAdd(method, slots);
-        return slots;
+        requirements = new(slots, boxesTypeParameter);
+        _requirements.TryAdd(method, requirements);
+        return requirements;
     }
 
     internal bool IsEligible(IMethodSymbol method)
@@ -127,6 +139,7 @@ internal sealed class GenericRuntimeWitness(Compilation compilation, INamedTypeS
 
         var contracts = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default);
         var usesDefault = false;
+        var boxesTypeParameter = false;
         var forwardedMethods = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default);
         var implementation = method.PartialImplementationPart ?? method;
         var parameter = implementation.TypeParameters[0];
@@ -145,6 +158,11 @@ internal sealed class GenericRuntimeWitness(Compilation compilation, INamedTypeS
                     !parameter.IsReferenceType && SymbolEqualityComparer.Default.Equals(candidate.Type, parameter))
                     usesDefault = true;
 
+                if (candidate is IConversionOperation conversion &&
+                    SymbolEqualityComparer.Default.Equals(conversion.Operand.Type, parameter) &&
+                    conversion.GetConversion().IsBoxing)
+                    boxesTypeParameter = true;
+
                 if (candidate is IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, OperatorMethod: { } contract } binary &&
                     SymbolEqualityComparer.Default.Equals(binary.ConstrainedToType, parameter) &&
                     SymbolEqualityComparer.Default.Equals(contract.ContainingType.OriginalDefinition, _additionContract) &&
@@ -158,7 +176,7 @@ internal sealed class GenericRuntimeWitness(Compilation compilation, INamedTypeS
             }
         }
 
-        usage = new(contracts, forwardedMethods, usesDefault);
+        usage = new(contracts, forwardedMethods, usesDefault, boxesTypeParameter);
         _usage.TryAdd(method, usage);
         return usage;
     }
