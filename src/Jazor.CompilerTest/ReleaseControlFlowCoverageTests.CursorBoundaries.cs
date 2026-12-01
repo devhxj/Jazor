@@ -5,6 +5,72 @@ namespace Jazor.CompilerTest;
 public sealed partial class ReleaseControlFlowCoverageTests
 {
     [TestMethod]
+    public async Task SourceForEach_InheritedPatternMembers_UseBoundCursorMembers()
+    {
+        await AssertJavaScriptAsync("""
+            public class CursorBase
+            {
+                private int index;
+                public int Current => index * 10;
+                public bool MoveNext() => ++index <= 2;
+            }
+
+            public sealed class Cursor : CursorBase { }
+
+            public class CollectionBase
+            {
+                public Cursor GetEnumerator() => new Cursor();
+            }
+
+            public sealed class Collection : CollectionBase { }
+
+            public static int Run()
+            {
+                int total = 0;
+                foreach (var item in new Collection())
+                    total += item;
+                return total;
+            }
+            """, """
+            assert.equal(Run(), 30);
+            """);
+    }
+
+    [TestMethod]
+    [DataRow("sealed class", "public extern int Current { get; }", "public bool MoveNext() => false;",
+        DisplayName = "Extern Current getter")]
+    [DataRow("sealed class", "public int Current => 1;", "public extern bool MoveNext();",
+        DisplayName = "Extern MoveNext")]
+    [DataRow("sealed record", "public int Current => 1;", "public bool MoveNext() => false;",
+        DisplayName = "Record cursor")]
+    public async Task SourceForEach_CursorWithoutEmittedProtocol_ReportsAuthoredLoop(
+        string cursorKind, string current, string advance)
+    {
+        var converter = CreateConverter($$"""
+            public static void Run()
+            {
+                foreach (var item in new Collection()) { }
+            }
+
+            public sealed class Collection
+            {
+                public Cursor GetEnumerator() => new Cursor();
+            }
+
+            public {{cursorKind}} Cursor
+            {
+                {{current}}
+                {{advance}}
+            }
+            """, out var model);
+
+        var error = await Assert.ThrowsExactlyAsync<OperationTransformationException>(converter.Convert);
+        Assert.Contains("parameterless instance members on emitted classes", error.Message);
+        Assert.StartsWith("foreach (var item in new Collection())",
+            model.SyntaxTree.GetText().ToString(error.SourceLocation.SourceSpan));
+    }
+
+    [TestMethod]
     public async Task SourceForEach_RefIterationReportsTheAuthoredLoop()
     {
         var converter = CreateConverter("""

@@ -481,9 +481,12 @@ public sealed class ReadonlySourceStructTests
     }
 
     [TestMethod]
-    public async Task ConvertModule_GenericStructBoxing_PreservesReassignedReturnedDelegate()
+    [DataRow("return alias;")]
+    [DataRow("return true ? alias : () => value;")]
+    [DataRow("{ return alias; }")]
+    public async Task ConvertModule_GenericStructBoxing_PreservesReassignedReturnedDelegate(string returnStatement)
     {
-        var converter = Compile("""
+        var converter = Compile($$"""
             public static class App
             {
                 private readonly struct Value { public readonly int Number; }
@@ -492,7 +495,7 @@ public sealed class ReadonlySourceStructTests
                     System.Func<object> result = () => value;
                     result = false ? () => value : () => new object();
                     var alias = result;
-                    return alias;
+                    {{returnStatement}}
                 }
 
                 public static int Run()

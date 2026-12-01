@@ -12,15 +12,17 @@ namespace Jazor.ComplierTest;
 public sealed class SemanticWalkerUsingBranchProtocolTests
 {
     [TestMethod]
-    public void VisitUsing_TypeParameterDisposable_UsesTheBoundConstraintContract()
+    [DataRow("IDisposable")]
+    [DataRow("IComparable<T>, IDisposable")]
+    public void VisitUsing_TypeParameterDisposable_UsesTheBoundConstraintContract(string constraints)
     {
         var block = GetBlockOperation(
-            """
+            $$"""
             using System;
 
             class TestClass
             {
-                void TestMethod<T>(T resource) where T : IDisposable
+                void TestMethod<T>(T resource) where T : {{constraints}}
                 {
                     using (resource)
                     {

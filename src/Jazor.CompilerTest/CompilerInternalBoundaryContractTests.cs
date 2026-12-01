@@ -53,6 +53,21 @@ public sealed class CompilerInternalBoundaryContractTests
                 public struct ValueTuple<T> { }
             }
 
+            namespace System
+            {
+                public struct Half<T> { }
+                public struct Index<T> { }
+                public struct Range<T> { }
+                public struct ValueTuple<T1, T2, T3, T4, T5, T6, T7, T8, T9> { }
+                public static class Shadows
+                {
+                    public struct Half { }
+                    public struct Index { }
+                    public struct Range { }
+                    public struct ValueTuple<T> { }
+                }
+            }
+
             public sealed class Generic<Half>
             {
             }
@@ -82,6 +97,14 @@ public sealed class CompilerInternalBoundaryContractTests
         Assert.IsFalse(Invoke<bool>(isIndex, null, compilation.GetTypeByMetadataName("Shadow.Index")!));
         Assert.IsFalse(Invoke<bool>(isRange, null, compilation.GetTypeByMetadataName("Shadow.Range")!));
         Assert.IsFalse(Invoke<bool>(isTupleLike, null, compilation.GetTypeByMetadataName("Shadow.ValueTuple`1")!));
+        Assert.IsFalse(Invoke<bool>(isHalf, null, compilation.GetTypeByMetadataName("System.Shadows+Half")!));
+        Assert.IsFalse(Invoke<bool>(isIndex, null, compilation.GetTypeByMetadataName("System.Shadows+Index")!));
+        Assert.IsFalse(Invoke<bool>(isRange, null, compilation.GetTypeByMetadataName("System.Shadows+Range")!));
+        Assert.IsFalse(Invoke<bool>(isTupleLike, null, compilation.GetTypeByMetadataName("System.Shadows+ValueTuple`1")!));
+        Assert.IsFalse(Invoke<bool>(isHalf, null, compilation.GetTypeByMetadataName("System.Half`1")!));
+        Assert.IsFalse(Invoke<bool>(isIndex, null, compilation.GetTypeByMetadataName("System.Index`1")!));
+        Assert.IsFalse(Invoke<bool>(isRange, null, compilation.GetTypeByMetadataName("System.Range`1")!));
+        Assert.IsFalse(Invoke<bool>(isTupleLike, null, compilation.GetTypeByMetadataName("System.ValueTuple`9")!));
         Assert.IsFalse(Invoke<bool>(isHalf, null, genericParameter));
         Assert.IsFalse(Invoke<bool>(isIndex, null, genericParameter));
         Assert.IsFalse(Invoke<bool>(isRange, null, genericParameter));
@@ -1693,14 +1716,16 @@ public sealed class CompilerInternalBoundaryContractTests
             memberInitializers.Single(static initializer =>
                 initializer.InitializedMember is IPropertyReferenceOperation { Property.Name: "Child" }),
             new Identifier("holder"),
-            new SenseArgument());
+            new SenseArgument(),
+            new List<Expression>());
         var fieldReceiver = Invoke<Expression>(
             buildMemberReceiver,
             walker,
             memberInitializers.Single(static initializer =>
                 initializer.InitializedMember is IFieldReferenceOperation { Field.Name: "FieldChild" }),
             new Identifier("holder"),
-            new SenseArgument());
+            new SenseArgument(),
+            new List<Expression>());
 
         var holderScript = string.Join("; ", holderExpressions.Select(static expression => expression.ToKnRECMAScript()));
         StringAssert.Contains(holderScript, "Count = 1");
@@ -1999,7 +2024,8 @@ public sealed class CompilerInternalBoundaryContractTests
                 memberInitializers.Single(static initializer =>
                     initializer.InitializedMember is IPropertyReferenceOperation),
                 new Identifier("holder"),
-                new SenseArgument()
+                new SenseArgument(),
+                new List<Expression>()
             ]));
         AssertUnsupported(() => buildMemberReceiver.Invoke(
             walker,
@@ -2007,7 +2033,8 @@ public sealed class CompilerInternalBoundaryContractTests
                 memberInitializers.Single(static initializer =>
                     initializer.InitializedMember is IFieldReferenceOperation),
                 new Identifier("holder"),
-                new SenseArgument()
+                new SenseArgument(),
+                new List<Expression>()
             ]));
 
         static void AssertUnsupported(Action action)

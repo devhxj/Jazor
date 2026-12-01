@@ -31,6 +31,21 @@ public sealed class ReleaseWitnessHandlerCoverageTests
     }
 
     [TestMethod]
+    public void StatelessHandler_RejectsPrimaryConstructor()
+    {
+        var compilation = Compile("""
+            using System.Runtime.CompilerServices;
+            [InterpolatedStringHandler]
+            public struct Handler(int literalLength, int formattedCount)
+            {
+                public void AppendLiteral(string value) { }
+            }
+            """);
+
+        Assert.IsFalse(StatelessSourceHandler.CanLower(compilation.GetTypeByMetadataName("Handler")!));
+    }
+
+    [TestMethod]
     public void HandlerPlaceholder_VisitedWithoutItsConversion_ReportsAuthoredInterpolation()
     {
         var compilation = Compile("""

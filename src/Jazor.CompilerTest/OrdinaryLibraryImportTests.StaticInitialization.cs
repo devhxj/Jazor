@@ -58,9 +58,11 @@ public sealed partial class OrdinaryLibraryImportTests
     }
 
     [TestMethod]
-    public void Import_StaticInitializerUpdatesSameTypesProperty_FollowsSetterBody()
+    [DataRow("Counter += 2;")]
+    [DataRow("Counter++;")]
+    public void Import_StaticInitializerUpdatesSameTypesProperty_FollowsSetterBody(string update)
     {
-        using var fixture = new Fixture("""
+        using var fixture = new Fixture($$"""
             namespace Ordinary;
             public static class State
             {
@@ -75,7 +77,7 @@ public sealed partial class OrdinaryLibraryImportTests
 
                 private static int Initialize()
                 {
-                    Counter += 2;
+                    {{update}}
                     return 1;
                 }
             }

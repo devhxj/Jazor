@@ -122,6 +122,45 @@ public sealed class ESGeneratorModuleCatalogDependencyTests
             catalog);
     }
 
+    [TestMethod]
+    public void RunGenerator_DeduplicatesBareAndRelativeCatalogDependencyPaths()
+    {
+        var compilation = CreateCompilation("Sample.CatalogAliases", """
+            using ECMAScript;
+
+            [ECMAScriptModule("features/feature.mjs")]
+            public static class Feature
+            {
+                public static int Read() => 5;
+            }
+
+            [ECMAScript]
+            public static class Alias
+            {
+                [ECMAScript("features/feature.mjs")]
+                [ECMAScriptName("Read")]
+                public static extern int ReadThroughHost();
+            }
+
+            [ECMAScriptModule("host/app.mjs")]
+            public static class App
+            {
+                public static int Run() => Feature.Read() + Alias.ReadThroughHost();
+            }
+            """);
+        AssertNoCompilationErrors(compilation, "host input");
+
+        var (outputCompilation, runResult) = RunGenerator(compilation);
+
+        AssertNoGeneratorErrors(runResult, "host generation");
+        AssertNoCompilationErrors(outputCompilation, "host generated output");
+        var catalog = GetGeneratedSource(runResult);
+        StringAssert.Contains(catalog, "from \\\"../features/feature.mjs\\\"");
+        StringAssert.Contains(catalog, "from \\\"features/feature.mjs\\\"");
+        StringAssert.Contains(catalog, """dependencies: new string[] { "features/feature.mjs" },""");
+        Assert.DoesNotContain("""packageImports: new string[] { "features/feature.mjs" },""", catalog);
+    }
+
     private static MetadataReference EmitGeneratedLibraryReference(string assemblyName, string source)
     {
         var inputCompilation = CreateCompilation(assemblyName, source);

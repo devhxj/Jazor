@@ -1322,22 +1322,55 @@ public partial class SemanticWalker
 	private Expression BuildMemberInitializerReceiver(
 		IMemberInitializerOperation operation,
 		Expression? fallbackInstance,
-		SenseArgument argument)
+		SenseArgument argument,
+		List<Expression> initializations)
 	{
+		Expression SnapshotIndex(Expression index, int slot) => MaterializePropertyMutationOperand(
+			index, operation, argument, initializations, $"initializer-index{slot}", snapshotLocals: true);
+
 		// Roslyn represents an indexed nested initializer as an array-element reference,
 		// whose receiver is the enclosing initializer target. Reuse that target so
 		// `Items[0] = { ... }` follows the normal array/index lowering protocol.
 		if (operation.InitializedMember is IArrayElementReferenceOperation arrayReference)
 		{
-			var initializations = new List<Expression>();
 			var receiver = fallbackInstance!;
-			foreach (var index in arrayReference.Indices)
-				receiver = BuildArrayIndexAccess(arrayReference, receiver, index, argument, initializations);
-			return initializations.Count == 0
-				? receiver
-				: new SequenceExpression(NodeList.From<Expression>([
-					.. initializations,
-					receiver]));
+			for (var i = 0; i < arrayReference.Indices.Length; i++)
+			{
+				var indexOperation = arrayReference.Indices[i];
+				var hasLeaf = HasMemberInitializerLeaf(operation.Initializer);
+				var needsLength = IsSystemIndexType(indexOperation.Type) && hasLeaf;
+				var array = needsLength
+					? MaterializePropertyMutationOperand(receiver, operation, argument, initializations, $"initializer-array{i}")
+					: receiver;
+				var index = SnapshotIndex(TranslateImplicitIndexInput(indexOperation, argument), i);
+				if (needsLength)
+				{
+					// Array lowering consumes a receiver for its length before rereading it for each leaf.
+					var length = new MemberExpression(array, new Identifier("length"), computed: false, optional: false);
+					index = BuildImplicitIndexOffset(arrayReference, indexOperation, index, length, argument);
+				}
+				receiver = new MemberExpression(
+					receiver, needsLength ? SnapshotIndex(index, arrayReference.Indices.Length + i) : index,
+					computed: true, optional: false);
+			}
+			return receiver;
+		}
+
+		if (operation.InitializedMember is IImplicitIndexerReferenceOperation implicitIndexer &&
+			IsSystemIndexType(implicitIndexer.Argument.Type))
+		{
+			var input = SnapshotIndex(TranslateImplicitIndexInput(implicitIndexer.Argument, argument), 0);
+			var receiver = fallbackInstance!;
+			if (!HasMemberInitializerLeaf(operation.Initializer))
+				return receiver;
+
+			var hostType = implicitIndexer.Instance.Type!;
+			var length = RequiresIndexLengthAccess(implicitIndexer.Argument)
+				? BuildImplicitIndexerLengthAccess(implicitIndexer, implicitIndexer.LengthSymbol, receiver, argument, hostType)
+				: null;
+			var index = SnapshotIndex(BuildImplicitIndexOffset(
+				implicitIndexer, implicitIndexer.Argument, input, length, argument), 1);
+			return BuildImplicitIndexerReadExpression(implicitIndexer, receiver, [index], argument, hostType);
 		}
 
 		// A bound nested member initializer otherwise targets either a property/indexer or a field.
@@ -1345,12 +1378,19 @@ public partial class SemanticWalker
 		{
 			var instance = Translate<Expression>(propertyReference.Instance, argument, null) ?? fallbackInstance!;
 			var arguments = new List<Expression>(propertyReference.Arguments.Length);
-			foreach (var propertyArgument in propertyReference.Arguments)
-				arguments.Add(Translate<Expression>(propertyArgument.Value, argument));
+			for (var i = 0; i < propertyReference.Arguments.Length; i++)
+			{
+				var index = TranslateTupleForTarget(
+					propertyReference.Arguments[i].Value, propertyReference.Arguments[i].Parameter!.Type, argument);
+				arguments.Add(SnapshotIndex(index, i));
+			}
 
 			var mapperExpr = GetWhiteListExpression(propertyReference.Property.GetMethod!, argument, arguments, instance, out var alias, propertyReference);
 			if (mapperExpr is not null)
 				return mapperExpr;
+
+			if (TryBuildCurrentModuleIndexerGetterCall(propertyReference.Property, instance, arguments) is { } indexerGetter)
+				return indexerGetter;
 
 			if (arguments.Count > 0)
 			{
@@ -1404,22 +1444,9 @@ public partial class SemanticWalker
 		return BuildFieldAccess(fieldInstance, fieldReference.Field, fieldName, optional: false);
 	}
 
-	private Expression MaterializeMemberInitializerReceiver(
-		Expression receiver,
-		IOperation ownerOperation,
-		SenseArgument argument,
-		List<Expression> initializations)
-	{
-		if (CanDuplicateReadWriteTarget(receiver))
-			return receiver;
-
-		if (!NeedsSingleEvaluationCaching(receiver))
-			return receiver;
-
-		var tempId = CreatePropertyMutationTemp(ownerOperation, argument, "init");
-		initializations.Add(new AssignmentExpression(Operator.Assignment, tempId, receiver));
-		return tempId;
-	}
+	private static bool HasMemberInitializerLeaf(IObjectOrCollectionInitializerOperation initializer)
+		=> initializer.Initializers.Any(static item =>
+			item is not IMemberInitializerOperation nested || HasMemberInitializerLeaf(nested.Initializer));
 
 	/// <summary>
 	/// 处理对象创建初始化器
@@ -1505,8 +1532,9 @@ public partial class SemanticWalker
 			}
 			else if (initializer is IMemberInitializerOperation memberInitializerOp)
 			{
-				var receiver = BuildMemberInitializerReceiver(memberInitializerOp, obj, argument);
-				receiver = MaterializeMemberInitializerReceiver(receiver, memberInitializerOp, argument, exprs);
+				// Capture index arguments once before entering the nested initializer. C# rereads
+				// the member chain for each leaf assignment and skips the read for an empty body.
+				var receiver = BuildMemberInitializerReceiver(memberInitializerOp, obj, argument, exprs);
 				var nestedExprs = BuildObjectCreationInitializer(receiver, memberInitializerOp.Initializer, argument);
 				exprs.AddRange(nestedExprs);
 			}

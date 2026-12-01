@@ -72,7 +72,8 @@ public sealed class SemanticWalkerIndexRangeConversionTests
         Assert.IsNotNull(script);
         StringAssert.Contains(script, "start, values.length", StringComparison.Ordinal);
         StringAssert.Contains(script, "end, values.length", StringComparison.Ordinal);
-        Assert.DoesNotContain(".slice(start, end)", script, StringComparison.Ordinal);
+        Assert.AreEqual(1, script.Split(["start, values.length"], StringSplitOptions.None).Length - 1);
+        Assert.DoesNotContain("start, end", script, StringComparison.Ordinal);
         _ = new Parser().ParseScript(script);
     }
 
@@ -96,10 +97,10 @@ public sealed class SemanticWalkerIndexRangeConversionTests
         var script = new SemanticWalker(true).Visit(block, new SenseArgument())?.ToKnRECMAScript();
 
         Assert.IsNotNull(script);
-        StringAssert.Contains(script, "start, values.length", StringComparison.Ordinal);
-        StringAssert.Contains(script, "end, values.length", StringComparison.Ordinal);
-        Assert.AreEqual(1, script.Split(["start, values.length"], StringSplitOptions.None).Length - 1);
-        Assert.DoesNotContain("start, end", script, StringComparison.Ordinal);
+        StringAssert.Contains(script, "v$1 = start, v$2 = end, v$3 = v$0.length", StringComparison.Ordinal);
+        StringAssert.Contains(script, "_9b817e75f3f8f58f(v$1, v$3)", StringComparison.Ordinal);
+        StringAssert.Contains(script, "_9b817e75f3f8f58f(v$2, v$3)", StringComparison.Ordinal);
+        Assert.AreEqual(1, script.Split([".length"], StringSplitOptions.None).Length - 1);
         _ = new Parser().ParseScript(script);
     }
 

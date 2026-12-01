@@ -5,6 +5,42 @@ namespace Jazor.ComplierTest;
 public sealed partial class ReleaseConstructorCoverageTests
 {
     [TestMethod]
+    public Task Convert_ConstructorArrayReferences_CaptureLocationBeforeLaterArguments()
+        => AssertRuntimeResult("""
+            public static class TestModule
+            {
+                private static int[] items;
+                private static int index;
+
+                private static int Change()
+                {
+                    items = [40, 50];
+                    return index;
+                }
+
+                public static int Run()
+                {
+                    int[] original = [1, 2];
+                    items = original;
+                    index = 0;
+                    var result = new Probe(ref items[index++], in items[0], Change());
+                    return original[0] * 100 + result.Value * 10 + items[0];
+                }
+
+                public sealed class Probe
+                {
+                    public int Value;
+                    public Probe() { }
+                    public Probe(ref int destination, in int alias, int count)
+                    {
+                        destination = 7;
+                        Value = alias + count;
+                    }
+                }
+            }
+            """, 820);
+
+    [TestMethod]
     public Task Convert_OverloadedInConstructor_UsesLiveStaticStorageAndConvertedValue()
         => AssertRuntimeResult("""
             public static class TestModule

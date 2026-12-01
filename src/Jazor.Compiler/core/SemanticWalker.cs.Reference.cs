@@ -743,49 +743,42 @@ public partial class SemanticWalker
 		return new CallExpression(callee, NodeList.From(operands), optional: false);
 	}
 
-	private bool TryBuildImportedModulePropertyAccess(IPropertySymbol property, SenseArgument context, out Expression? expression)
+	private Expression? TryBuildImportedModulePropertyAccess(IPropertySymbol property, SenseArgument context)
 	{
-		expression = null;
 		if (LibraryImports?.ContainsMember(property) == true)
 		{
-			expression = new MemberExpression(BuildFullTypeName(property.ContainingType, context)!,
+			return new MemberExpression(BuildFullTypeName(property.ContainingType, context)!,
 				new Identifier(LibraryImports.GetMemberName(property)), false, false);
-			return true;
 		}
 		var explicitImportName = Util.GetSymbolConfigName(property.GetMethod!) ?? Util.GetSymbolConfigName(property);
 		if (!string.IsNullOrEmpty(explicitImportName))
-			return TryBuildImportedModuleMember(property.ContainingType, explicitImportName!, context, out expression, property);
+		{
+			TryBuildImportedModuleMember(property.ContainingType, explicitImportName!, context, out var member, property);
+			return member;
+		}
 
 		var getterName = GetMethodConfigOrWhiteListName(property.GetMethod!);
-		if (!TryBuildImportedModuleMember(property.ContainingType, getterName, context, out var getter, property) ||
-			getter is null)
-			return false;
-
-		expression = new CallExpression(getter, NodeList.Empty<Expression>(), optional: false);
-		return true;
+		TryBuildImportedModuleMember(property.ContainingType, getterName, context, out var getter, property);
+		return getter is null ? null : new CallExpression(getter, NodeList.Empty<Expression>(), optional: false);
 	}
 
-	private bool TryBuildCurrentModulePropertyGetterCall(IPropertySymbol property, out Expression? expression)
+	private Expression? TryBuildCurrentModulePropertyGetterCall(IPropertySymbol property)
 	{
-		expression = null;
 		if (!TryGetCurrentModuleDeclaredName(property.GetMethod!, out var getterName))
-			return false;
+			return null;
 
-		expression = new CallExpression(new Identifier(getterName), NodeList.Empty<Expression>(), optional: false);
-		return true;
+		return new CallExpression(new Identifier(getterName), NodeList.Empty<Expression>(), optional: false);
 	}
 
-	private bool TryBuildCurrentModulePropertySetterCall(IPropertySymbol property, Expression value, out Expression? expression)
+	private Expression? TryBuildCurrentModulePropertySetterCall(IPropertySymbol property, Expression value)
 	{
-		expression = null;
 		if (!property.IsStatic || property.SetMethod is null)
-			return false;
+			return null;
 
 		if (!TryGetCurrentModuleDeclaredName(property.SetMethod, out var setterName))
-			return false;
+			return null;
 
-		expression = new CallExpression(new Identifier(setterName), NodeList.From(value), optional: false);
-		return true;
+		return new CallExpression(new Identifier(setterName), NodeList.From(value), optional: false);
 	}
 
 	private bool IsCurrentModuleRuntimeIndexer(IPropertySymbol property)
@@ -802,18 +795,16 @@ public partial class SemanticWalker
 				$"Range-based indexer '{operation.Property.OriginalDefinition.ToDisplayString(Format.NameFormat)}' must be bound to an emitted accessor or an explicit host mapping.");
 	}
 
-	private bool TryBuildCurrentModuleIndexerGetterCall(
+	private Expression? TryBuildCurrentModuleIndexerGetterCall(
 		IPropertySymbol property,
 		Expression? instance,
-		IReadOnlyList<Expression> arguments,
-		out Expression? expression)
+		IReadOnlyList<Expression> arguments)
 	{
-		expression = null;
 		if (instance is null ||
 			property.GetMethod is null ||
 			!IsCurrentModuleRuntimeIndexer(property))
 		{
-			return false;
+			return null;
 		}
 
 		var helper = new MemberExpression(
@@ -822,23 +813,20 @@ public partial class SemanticWalker
 				? LibraryImports.GetMemberName(property.GetMethod) : Util.GetMemberIndexerAccessorHelperName(property.GetMethod)),
 			computed: false,
 			optional: false);
-		expression = new CallExpression(helper, NodeList.From(arguments), optional: false);
-		return true;
+		return new CallExpression(helper, NodeList.From(arguments), optional: false);
 	}
 
-	private bool TryBuildCurrentModuleIndexerSetterCall(
+	private Expression? TryBuildCurrentModuleIndexerSetterCall(
 		IPropertySymbol property,
 		Expression? instance,
 		IReadOnlyList<Expression> arguments,
-		Expression value,
-		out Expression? expression)
+		Expression value)
 	{
-		expression = null;
 		if (instance is null ||
 			property.SetMethod is null ||
 			!IsCurrentModuleRuntimeIndexer(property))
 		{
-			return false;
+			return null;
 		}
 
 		var setterArguments = new List<Expression>(arguments.Count + 1);
@@ -850,30 +838,23 @@ public partial class SemanticWalker
 				? LibraryImports.GetMemberName(property.SetMethod) : Util.GetMemberIndexerAccessorHelperName(property.SetMethod)),
 			computed: false,
 			optional: false);
-		expression = new CallExpression(helper, NodeList.From(setterArguments), optional: false);
-		return true;
+		return new CallExpression(helper, NodeList.From(setterArguments), optional: false);
 	}
 
-	private bool TryBuildImportedModulePropertySetterCall(IPropertySymbol property, SenseArgument context, Expression value, out Expression? expression)
+	private Expression? TryBuildImportedModulePropertySetterCall(IPropertySymbol property, SenseArgument context, Expression value)
 	{
-		expression = null;
 		if (!property.IsStatic || property.SetMethod is null)
-			return false;
+			return null;
 		if (LibraryImports?.ContainsMember(property) == true)
 		{
 			var target = new MemberExpression(BuildFullTypeName(property.ContainingType, context)!,
 				new Identifier(LibraryImports.GetMemberName(property)), false, false);
-			expression = new AssignmentExpression(Operator.Assignment, target, value);
-			return true;
+			return new AssignmentExpression(Operator.Assignment, target, value);
 		}
 
 		var setterName = GetMethodConfigOrWhiteListName(property.SetMethod);
-		if (!TryBuildImportedModuleMember(property.ContainingType, setterName, context, out var setter, property) ||
-			setter is null)
-			return false;
-
-		expression = new CallExpression(setter, NodeList.From(value), optional: false);
-		return true;
+		TryBuildImportedModuleMember(property.ContainingType, setterName, context, out var setter, property);
+		return setter is null ? null : new CallExpression(setter, NodeList.From(value), optional: false);
 	}
 
 	/// <summary>
@@ -1579,7 +1560,7 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 		if (RequiresArrayReceiverCaching(indexOperation))
 			target = MaterializePropertyMutationOperand(target, ownerOperation, argument, initializations, $"array{initializations.Count}");
 
-		if (TryUnwrapArrayFromEndIndex(indexOperation, out var unary))
+		if (TryUnwrapFromEndIndexArgument(indexOperation, out var unary))
 		{
 			var lengthAccess = new MemberExpression(target, new Identifier("length"), computed: false, optional: false);
 			var innerIndex = Translate<Expression>(unary.Operand, argument);
@@ -1636,7 +1617,7 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 		{
 			var indexType = (INamedTypeSymbol)indexOperation.Type!;
 			var length = new MemberExpression(target, new Identifier("length"), computed: false, optional: false);
-			var offset = BuildMaterializedIndexOffset(ownerOperation, indexOperation, indexType, length, argument);
+			var offset = BuildMaterializedIndexOffset(ownerOperation, indexType, Translate<Expression>(indexOperation, argument), length, argument);
 			return new MemberExpression(target, offset, computed: true, optional: false);
 		}
 
@@ -1662,7 +1643,7 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 		if (boundaryOperation is null)
 			return null;
 
-		if (TryUnwrapArrayFromEndIndex(boundaryOperation, out var fromEnd))
+		if (TryUnwrapFromEndIndexArgument(boundaryOperation, out var fromEnd))
 			return BuildArrayFromEndIndex(target, fromEnd, argument);
 
 		// The language-level array range protocol uses numeric offsets. An implicit int -> Index
@@ -1674,18 +1655,18 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 		// Convert its carrier to the numeric offset expected by Array.prototype.slice.
 		var indexType = (INamedTypeSymbol)boundaryOperation.Type!;
 		var length = new MemberExpression(target, new Identifier("length"), computed: false, optional: false);
-		return BuildMaterializedIndexOffset(ownerOperation, boundaryOperation, indexType, length, argument);
+		return BuildMaterializedIndexOffset(ownerOperation, indexType, Translate<Expression>(boundaryOperation, argument), length, argument);
 	}
 
 	private static bool RequiresArrayReceiverCaching(IOperation indexOperation)
 	{
-		if (TryUnwrapArrayFromEndIndex(indexOperation, out _))
+		if (TryUnwrapFromEndIndexArgument(indexOperation, out _))
 			return true;
 
 		if (indexOperation is IRangeOperation range)
 		{
-			return RequiresArrayRangeBoundaryLength(range.LeftOperand) ||
-				RequiresArrayRangeBoundaryLength(range.RightOperand);
+			return RequiresIndexLengthAccess(range.LeftOperand) ||
+				RequiresIndexLengthAccess(range.RightOperand);
 		}
 
 		// Stored Index/Range carriers call a mapper with receiver.length and therefore need a
@@ -1693,19 +1674,19 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 		return IsSystemIndexType(indexOperation.Type) || IsSystemRangeType(indexOperation.Type);
 	}
 
-	private static bool RequiresArrayRangeBoundaryLength(IOperation? boundaryOperation)
+	private static bool RequiresIndexLengthAccess(IOperation? boundaryOperation)
 	{
 		if (boundaryOperation is null)
 			return false;
 
-		if (TryUnwrapArrayFromEndIndex(boundaryOperation, out _))
+		if (TryUnwrapFromEndIndexArgument(boundaryOperation, out _))
 			return true;
 
 		return IsSystemIndexType(boundaryOperation.Type) &&
 			!TryUnwrapFromStartIndexArgument(boundaryOperation, out _);
 	}
 
-	private static bool TryUnwrapArrayFromEndIndex(IOperation? operation, out IUnaryOperation unary)
+	private static bool TryUnwrapFromEndIndexArgument(IOperation? operation, out IUnaryOperation unary)
 	{
 		if (operation is IUnaryOperation { OperatorKind: UnaryOperatorKind.Hat } hat)
 		{
@@ -1713,8 +1694,8 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 			return true;
 		}
 
-		if (operation is IConversionOperation conversion)
-			return TryUnwrapArrayFromEndIndex(conversion.Operand, out unary);
+		if (operation is IConversionOperation { Conversion.IsIdentity: true } conversion)
+			return TryUnwrapFromEndIndexArgument(conversion.Operand, out unary);
 
 		unary = null!;
 		return false;
@@ -1733,8 +1714,7 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 	/// LengthSymbol / IndexerSymbol 做受控 lowering：
 	/// - Index: 归一化为真实 int 偏移后，再走底层 indexer/read helper
 	/// - Range: 归一化为 start/end-exclusive，再走底层 slice/indexer helper
-	/// - 仅支持可直接归一化的语言级写法（如 `^1`、`1..^1`、隐式 int -> Index）
-	/// - 显式的 System.Index/System.Range 值对象若不能在当前节点直接归一化，则拒绝生成
+	/// - 直接语法用整数偏移；物化的 System.Index/System.Range 通过 CLR carrier 转换
 	/// </summary>
 	/// <param name="operation">当前访问的operation</param>
 	/// <param name="argument">用于存放当前operation内部需要的全局变量定义</param>
@@ -1776,33 +1756,53 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 		var resolvedHostType = operation.Instance.Type!;
 		var translatedInstance = Translate<Expression>(operation.Instance, argument);
 
-		if (cacheForRepeatedReadWrite || RequiresImplicitIndexerLengthAccess(operation.Argument))
-			translatedInstance = MaterializePropertyMutationOperand(translatedInstance, ownerOperation, argument, initializations, "iinst");
-
-		Expression? lengthExpr = null;
-		Expression GetLengthExpr()
+		var isRangeSyntax = TryGetRangeArgument(operation.Argument, out var rangeArgument);
+		var requiresLength = isRangeSyntax
+			? rangeArgument.RightOperand is null ||
+				RequiresIndexLengthAccess(rangeArgument.LeftOperand) ||
+				RequiresIndexLengthAccess(rangeArgument.RightOperand)
+			: IsSystemRangeType(operation.Argument.Type) || RequiresIndexLengthAccess(operation.Argument);
+		if (cacheForRepeatedReadWrite || requiresLength || isRangeSyntax)
 		{
-			if (lengthExpr is not null)
-				return lengthExpr;
-
-			lengthExpr = BuildImplicitIndexerLengthAccess(operation, operation.LengthSymbol, translatedInstance, argument, resolvedHostType);
-			return lengthExpr;
+			var snapshotReceiver = isRangeSyntax
+				? HasNonconstantIndexInput(rangeArgument.LeftOperand) || HasNonconstantIndexInput(rangeArgument.RightOperand)
+				: TryUnwrapFromEndIndexArgument(operation.Argument, out var fromEnd) && !fromEnd.Operand.ConstantValue.HasValue;
+			translatedInstance = MaterializePropertyMutationOperand(
+				translatedInstance, ownerOperation, argument, initializations, "iinst", snapshotLocals: snapshotReceiver);
 		}
 
-		if (TryGetRangeArgument(operation.Argument, out var rangeArgument))
+		var prefix = initializations;
+		Expression GetLengthExpr() => BuildImplicitIndexerLengthAccess(
+			operation, operation.LengthSymbol, translatedInstance, argument, resolvedHostType);
+		Expression Snapshot(Expression expression, string slot) => MaterializePropertyMutationOperand(
+			expression, ownerOperation, argument, prefix, slot, snapshotLocals: true);
+
+		if (isRangeSyntax)
 		{
-			var startExpr = BuildImplicitRangeBoundaryExpression(operation, rangeArgument.LeftOperand, GetLengthExpr, argument)
-				?? new NumericLiteral(0, "0");
-			var endExpr = BuildImplicitRangeBoundaryExpression(operation, rangeArgument.RightOperand, GetLengthExpr, argument)
-				?? GetLengthExpr();
-			// Slice(start, length) consumes start twice: once as its first argument and once in
-			// end - start. Materialize calls and other unstable boundaries before composing it.
-			startExpr = MaterializePropertyMutationOperand(
-				startExpr,
-				ownerOperation,
-				argument,
-				initializations,
-				"irange-start");
+			// C# evaluates both bounds before reading Length/Count. Snapshot their inputs first,
+			// then share one length read and reuse the normalized start for Slice(start, end - start).
+			var start = rangeArgument.LeftOperand;
+			var end = rangeArgument.RightOperand;
+			var startInput = start is null ? null : Snapshot(TranslateImplicitIndexInput(start, argument), "irange-left");
+			var endInput = end is null ? null : TranslateImplicitIndexInput(end, argument);
+			Expression? length = null;
+			if (requiresLength)
+			{
+				if (endInput is not null)
+					endInput = Snapshot(endInput, "irange-right");
+				length = GetLengthExpr();
+				if (RequiresIndexLengthAccess(start) && (end is null || RequiresIndexLengthAccess(end)))
+					length = Snapshot(length, "irange-length");
+			}
+
+			var startExpr = start is null
+				? new NumericLiteral(0, "0")
+				: MaterializePropertyMutationOperand(
+					BuildImplicitIndexOffset(operation, start, startInput!, length, argument),
+					ownerOperation, argument, initializations, "irange-start");
+			var endExpr = end is null
+				? length!
+				: BuildImplicitIndexOffset(operation, end, endInput!, length, argument);
 			arguments = BuildImplicitRangeArguments(startExpr, endExpr);
 		}
 		else if (IsSystemRangeType(operation.Argument.Type))
@@ -1817,12 +1817,12 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 		}
 		else
 		{
-			var lengthForIndex = RequiresImplicitIndexerLengthAccess(operation.Argument)
-				? GetLengthExpr()
-				: null;
+			var input = TranslateImplicitIndexInput(operation.Argument, argument);
+			if (TryUnwrapFromEndIndexArgument(operation.Argument, out _))
+				input = Snapshot(input, "iindex");
 			arguments =
 			[
-				BuildImplicitIndexArgumentExpression(operation, operation.Argument, lengthForIndex, argument)
+				BuildImplicitIndexOffset(operation, operation.Argument, input, requiresLength ? GetLengthExpr() : null, argument)
 			];
 		}
 
@@ -1910,25 +1910,6 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 		readExpression = BuildImplicitIndexerReadExpression(operation, instance, arguments, argument, hostType);
 	}
 
-	private static bool RequiresImplicitIndexerLengthAccess(IOperation argumentOperation)
-	{
-		if (IsSystemRangeType(argumentOperation.Type))
-			return true;
-
-		return IsFromEndIndexArgument(argumentOperation) ||
-			(IsSystemIndexType(argumentOperation.Type) &&
-			 !TryUnwrapFromStartIndexArgument(argumentOperation, out _));
-	}
-
-	private static bool IsFromEndIndexArgument(IOperation operation)
-	{
-		if (operation is IUnaryOperation { OperatorKind: UnaryOperatorKind.Hat })
-			return true;
-
-		return operation is IConversionOperation conversion &&
-			IsFromEndIndexArgument(conversion.Operand);
-	}
-
 	private Expression BuildImplicitIndexerSetterAssignment(
 		IImplicitIndexerReferenceOperation operation,
 		SenseArgument argument,
@@ -1946,8 +1927,7 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 		if (mapperExpr is not null)
 			return mapperExpr;
 
-		if (TryBuildCurrentModuleIndexerSetterCall(property, instance, arguments, value, out var indexerSetterCall) &&
-			indexerSetterCall is not null)
+		if (TryBuildCurrentModuleIndexerSetterCall(property, instance, arguments, value) is { } indexerSetterCall)
 		{
 			return indexerSetterCall;
 		}
@@ -1985,22 +1965,40 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 			hostType);
 	}
 
-	private Expression BuildImplicitIndexArgumentExpression(
+	private static bool HasNonconstantIndexInput(IOperation? operation)
+	{
+		if (TryUnwrapFromEndIndexArgument(operation, out var fromEnd))
+			operation = fromEnd.Operand;
+		else if (operation is not null && TryUnwrapFromStartIndexArgument(operation, out var fromStart))
+			operation = fromStart;
+
+		return operation is not null && !operation.ConstantValue.HasValue;
+	}
+
+	private Expression TranslateImplicitIndexInput(IOperation operation, SenseArgument argument)
+	{
+		if (TryUnwrapFromEndIndexArgument(operation, out var fromEnd))
+			operation = fromEnd.Operand;
+		else if (TryUnwrapFromStartIndexArgument(operation, out var fromStart))
+			operation = fromStart;
+
+		return Translate<Expression>(operation, argument);
+	}
+
+	private Expression BuildImplicitIndexOffset(
 		IOperation ownerOperation,
-		IOperation argumentOperation,
-		Expression? lengthExpr,
+		IOperation operation,
+		Expression input,
+		Expression? length,
 		SenseArgument argument)
 	{
-		if (TryBuildFromEndIndexExpression(argumentOperation, lengthExpr, argument, out var fromEndExpr))
-			return fromEndExpr;
+		if (TryUnwrapFromEndIndexArgument(operation, out _))
+			return new NonLogicalBinaryExpression(Operator.Subtraction, length!, input);
 
-		if (TryUnwrapFromStartIndexArgument(argumentOperation, out var fromStartOperand))
-			return Translate<Expression>(fromStartOperand, argument);
+		if (TryUnwrapFromStartIndexArgument(operation, out _))
+			return input;
 
-		// Direct numeric and '^' forms returned above. The remaining valid implicit-indexer
-		// argument is a materialized System.Index, and length was requested before this call.
-		var indexType = (INamedTypeSymbol)argumentOperation.Type!;
-		return BuildMaterializedIndexOffset(ownerOperation, argumentOperation, indexType, lengthExpr!, argument);
+		return BuildMaterializedIndexOffset(ownerOperation, (INamedTypeSymbol)operation.Type!, input, length!, argument);
 	}
 
 	private static bool TryGetRangeArgument(IOperation operation, out IRangeOperation rangeOperation)
@@ -2011,7 +2009,7 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 			return true;
 		}
 
-		if (operation is IConversionOperation conversion &&
+		if (operation is IConversionOperation { Conversion.IsIdentity: true } conversion &&
 			IsSystemRangeType(conversion.Type) &&
 			TryGetRangeArgument(conversion.Operand, out range))
 		{
@@ -2023,36 +2021,12 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 		return false;
 	}
 
-	private bool TryBuildFromEndIndexExpression(
-		IOperation operation,
-		Expression? lengthExpr,
-		SenseArgument argument,
-		out Expression expr)
-	{
-		if (operation is IUnaryOperation unary && unary.OperatorKind == UnaryOperatorKind.Hat)
-		{
-			expr = new NonLogicalBinaryExpression(
-				Operator.Subtraction,
-				lengthExpr!,
-				Translate<Expression>(unary.Operand, argument));
-			return true;
-		}
-
-		if (operation is IConversionOperation conversion &&
-			IsSystemIndexType(conversion.Type))
-		{
-			return TryBuildFromEndIndexExpression(conversion.Operand, lengthExpr, argument, out expr);
-		}
-
-		expr = null!;
-		return false;
-	}
-
 	private static bool TryUnwrapFromStartIndexArgument(IOperation operation, out IOperation operand)
 	{
-		if (operation is IConversionOperation conversion &&
+		if (operation is IConversionOperation { Conversion.MethodSymbol: { Name: "op_Implicit" } method } conversion &&
+			IsSystemIndexType(method.ContainingType) &&
 			IsSystemIndexType(conversion.Type) &&
-			!IsSystemIndexType(conversion.Operand.Type))
+			conversion.Operand.Type?.SpecialType == SpecialType.System_Int32)
 		{
 			operand = conversion.Operand;
 			return true;
@@ -2060,29 +2034,6 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 
 		operand = null!;
 		return false;
-	}
-
-	private Expression? BuildImplicitRangeBoundaryExpression(
-		IOperation ownerOperation,
-		IOperation? boundaryOperation,
-		Func<Expression> getLengthExpr,
-		SenseArgument argument)
-	{
-		if (boundaryOperation is null)
-			return null;
-
-		if (TryBuildFromEndIndexExpression(boundaryOperation, getLengthExpr(), argument, out var fromEndExpr))
-			return fromEndExpr;
-
-		// Direct range syntax is normalized by this implicit-indexer protocol. Do not route an
-		// implicit int -> Index conversion through the standalone JIndex carrier path.
-		if (TryUnwrapFromStartIndexArgument(boundaryOperation, out var fromStartOperand))
-			return Translate<Expression>(fromStartOperand, argument);
-
-		// Range operands are either implicit int -> Index conversions, '^' expressions, or
-		// materialized Index values. The first two returned above; normalize the carrier here.
-		var indexType = (INamedTypeSymbol)boundaryOperation.Type!;
-		return BuildMaterializedIndexOffset(ownerOperation, boundaryOperation, indexType, getLengthExpr(), argument);
 	}
 
 	private List<Expression> BuildImplicitRangeArguments(
@@ -2172,8 +2123,8 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 
 	private Expression BuildMaterializedIndexOffset(
 		IOperation ownerOperation,
-		IOperation indexOperation,
 		INamedTypeSymbol indexType,
+		Expression index,
 		Expression lengthExpr,
 		SenseArgument argument)
 	{
@@ -2184,7 +2135,6 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 			.OfType<IMethodSymbol>()
 			.Single();
 
-		var index = Translate<Expression>(indexOperation, argument);
 		return GetWhiteListExpression(getOffset, argument, [lengthExpr], index, out _, ownerOperation)
 			?? HandleTransformationFailure<Expression>(
 				ownerOperation,
@@ -2385,8 +2335,7 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 		if (instance is not null && string.IsNullOrEmpty(alias) && IsErasedUnionProjectionProperty(operation.Property))
 			return WithOriginIfMissing(BuildErasedUnionProjection(operation, instance, argument), operation);
 
-		if (TryBuildCurrentModuleIndexerGetterCall(operation.Property, instance, arguments, out var indexerGetterCall) &&
-			indexerGetterCall is not null)
+		if (TryBuildCurrentModuleIndexerGetterCall(operation.Property, instance, arguments) is { } indexerGetterCall)
 		{
 			return WithOriginIfMissing(indexerGetterCall, operation);
 		}
@@ -2450,12 +2399,10 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 		// 检查属性是否是静态成员
 		if (operation.Property.IsStatic && runtimeHostType is INamedTypeSymbol)
 		{
-			if (TryBuildCurrentModulePropertyGetterCall(operation.Property, out var currentModuleProperty) &&
-				currentModuleProperty is not null)
+			if (TryBuildCurrentModulePropertyGetterCall(operation.Property) is { } currentModuleProperty)
 				return WithOriginIfMissing(currentModuleProperty, operation);
 
-			if (TryBuildImportedModulePropertyAccess(operation.Property, argument, out var importedProperty) &&
-				importedProperty is not null)
+			if (TryBuildImportedModulePropertyAccess(operation.Property, argument) is { } importedProperty)
 				return WithOriginIfMissing(NormalizeOptionalRead(operation.Property, importedProperty), operation);
 
 			if (TryBuildPreferredRuntimeStaticMemberAccess(operation.Property, operation.Syntax, operation.SemanticModel!, propertyName!, argument) is { } preferredStaticProperty)
@@ -2485,11 +2432,11 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 		if (RuntimeWitnesses?.GetSlots(operation.Method).IsDefaultOrEmpty == false)
 			return HandleTransformationFailure<Node>(operation, GenericRuntimeWitness.DirectCallRequired);
 
-		var reference = TranslateMethodReference(operation, argument);
+		var callee = TranslateMethodReference(operation, argument);
 		var fixedArguments = ReadFixedArguments(operation.Method);
 		var adaptsArguments = operation.Method.Parameters.Any(NeedsArgumentAdapter);
-		if (reference is not Expression callee || fixedArguments.Length == 0 && !adaptsArguments && !Util.HasOptionalRead(operation.Method))
-			return reference;
+		if (fixedArguments.Length == 0 && !adaptsArguments && !Util.HasOptionalRead(operation.Method))
+			return callee;
 
 		// Capture the already-bound callable when the method group is created.
 		// Forward the supplied arity and normalize the result when it is invoked.
@@ -2516,12 +2463,12 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 		return WithOriginIfMissing(new CallExpression(capture, NodeList.From(callee), optional: false), operation);
 	}
 
-	private Node? TranslateMethodReference(IMethodReferenceOperation operation, SenseArgument argument)
+	private Expression TranslateMethodReference(IMethodReferenceOperation operation, SenseArgument argument)
 	{
 		if (IsPartialRecordRead(operation.Method))
-			return HandleTransformationFailure<Node>(operation, "PartialRecord requires a direct call with a property selector.");
+			return HandleTransformationFailure<Expression>(operation, "PartialRecord requires a direct call with a property selector.");
 		if (operation.Method.Parameters.Any(PropertyPathSelector.IsPathParameter))
-			return HandleTransformationFailure<Node>(operation, PropertyPathSelector.DirectCallRequired);
+			return HandleTransformationFailure<Expression>(operation, PropertyPathSelector.DirectCallRequired);
 
 		if (Host?.RewriteMethodReferencePreorder(operation, argument) is Expression preorderHostExpression)
 			return WithOriginIfMissing(preorderHostExpression, operation);
@@ -2705,8 +2652,8 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 					: forward;
 			}
 
-			if (!operation.Method.IsStatic)
-				instance = MaterializeMethodReferenceReceiver(instance, operation, argument, initializations);
+			// A static method group with a receiver already took the bound extension path.
+			instance = MaterializeMethodReferenceReceiver(instance, operation, argument, initializations);
 		}
 		Expression callee = new Identifier(methodName!);
 		if (instance is null)
@@ -2816,9 +2763,8 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 
 	private static int GetMethodReferenceDelegateParameterCount(IMethodReferenceOperation operation)
 	{
-		// C# method groups have no standalone value: Roslyn only binds this operation under
-		// a delegate conversion/creation, so either the operation or its parent owns the type.
-		var delegateType = (INamedTypeSymbol)(operation.Type ?? operation.Parent!.Type!);
+		// The method group is typeless. The enclosing delegate creation supplies its signature.
+		var delegateType = (INamedTypeSymbol)operation.Parent!.Type!;
 		return delegateType.DelegateInvokeMethod!.Parameters.Length;
 	}
 

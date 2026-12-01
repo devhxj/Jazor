@@ -122,9 +122,9 @@ public partial class SemanticWalker
             {
                 if (placeholder.PlaceholderKind == InterpolatedStringArgumentPlaceholderKind.CallsiteReceiver)
                 {
-                    // A base call must keep its original super dispatch. Other receiver shapes
-                    // are stabilized at the original callee position, before any argument.
-                    if (operation.Instance is null || IsBaseInstanceReference(operation.Instance) ||
+                    // Roslyn only binds a receiver placeholder for a call with an instance.
+                    // Keep super dispatch intact and stabilize other supported receivers before any argument.
+                    if (IsBaseInstanceReference(operation.Instance) ||
                         operation.Instance is IConditionalAccessInstanceOperation)
                         return RejectHandler<HandlerDependencies>(handler, "This invocation cannot supply a handler receiver dependency.");
                     receiver ??= CreateHandlerTemporary(operation, argument, "receiver");

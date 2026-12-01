@@ -201,7 +201,7 @@ public partial class SemanticWalker
 	{
 		var bodyContext = context.EnterScope(bodyOperation, ScopeSite.NestedBlock());
 		var pendingStatements = bodyOperation is IBlockOperation blockOperation
-			? TranslateOperationsToStatementsCore(blockOperation.Operations, bodyContext)
+			? LowerLabelDispatch(blockOperation, bodyContext) ?? TranslateOperationsToStatementsCore(blockOperation.Operations, bodyContext)
 			: TranslateOperationsToStatements([bodyOperation], bodyContext);
 		return MaterializeScopedStatements(bodyContext, pendingStatements);
 	}

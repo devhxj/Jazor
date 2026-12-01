@@ -2,6 +2,7 @@ using System.Numerics;
 using Acornima;
 using Acornima.Ast;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace Jazor.Compiler;
@@ -21,6 +22,71 @@ public partial class SemanticWalker
             _ => default
         };
     }
+
+    private static Expression ReadCharacterCodeUnit(Expression value)
+        => new CallExpression(new MemberExpression(value, new Identifier("charCodeAt"), false, false),
+            NodeList.From<Expression>(new NumericLiteral(0, "0")), false);
+
+    private static Expression ConvertImplicitNumericValue(
+        CSharpCompilation compilation, ITypeSymbol source, ITypeSymbol target, Expression value)
+    {
+        var from = UnwrapNullableValueType(source);
+        var to = UnwrapNullableValueType(target);
+        var conversion = compilation.ClassifyConversion(from, to);
+        if (!conversion.IsImplicit || !conversion.IsNumeric)
+            return value;
+
+        var fromWidth = IntegralWidth(from).Bits;
+        var toWidth = IntegralWidth(to).Bits;
+        var isCharacter = from.SpecialType == SpecialType.System_Char;
+        var toSingle = to.SpecialType == SpecialType.System_Single;
+        var toDouble = to.SpecialType == SpecialType.System_Double;
+        if (!(toWidth != 0 || toSingle || toDouble) ||
+            !(isCharacter || toSingle || fromWidth == 64 && toDouble || fromWidth != 64 && toWidth == 64))
+            return value;
+
+        if (!IsNullableType(source))
+            return ConvertPresent(value);
+
+        return JavaScriptAstFactory.CreateSingleEvaluationArrowInvocation([("$slot", value)], args =>
+            new ConditionalExpression(new NonLogicalBinaryExpression(Operator.StrictEquality, args[0], Null),
+                Null, ConvertPresent(args[0])));
+
+        Expression ConvertPresent(Expression present)
+        {
+            if (isCharacter)
+                present = ReadCharacterCodeUnit(present);
+            if (toWidth == 64)
+                return new CallExpression(new Identifier("BigInt"), NodeList.From(present), false);
+            if (toSingle && fromWidth == 64)
+                return ConvertWideIntegerToSingle(present);
+
+            if (fromWidth == 64)
+                present = new CallExpression(new Identifier("Number"), NodeList.From(present), false);
+            return toSingle ? NumericCall("Math", "fround", present) : present;
+        }
+    }
+
+    private static Expression ConvertWideIntegerToSingle(Expression value)
+        => JavaScriptAstFactory.CreateSingleEvaluationArrowInvocation([("$wide", value)], args =>
+        {
+            var wide = args[0];
+            Expression Big(long number) => new BigIntLiteral(new BigInteger(number),
+                number.ToString(System.Globalization.CultureInfo.InvariantCulture) + "n");
+            Expression Number(Expression operand) => new CallExpression(new Identifier("Number"), NodeList.From(operand), false);
+
+            // Number can erase the bit that distinguishes a float midpoint from its neighbors.
+            // Reduce to an exact 53-bit magnitude and retain a sticky low bit before fround.
+            var outside = new LogicalExpression(Operator.LogicalOr,
+                new NonLogicalBinaryExpression(Operator.LessThan, wide, Big(-9007199254740992)),
+                new NonLogicalBinaryExpression(Operator.GreaterThan, wide, Big(9007199254740992)));
+            var lowBits = new NonLogicalBinaryExpression(Operator.BitwiseAnd, wide, Big(2047));
+            var sticky = new ConditionalExpression(lowBits, Big(1), Big(0));
+            var shifted = new NonLogicalBinaryExpression(Operator.RightShift, wide, Big(11));
+            var roundedToOdd = new NonLogicalBinaryExpression(Operator.BitwiseOr, shifted, sticky);
+            var scaled = new NonLogicalBinaryExpression(Operator.Multiplication, Number(roundedToOdd), new NumericLiteral(2048, "2048"));
+            return NumericCall("Math", "fround", new ConditionalExpression(outside, scaled, Number(wide)));
+        });
 
     private static Expression NumericCall(string owner, string name, params Expression[] arguments)
         => new CallExpression(new MemberExpression(new Identifier(owner), new Identifier(name), false, false), NodeList.From(arguments), false);

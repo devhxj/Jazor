@@ -210,8 +210,9 @@ public sealed partial class SemanticWalker
                     operation = conversion.Operand;
                     continue;
                 case IDelegateCreationOperation delegateCreation:
-                    operation = delegateCreation.Target;
-                    continue;
+                    // A bound delegate creation exposes its lambda or method reference
+                    // directly. Only the outer value can have a reference conversion.
+                    return delegateCreation.Target;
                 default:
                     return operation;
             }

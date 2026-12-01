@@ -347,17 +347,24 @@ public sealed class CompilerCoverage98BoundaryTests
 
         var getter = typeof(SemanticWalker).GetMethods(BindingFlags.Instance | BindingFlags.NonPublic)
             .Single(static method => method.Name == "TryBuildCurrentModuleIndexerGetterCall");
-        var getterArgs = new object?[] { indexer, new Identifier("host"), new Expression[] { new NumericLiteral(0, "0") }, null };
-        Assert.IsTrue((bool)getter.Invoke(walker, getterArgs)!);
-        var getterFalseArgs = new object?[] { value, new Identifier("host"), Array.Empty<Expression>(), null };
-        Assert.IsFalse((bool)getter.Invoke(walker, getterFalseArgs)!);
+        var host = new Identifier("host");
+        Expression[] indices = [new NumericLiteral(0, "0")];
+        var getterCall = Assert.IsInstanceOfType<CallExpression>(getter.Invoke(walker, [indexer, host, indices]));
+        Assert.AreEqual($"host.{Util.GetMemberIndexerAccessorHelperName(indexer.GetMethod!)}",
+            getterCall.Callee.ToKnRECMAScript());
+        Assert.AreSame(indices[0], getterCall.Arguments.Single());
+        Assert.IsNull(getter.Invoke(walker, [value, host, Array.Empty<Expression>()]));
 
         var setter = typeof(SemanticWalker).GetMethods(BindingFlags.Instance | BindingFlags.NonPublic)
             .Single(static method => method.Name == "TryBuildCurrentModuleIndexerSetterCall");
-        var setterArgs = new object?[] { indexer, new Identifier("host"), new Expression[] { new NumericLiteral(0, "0") }, new NumericLiteral(1, "1"), null };
-        Assert.IsTrue((bool)setter.Invoke(walker, setterArgs)!);
-        var setterFalseArgs = new object?[] { value, new Identifier("host"), Array.Empty<Expression>(), new NumericLiteral(1, "1"), null };
-        Assert.IsFalse((bool)setter.Invoke(walker, setterFalseArgs)!);
+        var assignedValue = new NumericLiteral(1, "1");
+        var setterCall = Assert.IsInstanceOfType<CallExpression>(setter.Invoke(walker, [indexer, host, indices, assignedValue]));
+        Assert.AreEqual($"host.{Util.GetMemberIndexerAccessorHelperName(indexer.SetMethod!)}",
+            setterCall.Callee.ToKnRECMAScript());
+        Assert.HasCount(2, setterCall.Arguments);
+        Assert.AreSame(indices[0], setterCall.Arguments[0]);
+        Assert.AreSame(assignedValue, setterCall.Arguments[1]);
+        Assert.IsNull(setter.Invoke(walker, [value, host, Array.Empty<Expression>(), assignedValue]));
 
         var fieldName = GetPrivateInstance(typeof(SemanticWalker), "GetFieldName", typeof(IFieldSymbol));
         Assert.AreEqual("1", ((Expression)fieldName.Invoke(walker, [constant])!).ToKnRECMAScript());
@@ -583,12 +590,13 @@ public sealed class CompilerCoverage98BoundaryTests
             typeof(SemanticWalker),
             "IsRuntimeTypeAssignableToInterface",
             typeof(ITypeSymbol),
-            typeof(ITypeSymbol));
-        Assert.IsTrue((bool)assignable.Invoke(null, [marker, marker])!);
-        Assert.IsTrue((bool)assignable.Invoke(null, [impl, marker])!);
-        Assert.IsFalse((bool)assignable.Invoke(null, [impl, compilation.GetTypeByMetadataName("System.IDisposable")!])!);
-        Assert.IsFalse((bool)assignable.Invoke(null, [compilation.GetSpecialType(SpecialType.System_String), marker])!);
-        Assert.IsFalse((bool)assignable.Invoke(null, [nullable, marker])!);
+            typeof(ITypeSymbol),
+            typeof(CSharpCompilation));
+        Assert.IsTrue((bool)assignable.Invoke(null, [marker, marker, compilation])!);
+        Assert.IsTrue((bool)assignable.Invoke(null, [impl, marker, compilation])!);
+        Assert.IsFalse((bool)assignable.Invoke(null, [impl, compilation.GetTypeByMetadataName("System.IDisposable")!, compilation])!);
+        Assert.IsFalse((bool)assignable.Invoke(null, [compilation.GetSpecialType(SpecialType.System_String), marker, compilation])!);
+        Assert.IsFalse((bool)assignable.Invoke(null, [nullable, marker, compilation])!);
 
         var resolveSource = GetPrivateStatic(typeof(SemanticWalker), "ResolveIsTypeSourceOperation", typeof(IOperation));
         var isTypes = body.Descendants().OfType<IIsTypeOperation>().ToArray();
@@ -623,7 +631,7 @@ public sealed class CompilerCoverage98BoundaryTests
 
         var genericType = compilation.GetTypeByMetadataName("GenericPattern`2")!;
         var genericParameter = genericType.TypeParameters[0];
-        Assert.IsTrue((bool)assignable.Invoke(null, [genericParameter, marker])!);
+        Assert.IsTrue((bool)assignable.Invoke(null, [genericParameter, marker, compilation])!);
     }
 
     [TestMethod]
@@ -1233,7 +1241,7 @@ public sealed class CompilerCoverage98BoundaryTests
     }
 
     [TestMethod]
-    public void SemanticWalkerCreationHelpers_CoverKeyKindsAndReceiverCaching()
+    public void SemanticWalkerCreationHelpers_CoverKeyKindsAndMemberInitializers()
     {
         var compilation = CreateCompilation(
             """
@@ -1283,25 +1291,12 @@ public sealed class CompilerCoverage98BoundaryTests
             "BuildMemberInitializerReceiver",
             typeof(IMemberInitializerOperation),
             typeof(Expression),
-            typeof(SenseArgument));
-        var walker = new SemanticWalker(true);
-        Assert.IsNotNull(receiver.Invoke(walker, [nestedInitializer, new Identifier("owner"), new SenseArgument()]));
-
-        var materialize = GetPrivateInstance(
-            typeof(SemanticWalker),
-            "MaterializeMemberInitializerReceiver",
-            typeof(Expression),
-            typeof(IOperation),
             typeof(SenseArgument),
             typeof(List<Expression>));
-        var operation = block;
+        var walker = new SemanticWalker(true);
         var initializations = new List<Expression>();
-        Assert.IsInstanceOfType<Identifier>(materialize.Invoke(walker, [new Identifier("owner"), operation, new SenseArgument(), initializations]));
+        Assert.IsNotNull(receiver.Invoke(walker, [nestedInitializer, new Identifier("owner"), new SenseArgument(), initializations]));
         Assert.IsEmpty(initializations);
-        var callInitializations = new List<Expression>();
-        var cached = materialize.Invoke(walker, [new CallExpression(new Identifier("create"), NodeList.Empty<Expression>(), false), operation, new SenseArgument(), callInitializations]);
-        Assert.IsInstanceOfType<Identifier>(cached);
-        Assert.IsNotEmpty(callInitializations);
     }
 
     [TestMethod]
@@ -2326,12 +2321,13 @@ public sealed class CompilerCoverage98BoundaryTests
             typeof(SemanticWalker),
             "IsRuntimeTypeAssignableToInterface",
             typeof(ITypeSymbol),
-            typeof(ITypeSymbol));
+            typeof(ITypeSymbol),
+            typeof(CSharpCompilation));
         var fooInterface = compilation.GetTypeByMetadataName("IFoo")!;
-        Assert.IsTrue((bool)assignableToInterface.Invoke(null, [genericMethod.TypeParameters[0], fooInterface])!);
-        Assert.IsTrue((bool)assignableToInterface.Invoke(null, [genericMethod.TypeParameters[1], fooInterface])!);
-        Assert.IsTrue((bool)assignableToInterface.Invoke(null, [genericMethod.TypeParameters[2], fooInterface])!);
-        Assert.IsFalse((bool)assignableToInterface.Invoke(null, [compilation.GetSpecialType(SpecialType.System_Int32), fooInterface])!);
+        Assert.IsTrue((bool)assignableToInterface.Invoke(null, [genericMethod.TypeParameters[0], fooInterface, compilation])!);
+        Assert.IsTrue((bool)assignableToInterface.Invoke(null, [genericMethod.TypeParameters[1], fooInterface, compilation])!);
+        Assert.IsTrue((bool)assignableToInterface.Invoke(null, [genericMethod.TypeParameters[2], fooInterface, compilation])!);
+        Assert.IsFalse((bool)assignableToInterface.Invoke(null, [compilation.GetSpecialType(SpecialType.System_Int32), fooInterface, compilation])!);
 
         var resolvePatternSource = GetPrivateStatic(
             typeof(SemanticWalker),
@@ -3200,14 +3196,15 @@ public sealed class CompilerCoverage98BoundaryTests
             typeof(SemanticWalker),
             "IsRuntimeTypeAssignableToInterface",
             typeof(ITypeSymbol),
-            typeof(ITypeSymbol));
-        Assert.IsTrue((bool)assignable.Invoke(null, [implements, contract])!);
-        Assert.IsFalse((bool)assignable.Invoke(null, [plain, contract])!);
+            typeof(ITypeSymbol),
+            typeof(CSharpCompilation));
+        Assert.IsTrue((bool)assignable.Invoke(null, [implements, contract, compilation])!);
+        Assert.IsFalse((bool)assignable.Invoke(null, [plain, contract, compilation])!);
         var genericParameter = host.GetMembers("GenericConstraint")
             .OfType<IMethodSymbol>()
             .Single()
             .TypeParameters[0];
-        Assert.IsTrue((bool)assignable.Invoke(null, [genericParameter, contract])!);
+        Assert.IsTrue((bool)assignable.Invoke(null, [genericParameter, contract, compilation])!);
 
         var resolveSource = GetPrivateStatic(typeof(SemanticWalker), "ResolveIsTypeSourceOperation", typeof(IOperation));
         var typeChecks = block.DescendantsAndSelf().OfType<IIsTypeOperation>().ToArray();

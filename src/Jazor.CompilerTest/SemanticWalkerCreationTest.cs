@@ -389,6 +389,38 @@ public sealed class SemanticWalkerCreationTest
     }
 
     [TestMethod]
+    [DataRow("in string key, int value", "Add(in string, int)")]
+    [DataRow("string key, in int value", "Add(string, in int)")]
+    public void VisitObjectCreation_ObjectLiteralCollectionAddWithReadonlyReference_ReportsBoundMember(
+        string parameters, string signature)
+    {
+        var block = GetBlockOperation($$"""
+            [ECMAScript]
+            [System.ComponentModel.Description("@#")]
+            sealed record ObjectLiteralBag : System.Collections.IEnumerable
+            {
+                public void Add({{parameters}}) { }
+                public System.Collections.IEnumerator GetEnumerator() => throw new System.NotImplementedException();
+            }
+
+            class TestClass
+            {
+                void TestMethod()
+                {
+                    var value = new ObjectLiteralBag { { "count", 42 } };
+                }
+            }
+            """);
+
+        var operation = GetObjectCreationOperationAt(block);
+        var exception = Assert.ThrowsExactly<OperationTransformationException>(() =>
+            new SemanticWalker(true).VisitObjectCreation(operation, new()));
+
+        StringAssert.Contains(exception.Message, "ObjectLiteralBag." + signature);
+        StringAssert.Contains(exception.Message, "requires an instance Add(key, value)");
+    }
+
+    [TestMethod]
     public void VisitObjectCreation_UnsupportedExternalType_Throws()
     {
         var block = GetBlockOperation(@"

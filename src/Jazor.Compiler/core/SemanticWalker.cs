@@ -180,7 +180,7 @@ public sealed partial class SemanticWalker : OperationVisitor<SenseArgument, Nod
                     else if (displayName == "System.DateTimeOffset")
                         return (TypeMapper.Object, "Object");
 
-                    else if (IsSystemHalfType(typeSymbol) || displayName == "System.Half")
+                    else if (IsSystemHalfType(typeSymbol))
                         return (TypeMapper.Number, "Number");
 
                     else if (displayName == "System.TimeOnly")
@@ -237,8 +237,18 @@ public sealed partial class SemanticWalker : OperationVisitor<SenseArgument, Nod
     }
 
     private static bool IsSystemHalfType(ITypeSymbol? typeSymbol)
-        => typeSymbol?.OriginalDefinition is { Name: "Half" } original &&
-           original.ContainingNamespace?.ToDisplayString() == "System";
+        => IsSystemValueType(typeSymbol, "Half");
+
+    private static bool IsSystemValueType(ITypeSymbol? typeSymbol, string name, int maximumArity = 0)
+        => typeSymbol is INamedTypeSymbol
+            {
+                TypeKind: TypeKind.Struct,
+                ContainingType: null,
+                ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true },
+                BaseType: { SpecialType: SpecialType.System_ValueType } valueType
+            } named &&
+            named.Name == name && named.Arity <= maximumArity &&
+            SymbolEqualityComparer.Default.Equals(named.ContainingAssembly, valueType.ContainingAssembly);
 
     private static ISymbol GetWhiteListSymbol(IMemberReferenceOperation operation)
     {
@@ -865,9 +875,7 @@ public sealed partial class SemanticWalker : OperationVisitor<SenseArgument, Nod
         if (original.IsTupleType)
             return true;
 
-        return original is INamedTypeSymbol namedType &&
-            namedType.Name == "ValueTuple" &&
-            namedType.ContainingNamespace?.ToDisplayString() == "System";
+        return IsSystemValueType(original, "ValueTuple", maximumArity: 8);
     }
 
     private bool IsPassThroughCustomOperatorFallbackAllowed(IMethodSymbol method)

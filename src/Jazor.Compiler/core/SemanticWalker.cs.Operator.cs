@@ -37,7 +37,7 @@ public partial class SemanticWalker
             Util.IsSourceRuntimeOperator(method) && TryGetCurrentModuleDeclaredName(method.ContainingType, out _);
 
     private Expression? TryBuildLiftedOperatorCall(
-        IMethodSymbol method,
+        IMethodSymbol? method,
         IOperation operation,
         SenseArgument argument,
         List<Expression> operands,
@@ -46,7 +46,7 @@ public partial class SemanticWalker
         // Cache both operands before the null test: lifting skips the operator body,
         // but each operand still evaluates exactly once even when the left is null.
         var slots = operands.Select((_, index) => (Expression)AllocatePropertyMutationTemp(operation, argument, $"lifted{index}")).ToList();
-        var call = TryBuildBoundOperatorCall(method, operation, argument, slots) ?? intrinsic?.Invoke(slots);
+        var call = (method is null ? null : TryBuildBoundOperatorCall(method, operation, argument, slots)) ?? intrinsic?.Invoke(slots);
         if (call is null)
             return null;
 

@@ -179,13 +179,16 @@ internal sealed class GenericRuntimeWitness(Compilation compilation, INamedTypeS
                     // The condition may modify a local before either arm reads it.
                     var constant = conditional.Condition.ConstantValue;
                     var condition = constant.HasValue ? constant.Value as bool? : null;
-                    if (condition != false)
+                    if (condition is bool known)
+                        pending.Push((known ? conditional.WhenTrue : conditional.WhenFalse, currentBlock, index));
+                    else
+                    {
                         pending.Push((conditional.WhenTrue, null, 0));
-                    if (condition != true)
                         pending.Push((conditional.WhenFalse, null, 0));
+                    }
                     break;
                 case ILocalReferenceOperation { Local.RefKind: RefKind.None, Type.TypeKind: TypeKind.Delegate } local:
-                    if (currentBlock is not null && FindDelegateValue(currentBlock, ref index, local.Local) is { } binding)
+                    if (currentBlock is not null && FindDelegateValue(ref currentBlock, ref index, local.Local) is { } binding)
                         pending.Push((binding, currentBlock, index));
                     else if (seen.Add(local.Local))
                         foreach (var candidate in bindings.Value[local.Local])
@@ -212,13 +215,24 @@ internal sealed class GenericRuntimeWitness(Compilation compilation, INamedTypeS
             .ToLookup(static binding => (ISymbol)binding.Local!, static binding => binding.Value!, SymbolEqualityComparer.Default);
     }
 
-    private static IOperation? FindDelegateValue(IBlockOperation block, ref int index, ILocalSymbol local)
+    private static IOperation? FindDelegateValue(ref IBlockOperation block, ref int index, ILocalSymbol local)
     {
         // A plain local assignment establishes the delegate used by a later return.
         // Unrelated constant declarations have no side effects. Stop at other
         // statements: their evaluation may write the local or merge control flow.
-        while (--index >= 0)
+        while (true)
         {
+            if (--index < 0)
+            {
+                // A bare nested block has an unconditional entry from its containing
+                // block. Branches and handlers still need the conservative lookup.
+                if (block.Parent is not IBlockOperation parent)
+                    return null;
+                index = parent.Operations.IndexOf(block);
+                block = parent;
+                continue;
+            }
+
             var statement = block.Operations[index];
             if (statement is IExpressionStatementOperation
                 {
@@ -239,8 +253,6 @@ internal sealed class GenericRuntimeWitness(Compilation compilation, INamedTypeS
             if (initializer is not { ConstantValue.HasValue: true })
                 return null;
         }
-
-        return null;
     }
 
     private Usage GetUsage(IMethodSymbol method)

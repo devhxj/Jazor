@@ -1066,13 +1066,14 @@ public sealed class CompilerPureBoundarySweepTests
         var assignable = GetPrivateStatic(
             "IsRuntimeTypeAssignableToInterface",
             typeof(ITypeSymbol),
-            typeof(ITypeSymbol));
+            typeof(ITypeSymbol),
+            typeof(CSharpCompilation));
         var markerBase = compilation.GetTypeByMetadataName("MarkerBase")!;
         var genericParameter = compilation.GetTypeByMetadataName("Generic`1")!.TypeParameters[0];
         var genericPlainParameter = compilation.GetTypeByMetadataName("GenericPlain`1")!.TypeParameters[0];
-        Assert.IsTrue((bool)assignable.Invoke(null, [genericParameter, interfaceType])!);
-        Assert.IsFalse((bool)assignable.Invoke(null, [genericPlainParameter, interfaceType])!);
-        Assert.IsFalse((bool)assignable.Invoke(null, [markerBase, compilation.GetSpecialType(SpecialType.System_IDisposable)])!);
+        Assert.IsTrue((bool)assignable.Invoke(null, [genericParameter, interfaceType, compilation])!);
+        Assert.IsFalse((bool)assignable.Invoke(null, [genericPlainParameter, interfaceType, compilation])!);
+        Assert.IsFalse((bool)assignable.Invoke(null, [markerBase, compilation.GetSpecialType(SpecialType.System_IDisposable), compilation])!);
 
         var classMatch = GetPrivateInstance(
             "BuildClassTypeMatch",
@@ -1482,10 +1483,8 @@ public sealed class CompilerPureBoundarySweepTests
             .OfType<RangeExpressionSyntax>()
             .Single();
         var indexOperation = indexModel.GetOperation(range.LeftOperand!)!;
-        var rangeLength = GetPrivateStatic("RequiresArrayRangeBoundaryLength", typeof(IOperation));
-        var indexerLength = GetPrivateStatic("RequiresImplicitIndexerLengthAccess", typeof(IOperation));
-        Assert.IsTrue((bool)rangeLength.Invoke(null, [indexOperation])!);
-        Assert.IsTrue((bool)indexerLength.Invoke(null, [indexOperation])!);
+        var requiresLength = GetPrivateStatic("RequiresIndexLengthAccess", typeof(IOperation));
+        Assert.IsTrue((bool)requiresLength.Invoke(null, [indexOperation])!);
 
         var implicitIndexCompilation = CreateCompilation(
             """
@@ -1501,8 +1500,7 @@ public sealed class CompilerPureBoundarySweepTests
             .OfType<RangeExpressionSyntax>()
             .Single();
         var implicitIndexOperation = implicitModel.GetOperation(implicitRange.LeftOperand!)!;
-        Assert.IsFalse((bool)rangeLength.Invoke(null, [implicitIndexOperation])!);
-        Assert.IsFalse((bool)indexerLength.Invoke(null, [implicitIndexOperation])!);
+        Assert.IsFalse((bool)requiresLength.Invoke(null, [implicitIndexOperation])!);
     }
 
     private static MethodInfo GetPrivateStatic(string name, params Type[] parameterTypes)

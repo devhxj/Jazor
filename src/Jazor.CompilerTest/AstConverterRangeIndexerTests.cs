@@ -157,6 +157,95 @@ public sealed class AstConverterRangeIndexerTests
             """);
     }
 
+    [TestMethod]
+    public async Task ConvertModule_ImplicitIndexAndRange_EvaluateInputsBeforeReadingLength()
+    {
+        await RunModuleAsync(
+            """
+            using System;
+
+            public static class TestModule
+            {
+                public sealed class Buffer
+                {
+                    public int Trace;
+
+                    public int Length
+                    {
+                        get { Mark(4); return 8; }
+                    }
+
+                    public int this[int index]
+                    {
+                        get { Mark(5); return index; }
+                    }
+
+                    public int Slice(int start, int length)
+                    {
+                        Mark(5);
+                        return start * 10 + length;
+                    }
+
+                    public Buffer Receiver()
+                    {
+                        Mark(1);
+                        return this;
+                    }
+
+                    public int Mark(int digit)
+                    {
+                        Trace = Trace * 10 + digit;
+                        return digit;
+                    }
+                }
+
+                public sealed class Boundary
+                {
+                    public Buffer Buffer;
+
+                    public Boundary(Buffer buffer) => Buffer = buffer;
+
+                    public static implicit operator Index(Boundary value) => ^value.Buffer.Mark(2);
+                }
+
+                public static int[] ReadIndex(Buffer buffer)
+                {
+                    int result = buffer.Receiver()[^buffer.Mark(2)];
+                    return [buffer.Trace, result];
+                }
+
+                public static int[] ReadRange(Buffer buffer)
+                {
+                    int result = buffer.Receiver()[^buffer.Mark(3)..^buffer.Mark(2)];
+                    return [buffer.Trace, result];
+                }
+
+                public static int[] ReadFromStartRange(Buffer buffer)
+                {
+                    int result = buffer.Receiver()[buffer.Mark(2)..buffer.Mark(3)];
+                    return [buffer.Trace, result];
+                }
+
+                public static int[] ReadConvertedRange(Buffer buffer)
+                {
+                    int result = buffer.Receiver()[new Boundary(buffer)..^buffer.Mark(1)];
+                    return [buffer.Trace, result];
+                }
+            }
+            """,
+            """
+            import assert from "node:assert/strict";
+            import { Buffer, ReadConvertedRange, ReadFromStartRange, ReadIndex, ReadRange } from "./scenario.mjs";
+
+            globalThis.__jazorTest("implicit Index and Range evaluate receiver, bounds, then length", () => {
+                assert.deepEqual(ReadIndex(new Buffer()), [1245, 6]);
+                assert.deepEqual(ReadRange(new Buffer()), [13245, 51]);
+                assert.deepEqual(ReadFromStartRange(new Buffer()), [1235, 21]);
+                assert.deepEqual(ReadConvertedRange(new Buffer()), [12145, 61]);
+            });
+            """);
+    }
+
     private static async Task RunModuleAsync(string source, string test)
     {
         var tree = CSharpSyntaxTree.ParseText(source, TestMetadataReferences.PreviewParseOptions, path: "RangeIndexer.cs");

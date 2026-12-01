@@ -95,28 +95,25 @@ public partial class SemanticWalker
 	/// <param name="argument">用于存放当前operation内部需要的全局变量定义</param>
 	/// <returns>Acornima的ESTree的Node</returns>
 	public override Node? VisitTuple(ITupleOperation operation, SenseArgument argument)
-	{
-		var nodes = new List<Node>();
 		// A target-typed tuple such as (value, null) can lack a natural type.
-		// Its bound type still supplies the runtime field names.
-		var tupleType = (INamedTypeSymbol)(operation.NaturalType ?? operation.Type)!;
+		=> BuildTupleLiteral(operation, (INamedTypeSymbol)(operation.Type ?? operation.NaturalType)!, argument);
+
+	private Expression BuildTupleLiteral(ITupleOperation operation, INamedTypeSymbol tupleType, SenseArgument argument)
+	{
+		var properties = new List<Node>();
 		for (var index = 0; index < operation.Elements.Length; index++)
 		{
-			var fieldName = GetTupleRuntimeFieldName(tupleType.TupleElements[index]);
-			var element = operation.Elements[index];
-			var key = new Identifier(fieldName);
-			var value = Translate<Expression>(element, argument);
-			nodes.Add(new ObjectProperty(
+			var field = tupleType.TupleElements[index];
+			properties.Add(new ObjectProperty(
 				PropertyKind.Init,
-				key: key,
-				value: value,
+				key: new Identifier(GetTupleRuntimeFieldName(field)),
+				value: TranslateTupleForTarget(operation.Elements[index], field.Type, argument),
 				computed: false,
 				shorthand: false,
-				method: false
-			));
+				method: false));
 		}
 
-		return WithOrigin(new ObjectExpression(NodeList.From(nodes)), operation);		
+		return WithOrigin(new ObjectExpression(NodeList.From(properties)), operation);
 	}
 
 	/// <summary>
@@ -151,8 +148,13 @@ public partial class SemanticWalker
 	/// 这里故意不追求“C# tuple 名字不参与类型系统”的纯语义结论，而是遵循当前编译器约定：
 	/// 位置负责语义，名字负责运行时协议，边界上由 remap 把两者接起来。
 	/// </summary>
-	private Expression TranslateTupleForTarget(IOperation source, ITypeSymbol? targetType, SenseArgument argument)
+	internal Expression TranslateTupleForTarget(IOperation source, ITypeSymbol? targetType, SenseArgument argument)
 	{
+		// Roslyn may bind a literal's Type to the target while NaturalType keeps
+		// the inferred source names. Write the contextual keys directly.
+		if (source is ITupleOperation literal && targetType is INamedTypeSymbol { IsTupleType: true } literalTarget)
+			return BuildTupleLiteral(literal, literalTarget, argument);
+
 		if (source.Type is INamedTypeSymbol sourceTupleType && sourceTupleType.IsTupleType &&
 			targetType is INamedTypeSymbol targetTupleType && targetTupleType.IsTupleType &&
 			!HasSameTupleRuntimeShape(sourceTupleType, targetTupleType))
@@ -594,14 +596,9 @@ public partial class SemanticWalker
 
 		void AppendDeconstructionWrite(IOperation target, Expression right, ITypeSymbol sourceType, List<Expression> exprs, bool declareTarget = false)
 		{
-			// Bound tuple slots can widen independently of the tuple as a whole.
-			// Widen fixed-width Number carriers before either storing or capturing the slot.
-			if (target.Type is { } targetType && IntegralWidth(targetType).Bits == 64 &&
-				IntegralWidth(sourceType).Bits is > 0 and < 64 &&
-				GetMapperType(sourceType).Mapper == TypeMapper.Number)
-			{
-				right = new CallExpression(new Identifier("BigInt"), NodeList.From(right), optional: false);
-			}
+			// Roslyn supplies a numeric conversion per slot, independently of the tuple shape.
+			if (target.Type is { } targetType)
+				right = ConvertImplicitNumericValue((CSharpCompilation)operation.SemanticModel!.Compilation, sourceType, targetType, right);
 			if (resultSlots is not null)
 			{
 				// The value of an assignment expression is the complete tuple, including

@@ -598,6 +598,12 @@ public partial class SemanticWalker
 		if (TryIntegralConversion(operation, expr) is { } integralConversion)
 			return integralConversion;
 
+		// Lifted operators get already-promoted operands. Preserve the numeric
+		// carrier change here, including nullable int → nullable long.
+		if (operation.Conversion.IsNullable && operation.Conversion.IsImplicit &&
+			operation.Operand.Type is { } nullableSource && operation.Type is { } nullableTarget)
+			return ConvertImplicitNumericValue((CSharpCompilation)operation.SemanticModel!.Compilation, nullableSource, nullableTarget, expr);
+
 		// 处理 Number 与 BigInt 之间的显式转换
 		if (operation.Type is not null && operation.Operand.Type is not null)
 		{
@@ -629,10 +635,7 @@ public partial class SemanticWalker
 
 			if (operandIsChar && targetType.Mapper is TypeMapper.Number or TypeMapper.BigInt)
 			{
-				var codeUnit = new CallExpression(
-					new MemberExpression(expr, new Identifier("charCodeAt"), computed: false, optional: false),
-					NodeList.From<Expression>(new NumericLiteral(0, "0")),
-					optional: false);
+				var codeUnit = ReadCharacterCodeUnit(expr);
 				return targetType.Mapper == TypeMapper.BigInt
 					? new CallExpression(new Identifier("BigInt"), NodeList.From<Expression>(codeUnit), optional: false)
 					: codeUnit;
@@ -764,14 +767,10 @@ public partial class SemanticWalker
 	}
 
 	private static bool IsSystemIndexType(ITypeSymbol? type)
-		=> type?.OriginalDefinition is INamedTypeSymbol namedType &&
-			namedType.Name == "Index" &&
-			namedType.ContainingNamespace?.ToDisplayString() == "System";
+		=> IsSystemValueType(type, "Index");
 
 	private static bool IsSystemRangeType(ITypeSymbol? type)
-		=> type?.OriginalDefinition is INamedTypeSymbol namedType &&
-			namedType.Name == "Range" &&
-			namedType.ContainingNamespace?.ToDisplayString() == "System";
+		=> IsSystemValueType(type, "Range");
 
 	/// <summary>
 	/// 处理条件访问操作（可选链操作符）
@@ -787,9 +786,8 @@ public partial class SemanticWalker
 	{
 		var operand = Translate<Expression>(operation.Operation, argument);
 
-		if (TryBuildConditionalAccessNullishGuard(operation, argument, operand, out var guardedExpression) &&
-			guardedExpression is not null)
-			return guardedExpression;
+		if (RequiresConditionalAccessNullishGuard(operation.WhenNotNull))
+			return BuildGuardedConditionalAccess(operation, argument, operand);
 
 		// 先转换 Operation，然后通过 PatternInput 传递给 WhenNotNull
 		var whenNotNullArg = argument.WithPatternInput(operand);
@@ -800,7 +798,7 @@ public partial class SemanticWalker
 		var chain = new ChainExpression(whenNotNull);
 		// An array read retains JavaScript's index short circuit; normalize
 		// its missing result before it participates in C# nullable comparisons.
-		return HasChainedArrayRead(operation.WhenNotNull)
+		return HasChainedArrayRead(operation.WhenNotNull) || HasManagedConditionalResult(operation)
 			? new LogicalExpression(Operator.NullishCoalescing, chain, Null)
 			: chain;
 	}
@@ -814,16 +812,21 @@ public partial class SemanticWalker
 			_ => false
 		};
 
-	private bool TryBuildConditionalAccessNullishGuard(
+	private bool HasManagedConditionalResult(IConditionalAccessOperation operation)
+	{
+		// JS optional chains short-circuit to undefined. An ordinary C# receiver
+		// yields CLR null, which lifted consumers test with strict equality.
+		var receiver = operation.Operation.Type;
+		return operation.Type is { SpecialType: not SpecialType.System_Void } &&
+			receiver is not null && !Util.IsECMAScriptHostType(receiver) &&
+			(TryGetCurrentModuleDeclaredName(receiver, out _) || LibraryImports?.ContainsType(receiver) == true);
+	}
+
+	private Expression BuildGuardedConditionalAccess(
 		IConditionalAccessOperation operation,
 		SenseArgument argument,
-		Expression operand,
-		out Expression? expression)
+		Expression operand)
 	{
-		expression = null;
-
-		if (!RequiresConditionalAccessNullishGuard(operation.WhenNotNull))
-			return false;
 
 		var tempId = new Identifier(AllocateUniqueName(operation, argument, LoweringSite.ConditionalAccessInput()));
 		argument.AddVarDeclarator(new VariableDeclarator(tempId, null), _recursionDepth);
@@ -833,7 +836,7 @@ public partial class SemanticWalker
 		var assign = new AssignmentExpression(Operator.Assignment, tempId, operand);
 		var isNullish = new NonLogicalBinaryExpression(Operator.Equality, tempId, Null);
 		// Conditional calls to generated accessors and event delegates yield C# null.
-		Expression missing = operation.Type is { SpecialType: not SpecialType.System_Void } &&
+		Expression missing = HasManagedConditionalResult(operation) || operation.Type is { SpecialType: not SpecialType.System_Void } &&
 			(HasChainedArrayRead(operation.WhenNotNull) ||
 			 EventLowering.IsEventReference(operation.Operation) ||
 			 operation.WhenNotNull is IEventReferenceOperation ||
@@ -842,8 +845,7 @@ public partial class SemanticWalker
 			 operation.WhenNotNull is IInvocationOperation invocation && (TryBuildSourceExtensionCallee(invocation.TargetMethod) is not null || TryGetRecordInstanceHelper(invocation.TargetMethod, out _)))
 			? Null : Undefined;
 		var guarded = new ConditionalExpression(isNullish, missing, whenNotNull);
-		expression = new SequenceExpression(NodeList.From<Expression>(assign, guarded));
-		return true;
+		return new SequenceExpression(NodeList.From<Expression>(assign, guarded));
 	}
 
 	private bool RequiresConditionalAccessNullishGuard(IOperation operation)
@@ -946,10 +948,26 @@ public partial class SemanticWalker
 			operation.OperatorKind == UnaryOperatorKind.Plus ||
 			operation.OperatorKind == UnaryOperatorKind.Minus)
 		{
-			// 一元运算
-			var value = new NonUpdateUnaryExpression(CSharpUnaryOperators[operation.OperatorKind], operand);
-			return operation.OperatorMethod is null && operation.OperatorKind == UnaryOperatorKind.Minus && IntegralWidth(operation.Type).Bits != 0
-				? NormalizeIntegral(value, operation.Type!, operation.IsChecked) : value;
+			var resultType = operation.Type is { } type ? UnwrapNullableValueType(type) : null;
+			if (operation.OperatorMethod is null && operation.IsLifted)
+				return TryBuildLiftedOperatorCall(null, operation, argument, [operand], values => BuildUnary(values[0]));
+
+			return BuildUnary(operand);
+
+			Expression BuildUnary(Expression value)
+			{
+				var width = IntegralWidth(resultType);
+				// Unary plus is identity on a 64-bit integer; JavaScript unary + rejects BigInt.
+				if (operation.OperatorMethod is null && width.Bits == 64 && operation.OperatorKind == UnaryOperatorKind.Plus)
+					return value;
+
+				var result = new NonUpdateUnaryExpression(CSharpUnaryOperators[operation.OperatorKind], value);
+				return operation.OperatorMethod is null && width.Bits != 0 &&
+					(operation.OperatorKind == UnaryOperatorKind.Minus ||
+					 operation.IsLifted && operation.OperatorKind == UnaryOperatorKind.BitwiseNegation)
+					? NormalizeIntegral(result, width, operation.OperatorKind == UnaryOperatorKind.Minus && operation.IsChecked)
+					: result;
+			}
 		}
 		else if (operation.OperatorKind == UnaryOperatorKind.True)
 		{
@@ -1038,24 +1056,59 @@ public partial class SemanticWalker
 					$"Binary operator '{operation.OperatorMethod.OriginalDefinition.ToDisplayString(Jazor.Common.Format.NameFormat)}' requires an explicit whitelist/ECMAScript mapping and cannot fall back to raw JavaScript binary semantics.");
 		}
 
-		var @operator = CSharpBinaryOperators[operation.OperatorKind];
-		if (operation.OperatorMethod is null && IntegralWidth(operation.Type).Bits != 0 &&
-			operation.OperatorKind is BinaryOperatorKind.Add or BinaryOperatorKind.Subtract or BinaryOperatorKind.Multiply or BinaryOperatorKind.Divide or BinaryOperatorKind.Remainder)
+		var resultType = operation.Type is { } type ? UnwrapNullableValueType(type) : null;
+		if (operation.OperatorMethod is null && operation.IsLifted)
 		{
-			if (operation.IsLifted)
-				return HandleTransformationFailure<Node>(operation, "Lifted integral arithmetic requires explicit nullable result handling; use an explicit null branch.");
-			return IntegralBinary(operation.OperatorKind, left, right, operation.Type!, operation.IsChecked);
+			if (resultType?.SpecialType == SpecialType.System_Boolean &&
+				operation.OperatorKind is BinaryOperatorKind.And or BinaryOperatorKind.Or)
+			{
+				// Nullable bool & and | have a decisive value even when the other
+				// operand is null. The arrow arguments still evaluate both sides.
+				var isOr = operation.OperatorKind == BinaryOperatorKind.Or;
+				var decisive = new BooleanLiteral(isOr, isOr ? "true" : "false");
+				return JavaScriptAstFactory.CreateSingleEvaluationArrowInvocation([("$left", left), ("$right", right)], values =>
+					new ConditionalExpression(
+						new LogicalExpression(Operator.LogicalOr,
+							new NonLogicalBinaryExpression(Operator.StrictEquality, values[0], decisive),
+							new NonLogicalBinaryExpression(Operator.StrictEquality, values[1], decisive)),
+						decisive, new ConditionalExpression(
+							new NonLogicalBinaryExpression(Operator.StrictEquality, values[0], values[1]), values[0], Null)));
+			}
+
+			// Strict equality already distinguishes nullable bool from a present bool.
+			// Host optional properties can supply undefined, which also differs from the present value.
+			if ((operation.OperatorKind is BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals) &&
+				(left is BooleanLiteral || right is BooleanLiteral))
+				return BuildBinary(left, right);
+
+			return TryBuildLiftedOperatorCall(null, operation, argument, [left, right], values => BuildBinary(values[0], values[1]));
 		}
 
-		if (operation.OperatorMethod is null && IntegralWidth(operation.Type).Bits != 0 && IsIntegralShift(operation.OperatorKind))
-			return IntegralShift(operation.OperatorKind, left, right, operation.Type!);
+		return BuildBinary(left, right);
 
-		// 逻辑运算符 → LogicalExpression
-		if (@operator is Operator.LogicalAnd or Operator.LogicalOr)
-			return Optimizer.OptimizeLogical(new LogicalExpression(@operator, left, right));
+		Expression BuildBinary(Expression leftValue, Expression rightValue)
+		{
+			if (operation.OperatorMethod is null && IntegralWidth(resultType).Bits != 0)
+			{
+				if (operation.OperatorKind is BinaryOperatorKind.Add or BinaryOperatorKind.Subtract or BinaryOperatorKind.Multiply or BinaryOperatorKind.Divide or BinaryOperatorKind.Remainder)
+					return IntegralBinary(operation.OperatorKind, leftValue, rightValue, resultType!, operation.IsChecked);
+				if (IsIntegralShift(operation.OperatorKind))
+					return IntegralShift(operation.OperatorKind, leftValue, rightValue, resultType!);
+			}
 
-		// 其余 → BinaryExpression
-		return new NonLogicalBinaryExpression(@operator, left, right);
+			var @operator = CSharpBinaryOperators[operation.OperatorKind];
+			if (@operator is Operator.LogicalAnd or Operator.LogicalOr)
+				return Optimizer.OptimizeLogical(new LogicalExpression(@operator, leftValue, rightValue));
+
+			if (operation.IsLifted && resultType?.SpecialType == SpecialType.System_Boolean && operation.OperatorKind == BinaryOperatorKind.ExclusiveOr)
+				@operator = Operator.StrictInequality;
+
+			var result = new NonLogicalBinaryExpression(@operator, leftValue, rightValue);
+			return operation.OperatorMethod is null && operation.IsLifted && IntegralWidth(resultType).Bits != 0 &&
+				operation.OperatorKind is BinaryOperatorKind.And or BinaryOperatorKind.Or or BinaryOperatorKind.ExclusiveOr
+				? NormalizeIntegral(result, resultType!, isChecked: false)
+				: result;
+		}
 	}
 
 	/// <summary>
@@ -2247,10 +2300,10 @@ public partial class SemanticWalker
 
 		// Static module properties lower to accessor calls, which cannot be JS assignment targets.
 		if (propertyReference.Property.IsStatic &&
-			(TryBuildCurrentModulePropertyGetterCall(propertyReference.Property, out var staticGetter) ||
-			 TryBuildImportedModulePropertyAccess(propertyReference.Property, argument, out staticGetter)))
+			(TryBuildCurrentModulePropertyGetterCall(propertyReference.Property) ??
+			 TryBuildImportedModulePropertyAccess(propertyReference.Property, argument)) is { } staticGetter)
 		{
-			readExpression = staticGetter!;
+			readExpression = staticGetter;
 			return true;
 		}
 
@@ -2273,8 +2326,7 @@ public partial class SemanticWalker
 			return true;
 		}
 
-		if (TryBuildCurrentModuleIndexerGetterCall(propertyReference.Property, instance, arguments, out var indexerGetterCall) &&
-			indexerGetterCall is not null)
+		if (TryBuildCurrentModuleIndexerGetterCall(propertyReference.Property, instance, arguments) is { } indexerGetterCall)
 		{
 			readExpression = indexerGetterCall;
 			return true;
@@ -2439,18 +2491,15 @@ public partial class SemanticWalker
 		if (instance is not null && TryGetRecordInstanceHelper(setter, out var setterHelper))
 			return BuildRecordInstanceHelperCall(setterHelper, instance, setterArguments);
 
-		if (TryBuildCurrentModuleIndexerSetterCall(propertyReference.Property, instance, arguments, value, out var indexerSetterCall) &&
-			indexerSetterCall is not null)
+		if (TryBuildCurrentModuleIndexerSetterCall(propertyReference.Property, instance, arguments, value) is { } indexerSetterCall)
 		{
 			return indexerSetterCall;
 		}
 
-		if (TryBuildCurrentModulePropertySetterCall(propertyReference.Property, value, out var currentModuleSetterCall) &&
-			currentModuleSetterCall is not null)
+		if (TryBuildCurrentModulePropertySetterCall(propertyReference.Property, value) is { } currentModuleSetterCall)
 			return currentModuleSetterCall;
 
-		if (TryBuildImportedModulePropertySetterCall(propertyReference.Property, argument, value, out var importedSetterCall) &&
-			importedSetterCall is not null)
+		if (TryBuildImportedModulePropertySetterCall(propertyReference.Property, argument, value) is { } importedSetterCall)
 			return importedSetterCall;
 
 		RejectUnboundRangeIndexer(propertyReference);

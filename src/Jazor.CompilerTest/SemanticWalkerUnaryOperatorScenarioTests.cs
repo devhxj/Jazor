@@ -126,7 +126,8 @@ internal static class UnaryOperatorScenarioCatalog
         var scenarios = new List<UnaryOperatorScenario>();
 
         foreach (var type in NumericTypes)
-            AddExpressionContexts(scenarios, "numeric", type, new UnaryOperation("plus", "+", type.PromotedResultType));
+            AddExpressionContexts(scenarios, "numeric", type, new UnaryOperation("plus", "+", type.PromotedResultType,
+                type.Id is "long" or "ulong" ? "value" : null));
 
         foreach (var type in NumericTypes.Where(static type => type.Id != "ulong"))
         {

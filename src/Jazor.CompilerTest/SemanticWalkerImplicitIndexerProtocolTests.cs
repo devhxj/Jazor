@@ -215,9 +215,9 @@ internal static class ImplicitIndexerProtocolCatalog
                         var offset = 2;
                         var value = buffer[^offset];
                 """,
-            ["buffer[buffer.Count - offset]"],
-            [],
-            []),
+            ["v$0[v$0.Count - v$1]"],
+            [".Count"],
+            ["v$0 = buffer", "v$1 = offset", ".Count"]),
         Success(
             "index.from-start-conversion",
             "form=index;bound=from-start;operand=explicit-Index-conversion;access=read",
@@ -234,9 +234,9 @@ internal static class ImplicitIndexerProtocolCatalog
             """
                         var value = GetLengthBuffer()[^NextOffset()];
                 """,
-            [".Length - ImplicitIndexerProtocolScenarios.NextOffset()"],
-            ["ImplicitIndexerProtocolScenarios.GetLengthBuffer()", "ImplicitIndexerProtocolScenarios.NextOffset()"],
-            ["ImplicitIndexerProtocolScenarios.GetLengthBuffer()", "ImplicitIndexerProtocolScenarios.NextOffset()"]),
+            [".Length - v$1"],
+            ["ImplicitIndexerProtocolScenarios.GetLengthBuffer()", "ImplicitIndexerProtocolScenarios.NextOffset()", ".Length"],
+            ["ImplicitIndexerProtocolScenarios.GetLengthBuffer()", "ImplicitIndexerProtocolScenarios.NextOffset()", ".Length"]),
         Success(
             "index.assignment",
             "form=index;bound=from-end;receiver=invocation;access=assignment;evaluation=left-to-right",
@@ -270,7 +270,7 @@ internal static class ImplicitIndexerProtocolCatalog
             """
                         var value = GetNullableLengthBuffer()[^NextOffset()] ??= NextText();
                 """,
-            [" == null ?", "v$0[v$1] = v$2"],
+            [" == null ?", "v$0[v$2] = v$3"],
             ["ImplicitIndexerProtocolScenarios.GetNullableLengthBuffer()", "ImplicitIndexerProtocolScenarios.NextOffset()", "ImplicitIndexerProtocolScenarios.NextText()"],
             ["ImplicitIndexerProtocolScenarios.GetNullableLengthBuffer()", "ImplicitIndexerProtocolScenarios.NextOffset()", "ImplicitIndexerProtocolScenarios.NextText()"]),
         Success(
@@ -309,9 +309,9 @@ internal static class ImplicitIndexerProtocolCatalog
                         var buffer = new SliceBuffer();
                         var middle = buffer[^3..^1];
                 """,
-            ["v$0 = buffer.Length - 3", "buffer.Slice(v$0, buffer.Length - 1 - v$0)"],
-            ["buffer.Length - 3"],
-            ["v$0 = buffer.Length - 3", "buffer.Slice(v$0, buffer.Length - 1 - v$0)"]),
+            ["v$1 = v$0 - 3", "buffer.Slice(v$1, v$0 - 1 - v$1)"],
+            ["buffer.Length"],
+            ["v$0 = buffer.Length", "v$1 = v$0 - 3", "buffer.Slice(v$1, v$0 - 1 - v$1)"]),
         Success(
             "index.standalone-from-start-value",
             "form=index;operand=System.Index.FromStart;access=read;offset=mapped-carrier",

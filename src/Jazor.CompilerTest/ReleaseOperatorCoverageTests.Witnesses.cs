@@ -95,4 +95,28 @@ public sealed partial class SyntaxAuditRegressionTests
                 public static bool Run() => Forward<string>() == null;
             }
             """, null, Expected: "true"));
+
+    [TestMethod]
+    public Task GenericWitnesses_CheckedAdditionPrefersTheAuthoredCheckedOperator()
+        => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(30, """
+            using System.Numerics;
+            public static class M
+            {
+                public sealed class Number(int value) : IAdditionOperators<Number, Number, Number>
+                {
+                    public int Value => value;
+                    public static Number operator +(Number left, Number right)
+                        => new(left.Value + right.Value);
+                    public static Number operator checked +(Number left, Number right)
+                        => new(left.Value + right.Value + 100);
+                }
+                private static T Checked<T>(T left, T right) where T : IAdditionOperators<T, T, T>
+                    => checked(left + right);
+                private static T Unchecked<T>(T left, T right) where T : IAdditionOperators<T, T, T>
+                    => unchecked(left + right);
+                public static int Run()
+                    => Checked(new Number(2), new Number(3)).Value + Unchecked(new Number(2), new Number(3)).Value;
+            }
+            """, null, Expected: "110"));
+
 }

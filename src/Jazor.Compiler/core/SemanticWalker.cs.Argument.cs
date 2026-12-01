@@ -54,7 +54,7 @@ public partial class SemanticWalker
             if ((usesSelector || owner is IInvocationOperation) && refKind is RefKind.Ref or RefKind.Out ||
                 usesSelector && refKind == RefKind.In)
             {
-                var reference = argument.Parameter.RefKind == RefKind.In && !IsReadonlyConstructorLocation(argument)
+                var reference = refKind == RefKind.In && !IsReadonlyConstructorLocation(argument)
                     ? CreateConstructorTemporary(LowerBoundArgument(owner, argument, context).Value)
                     : LowerConstructorReference(argument, context, writable: refKind != RefKind.In);
                 lowered.Add(new LoweredBoundArgument(argument, reference, null));
@@ -68,9 +68,7 @@ public partial class SemanticWalker
 
     private Expression LowerConstructorReference(IArgumentOperation argument, SenseArgument context, bool writable)
     {
-        var target = UnwrapImplicitConversions(argument.Value);
-        while (target is IParenthesizedOperation parenthesized)
-            target = UnwrapImplicitConversions(parenthesized.Operand);
+        var target = UnwrapConstructorReferenceTarget(argument.Value);
         switch (target)
         {
             case IDiscardOperation:
@@ -178,7 +176,18 @@ public partial class SemanticWalker
 
         // Omitted in syntax can still refer to existing storage. A non-identity
         // conversion creates a temporary, while parentheses preserve the location.
-        var value = argument.Value;
+        return UnwrapConstructorReferenceTarget(argument.Value) is
+            ILocalReferenceOperation { Local.IsConst: false } or
+            IParameterReferenceOperation or IFieldReferenceOperation { Field.IsConst: false } or
+            IArrayElementReferenceOperation or IInstanceReferenceOperation or
+            IPropertyReferenceOperation { Property.ReturnsByRef: true } or
+            IPropertyReferenceOperation { Property.ReturnsByRefReadonly: true } or
+            IInvocationOperation { TargetMethod.ReturnsByRef: true } or
+            IInvocationOperation { TargetMethod.ReturnsByRefReadonly: true };
+    }
+
+    private static IOperation UnwrapConstructorReferenceTarget(IOperation value)
+    {
         while (true)
         {
             switch (value)
@@ -186,17 +195,11 @@ public partial class SemanticWalker
                 case IParenthesizedOperation parenthesized:
                     value = parenthesized.Operand;
                     continue;
-                case IConversionOperation conversion when conversion.Conversion.IsIdentity:
+                case IConversionOperation { Conversion.IsIdentity: true } conversion:
                     value = conversion.Operand;
                     continue;
                 default:
-                    return value is ILocalReferenceOperation { Local.IsConst: false } or
-                        IParameterReferenceOperation or IFieldReferenceOperation { Field.IsConst: false } or
-                        IArrayElementReferenceOperation or IInstanceReferenceOperation or
-                        IPropertyReferenceOperation { Property.ReturnsByRef: true } or
-                        IPropertyReferenceOperation { Property.ReturnsByRefReadonly: true } or
-                        IInvocationOperation { TargetMethod.ReturnsByRef: true } or
-                        IInvocationOperation { TargetMethod.ReturnsByRefReadonly: true };
+                    return value;
             }
         }
     }

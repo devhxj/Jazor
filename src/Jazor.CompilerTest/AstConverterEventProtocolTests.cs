@@ -6,7 +6,7 @@ using Microsoft.CodeAnalysis.CSharp;
 namespace Jazor.ComplierTest;
 
 [TestClass]
-public sealed class AstConverterEventProtocolTests
+public sealed partial class AstConverterEventProtocolTests
 {
     [TestMethod]
     public async Task Convert_ModuleEvent_InitializesOwnerBeforeExternalSubscription()

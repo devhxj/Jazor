@@ -746,7 +746,12 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             // Keep the historic expression-root scope key stable. The marker only distinguishes
             // a root `=> throw ...` from a nested throw expression during materialization.
             var argument = CreateImportAwareArgument(Sense.ExpressionBody);
-            var visited = walker.Visit(operation, argument)!;
+            // Direct expression lowering bypasses VisitReturn, so carry the declared
+            // tuple shape across this boundary just as a block return does.
+            var visited = operation.Type is INamedTypeSymbol { IsTupleType: true } &&
+                symbol.ReturnType is INamedTypeSymbol { IsTupleType: true }
+                ? walker.TranslateTupleForTarget(operation, symbol.ReturnType, argument)
+                : walker.Visit(operation, argument)!;
             MergeImports(argument);
             body = MaterializeFunctionBody(visited, argument, symbol.ReturnsVoid);
         }
@@ -2578,10 +2583,14 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
 
         static bool IsConstructionReceiver(IOperation? receiver)
         {
+            // Identity conversions and implicit reference upcasts keep this object.
+            // An explicit downcast or user-defined conversion has its own runtime semantics.
+            while (receiver is IConversionOperation conversion &&
+                (conversion.Conversion.IsIdentity ||
+                    conversion.Conversion is { IsImplicit: true, IsReference: true }))
+                receiver = conversion.Operand;
             if (receiver is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance })
                 return true;
-            while (receiver is IConversionOperation { Conversion.IsIdentity: true } conversion)
-                receiver = conversion.Operand;
             if (receiver is not ILocalReferenceOperation local || local.Local.RefKind != RefKind.None)
                 return false;
 

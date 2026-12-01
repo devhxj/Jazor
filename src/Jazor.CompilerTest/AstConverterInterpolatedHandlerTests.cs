@@ -28,6 +28,23 @@ public sealed class AstConverterInterpolatedHandlerTests
                 {
                     trace += $"W{Id}{mode}{end}";
                 }
+
+                public void WriteReceiver([InterpolatedStringHandlerArgument("")] ReceiverHandler handler)
+                {
+                    trace += $"W{Id}";
+                }
+            }
+
+            [InterpolatedStringHandler]
+            public sealed class ReceiverHandler
+            {
+                public ReceiverHandler(int literalLength, int formattedCount, Sink receiver)
+                {
+                    trace += $"C{receiver.Id}";
+                }
+
+                public void AppendLiteral(string value) { trace += value; }
+                public void AppendFormatted(int value) { trace += $"F{value}"; }
             }
 
             [InterpolatedStringHandler]
@@ -136,6 +153,13 @@ public sealed class AstConverterInterpolatedHandlerTests
                 return trace;
             }
 
+            public static string RunReceiverOnly()
+            {
+                trace = "";
+                GetSink(6).WriteReceiver($"a{Mark(4)}");
+                return trace;
+            }
+
             public static string RunVoid()
             {
                 trace = "";
@@ -221,7 +245,7 @@ public sealed class AstConverterInterpolatedHandlerTests
         {
             var type = context.LoadFromStream(image).GetType("Fixture")!;
             var cases = new[] { ("Run", (int?)0), ("Run", 1), ("Run", 2), ("Run", 3), ("RunNamed", null), ("RunVoid", null), ("RunOrdinary", 55),
-                ("RunConverted", null), ("RunRepeated", 0), ("RunRepeated", 2), ("RunTopLevel", 6), ("RunNested", 9), ("RunStateless", 0), ("RunStateless", 1), ("RunStateless", 2) };
+                ("RunConverted", null), ("RunRepeated", 0), ("RunRepeated", 2), ("RunTopLevel", 6), ("RunNested", 9), ("RunStateless", 0), ("RunStateless", 1), ("RunStateless", 2), ("RunReceiverOnly", null) };
             var assertions = new List<string>();
             foreach (var (name, value) in cases)
             {
@@ -241,7 +265,7 @@ public sealed class AstConverterInterpolatedHandlerTests
                 await File.WriteAllTextAsync(Path.Combine(root, "app.mjs"), script);
                 var testPath = Path.Combine(root, "test.mjs");
                 await File.WriteAllTextAsync(testPath, """
-                    import { Run, RunNamed, RunVoid, RunOrdinary, RunConverted, RunRepeated, RunTopLevel, RunNested, RunStateless } from './app.mjs';
+                    import { Run, RunNamed, RunVoid, RunOrdinary, RunConverted, RunRepeated, RunTopLevel, RunNested, RunStateless, RunReceiverOnly } from './app.mjs';
                     import assert from 'node:assert/strict';
                     globalThis.__jazorTest('CLR interpolated string handlers', () => {
                     """ + Environment.NewLine + string.Join(Environment.NewLine, assertions) + Environment.NewLine + "});");
@@ -348,6 +372,53 @@ public sealed class AstConverterInterpolatedHandlerTests
         var location = failure.SourceLocation;
         Assert.AreEqual("interpolated-handler.cs", location.SourceTree!.FilePath);
         Assert.AreEqual("$\"{value}\"", location.SourceTree.GetText().ToString(location.SourceSpan));
+    }
+
+    [TestMethod]
+    public async Task Convert_BaseReceiverDependency_ReportsAuthoredInterpolation()
+    {
+        var compilation = Compile("""
+            public class Sink
+            {
+                public void Write([InterpolatedStringHandlerArgument("")] Handler handler) { }
+            }
+
+            public sealed class Derived : Sink
+            {
+                public void Run() => base.Write($"base");
+            }
+
+            [InterpolatedStringHandler]
+            public sealed class Handler
+            {
+                public Handler(int literalLength, int formattedCount, Sink receiver) { }
+                public void AppendLiteral(string value) { }
+            }
+            """);
+        var failure = await Assert.ThrowsExactlyAsync<OperationTransformationException>(() => Convert(compilation));
+        Assert.Contains("This invocation cannot supply a handler receiver dependency", failure.Message);
+        Assert.AreEqual("$\"base\"", failure.SourceLocation.SourceTree!.GetText().ToString(failure.SourceLocation.SourceSpan));
+    }
+
+    [TestMethod]
+    [DataRow("""$"input" """, "$\"input\"")]
+    [DataRow("""(Handler)(Handler)$"input" """, "(Handler)$\"input\"")]
+    public async Task Convert_InHandlerParameter_ReportsAuthoredConversion(string argument, string expected)
+    {
+        var compilation = Compile($$"""
+            [InterpolatedStringHandler]
+            public sealed class Handler
+            {
+                public Handler(int literalLength, int formattedCount) { }
+                public void AppendLiteral(string value) { }
+            }
+
+            private static void Write(in Handler handler) { }
+            public static void Run() => Write({{argument}});
+            """);
+        var failure = await Assert.ThrowsExactlyAsync<OperationTransformationException>(() => Convert(compilation));
+        Assert.Contains("The receiving parameter must pass the handler by value", failure.Message);
+        Assert.AreEqual(expected, failure.SourceLocation.SourceTree!.GetText().ToString(failure.SourceLocation.SourceSpan));
     }
 
     [TestMethod]

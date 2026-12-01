@@ -1104,8 +1104,7 @@ public partial class SemanticWalker
 	{
 		if (arguments.Count == 1)
 		{
-			if (TryBuildCurrentModuleIndexerGetterCall(property, targetExpr, arguments, out var indexerGetterCall) &&
-				indexerGetterCall is not null)
+			if (TryBuildCurrentModuleIndexerGetterCall(property, targetExpr, arguments) is { } indexerGetterCall)
 			{
 				return indexerGetterCall;
 			}
@@ -1421,7 +1420,9 @@ public partial class SemanticWalker
 		};
 
 	private bool TryEvaluateCompileTimeErasedInterfaceIsTypeCheck(IOperation operation, ITypeSymbol interfaceType, out InterfaceTypeCheckFold result)
-		=> TryEvaluateCompileTimeIsTypeCheck(operation, interfaceType, IsRuntimeTypeAssignableToInterface, out result);
+		=> TryEvaluateCompileTimeIsTypeCheck(operation, interfaceType,
+			(source, target) => IsRuntimeTypeAssignableToInterface(source, target, (CSharpCompilation)operation.SemanticModel!.Compilation),
+			out result);
 
 	private bool TryFoldSourceInterfaceCheck(IOperation operation, ITypeSymbol target, out InterfaceTypeCheckFold result)
 	{
@@ -1440,11 +1441,11 @@ public partial class SemanticWalker
 		var exact = isCreation ||
 			underlyingType.IsValueType && underlyingType.TypeKind != TypeKind.TypeParameter ||
 			underlyingType.IsSealed && underlyingType.TypeKind == TypeKind.Class;
-		if (!IsAssignable(underlyingType))
+		if (!IsRuntimeTypeAssignableToInterface(underlyingType, target, compilation))
 		{
 			// An earlier pattern in an 'and' can narrow the value beyond the original
 			// discriminant's static type. Use Roslyn's input type at this pattern.
-			if (!exact && patternInput is not null && IsAssignable(patternInput))
+			if (!exact && patternInput is not null && IsRuntimeTypeAssignableToInterface(patternInput, target, compilation))
 			{
 				result = InterfaceTypeCheckFold.NonNullOnly;
 				return true;
@@ -1453,7 +1454,7 @@ public partial class SemanticWalker
 			// even when its generic body has no implicit conversion to the target.
 			return exact && !underlyingType.AllInterfaces.Any(candidate =>
 				SymbolEqualityComparer.Default.Equals(candidate.OriginalDefinition, target.OriginalDefinition) &&
-				(ContainsOpenTypeArgument(candidate) || ContainsOpenTypeArgument(target)));
+				(GenericRuntimeWitness.ContainsOpenType(candidate) || GenericRuntimeWitness.ContainsOpenType(target)));
 		}
 
 		// A Nullable<T> construction can still produce null when boxed.
@@ -1462,11 +1463,6 @@ public partial class SemanticWalker
 			: InterfaceTypeCheckFold.NonNullOnly;
 		return true;
 
-		bool IsAssignable(ITypeSymbol sourceType)
-		{
-			var binding = compilation.ClassifyConversion(sourceType, target);
-			return binding.IsImplicit && (binding.IsIdentity || binding.IsReference || binding.IsBoxing);
-		}
 	}
 
 	private Expression BuildErasedTypeParameterMatch(
@@ -1511,6 +1507,7 @@ public partial class SemanticWalker
 	private static IOperation? ResolveIdentityPreservingTypeCheckSource(
 		IOperation? source, IOperation useSite, CSharpCompilation compilation)
 	{
+		HashSet<ILocalSymbol>? visited = null;
 		while (source is not null)
 		{
 			// Identity, upcasts and boxing retain the CLR type. Numeric conversions
@@ -1525,6 +1522,7 @@ public partial class SemanticWalker
 				}
 			}
 			if (source is ILocalReferenceOperation local &&
+				(visited ??= new HashSet<ILocalSymbol>(SymbolEqualityComparer.Default)).Add(local.Local) &&
 				TryResolveSingleAssignmentLocalInitializer(local, useSite, out var initializer))
 			{
 				source = initializer;
@@ -1535,15 +1533,6 @@ public partial class SemanticWalker
 		return source;
 	}
 
-	private static bool ContainsOpenTypeArgument(ITypeSymbol type)
-		=> type switch
-		{
-			ITypeParameterSymbol => true,
-			IArrayTypeSymbol array => ContainsOpenTypeArgument(array.ElementType),
-			INamedTypeSymbol named => named.TypeArguments.Any(ContainsOpenTypeArgument) ||
-				(named.ContainingType is { } containing && ContainsOpenTypeArgument(containing)),
-			_ => false
-		};
 
 	/// <summary>
 	/// 共用运行时别名的具体类型检查：只在 Roslyn 能证明结果时折叠，否则由调用方保持显式失败。
@@ -1616,71 +1605,19 @@ public partial class SemanticWalker
 		return false;
 	}
 
-	private static bool IsRuntimeTypeAssignableToInterface(ITypeSymbol runtimeType, ITypeSymbol interfaceType)
+	private static bool IsRuntimeTypeAssignableToInterface(ITypeSymbol runtimeType, ITypeSymbol interfaceType,
+		CSharpCompilation compilation)
 	{
-		// C# boxes Nullable<T> as either null or its underlying T. For an interface pattern,
-		// prove the non-null branch against T so lowering can retain the required null guard.
-		if (IsNullableType(runtimeType))
-			return IsRuntimeTypeAssignableToInterface(((INamedTypeSymbol)runtimeType).TypeArguments[0], interfaceType);
-
-		if (SymbolEqualityComparer.Default.Equals(runtimeType, interfaceType))
-			return true;
-
-		if (runtimeType is INamedTypeSymbol namedRuntime)
-			return namedRuntime.AllInterfaces.Any(candidate =>
-				SymbolEqualityComparer.Default.Equals(candidate, interfaceType));
-
-		if (runtimeType is not ITypeParameterSymbol typeParameter)
-			return false;
-
-		// Generic constraints are the only runtime contract available for T. Follow T : U
-		// chains as Roslyn symbols and stop on cycles instead of guessing from emitted values.
-		var pending = new Stack<ITypeParameterSymbol>();
-		var visited = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
-		pending.Push(typeParameter);
-		while (pending.Count > 0)
-		{
-			foreach (var constraint in pending.Pop().ConstraintTypes)
-			{
-				if (!visited.Add(constraint))
-					continue;
-
-				if (SymbolEqualityComparer.Default.Equals(constraint, interfaceType))
-					return true;
-
-				if (constraint is INamedTypeSymbol namedConstraint &&
-					namedConstraint.AllInterfaces.Any(candidate =>
-						SymbolEqualityComparer.Default.Equals(candidate, interfaceType)))
-				{
-					return true;
-				}
-
-				if (constraint is ITypeParameterSymbol chainedTypeParameter)
-					pending.Push(chainedTypeParameter);
-			}
-		}
-
-		return false;
+		// Classify the constructed types so variance, boxing and generic constraints
+		// follow the same rules for source interfaces and erased runtime aliases.
+		var conversion = compilation.ClassifyConversion(UnwrapNullableValueType(runtimeType), interfaceType);
+		return conversion.IsImplicit && (conversion.IsIdentity || conversion.IsReference || conversion.IsBoxing);
 	}
 
 	private IOperation ResolveSingleAssignmentValueSource(IOperation sourceOperation, IOperation useSiteOperation)
 	{
-		var current = UnwrapImplicitConversions(sourceOperation);
-		var localCycleGuard = new HashSet<ILocalSymbol>(SymbolEqualityComparer.Default);
-
-		while (current is ILocalReferenceOperation localReference)
-		{
-			var local = localReference.Local;
-			if (!localCycleGuard.Add(local))
-				break;
-
-			if (!TryResolveSingleAssignmentLocalInitializer(localReference, useSiteOperation, out var initializerValue))
-				break;
-
-			current = UnwrapImplicitConversions(initializerValue);
-		}
-
-		return current;
+		var compilation = (CSharpCompilation)sourceOperation.SemanticModel!.Compilation;
+		return ResolveIdentityPreservingTypeCheckSource(sourceOperation, useSiteOperation, compilation)!;
 	}
 
 	private static IOperation? ResolveIsTypeSourceOperation(IOperation operation)
@@ -1747,7 +1684,7 @@ public partial class SemanticWalker
 	{
 		runtimeType = null;
 		definitelyNonNull = false;
-		var operation = UnwrapImplicitConversions(sourceOperation);
+		var operation = sourceOperation;
 
 		// Compile-time null constants (null literal / default of reference-like targets).
 		if (operation.ConstantValue.HasValue && operation.ConstantValue.Value is null)
@@ -1786,8 +1723,10 @@ public partial class SemanticWalker
 				definitelyNonNull = true;
 				return true;
 
-			case IConversionOperation conversion:
-				return TryResolveDeterministicRuntimeValue(conversion.Operand, out runtimeType, out definitelyNonNull);
+			case IConversionOperation { ConstantValue.HasValue: true, Type: { IsValueType: true } type }:
+				runtimeType = type;
+				definitelyNonNull = true;
+				return true;
 		}
 
 		return false;

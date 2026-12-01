@@ -65,8 +65,8 @@ public sealed class SemanticWalkerCreationAndIndexerProtocolTests
 
         var script = VisitBlock(block);
 
-        StringAssert.Contains(script, "v$1 = v$0[TestClass.NextIndex()]");
-        StringAssert.Contains(script, "v$1.Value = 5");
+        StringAssert.Contains(script, "v$1 = TestClass.NextIndex()");
+        StringAssert.Contains(script, "v$0[v$1].Value = 5");
         Assert.AreEqual(1, CountOccurrences(script, "TestClass.NextIndex()"));
         ParseScript(script);
     }
@@ -180,11 +180,9 @@ public sealed class SemanticWalkerCreationAndIndexerProtocolTests
             """
             {
               let map = (() => {
-                let v$1;
                 let v$0 = createDefault();
                 setItem(v$0, "primary", new Nested);
-                v$1 = _e73dbdff85c46ddc(v$0, "primary");
-                v$1.Value = 8;
+                _e73dbdff85c46ddc(v$0, "primary").Value = 8;
                 return v$0;
               })();
             }

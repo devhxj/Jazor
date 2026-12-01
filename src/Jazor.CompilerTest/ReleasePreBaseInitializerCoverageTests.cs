@@ -12,6 +12,7 @@ public sealed class ReleasePreBaseInitializerCoverageTests
     [DataRow("Observed = Value;", DisplayName = "Getter through an abstract intermediate class")]
     [DataRow("Value += 3;", DisplayName = "Compound assignment invokes getter")]
     [DataRow("Value++;", DisplayName = "Increment invokes getter")]
+    [DataRow("var self = this; Observed = self.Value;", DisplayName = "Getter through a stable receiver alias")]
     public async Task Convert_BaseConstructorDispatchesGetter_ReportsDerivedStorageRead(string body)
     {
         var converter = Compile($$"""
@@ -68,6 +69,7 @@ public sealed class ReleasePreBaseInitializerCoverageTests
 
     [TestMethod]
     [DataRow("Observed = Read();", "", DisplayName = "Derived private helper")]
+    [DataRow("Observed = ((Root)this).Read();", "", DisplayName = "Identity cast of construction receiver")]
     [DataRow("var self = this; Observed = self.Read();", "", DisplayName = "Stable this alias")]
     [DataRow("var first = this; var second = first; Observed = second.Read();", "",
         DisplayName = "Transitive stable receiver aliases")]
@@ -132,6 +134,101 @@ public sealed class ReleasePreBaseInitializerCoverageTests
             """);
 
         Assert.IsNotNull(await converter.Convert());
+    }
+
+    [TestMethod]
+    public async Task Convert_BasePrimaryConstructorWithUnobservedStorage_AllowsIndependentDerivedInitializer()
+    {
+        var converter = Compile("""
+            public static class Fixture
+            {
+                public class Root(int value)
+                {
+                    protected virtual int Read() => value;
+                }
+
+                public sealed class Leaf : Root
+                {
+                    private int storage = 47;
+                    public Leaf() : base(5) {}
+                    protected override int Read() => storage;
+                }
+            }
+            """);
+
+        var module = await converter.Convert();
+        Assert.IsNotNull(module);
+        var script = module.ToKnRECMAScript();
+        Assert.Contains("super(5)", script);
+        Assert.Contains("this.#storage = $fieldInitializer0", script);
+    }
+
+    [TestMethod]
+    public async Task Convert_BaseConstructorDispatchesThroughUpcast_ReportsDerivedStorageRead()
+    {
+        var converter = Compile("""
+            public static class Fixture
+            {
+                public class Root
+                {
+                    protected internal virtual int Read() => 0;
+                }
+
+                public class Middle : Root
+                {
+                    public int Observed;
+                    public Middle()
+                    {
+                        Root receiver = this;
+                        Observed = receiver.Read();
+                    }
+                }
+
+                public sealed class Leaf : Middle
+                {
+                    private int storage = 47;
+                    protected internal override int Read() => storage;
+                }
+            }
+            """);
+
+        var error = await Assert.ThrowsExactlyAsync<SyntaxNodeTransformationException>(converter.Convert);
+
+        Assert.Contains("requires pre-base instance initialization", error.Message);
+        Assert.AreEqual("= 47", error.SourceLocation.SourceTree!.GetText().ToString(error.SourceLocation.SourceSpan));
+    }
+
+    [TestMethod]
+    public async Task Convert_RepeatedFixedHelperWithoutVirtualDispatch_AllowsDerivedInitializer()
+    {
+        var converter = Compile("""
+            public static class Fixture
+            {
+                public class Root
+                {
+                    public int Observed;
+                    public Root()
+                    {
+                        Touch(2);
+                        Touch(3);
+                    }
+                    private void Touch(int value) => Observed += value;
+                    protected virtual int Read() => 0;
+                }
+
+                public sealed class Leaf : Root
+                {
+                    private int storage = 47;
+                    protected override int Read() => storage;
+                }
+            }
+            """);
+
+        var module = await converter.Convert();
+        Assert.IsNotNull(module);
+        var script = module.ToKnRECMAScript();
+        Assert.Contains("this.Touch(2)", script);
+        Assert.Contains("this.Touch(3)", script);
     }
 
     private static AstConverter Compile(string source)
