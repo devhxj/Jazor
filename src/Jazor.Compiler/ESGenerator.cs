@@ -594,7 +594,7 @@ public sealed class ESGenerator : IIncrementalGenerator
         var directories = new List<string>();
         foreach (var syntaxTree in compilation.SyntaxTrees)
         {
-            var sourcePath = syntaxTree.FilePath;
+            var sourcePath = GetLocalSourcePath(syntaxTree.FilePath);
             if (string.IsNullOrWhiteSpace(sourcePath) || !Path.IsPathRooted(sourcePath))
                 continue;
 
@@ -614,14 +614,14 @@ public sealed class ESGenerator : IIncrementalGenerator
         if (directories.Count == 0)
             return null;
 
-        var current = Path.GetFullPath(directories[0]);
+        string? current = directories[0];
         while (!string.IsNullOrWhiteSpace(current))
         {
             var normalizedCurrent = EnsureDirectorySeparator(current);
             var containsAll = true;
             foreach (var directory in directories)
             {
-                var normalizedDirectory = EnsureDirectorySeparator(Path.GetFullPath(directory));
+                var normalizedDirectory = EnsureDirectorySeparator(directory);
                 if (!normalizedDirectory.StartsWith(normalizedCurrent, StringComparison.OrdinalIgnoreCase))
                 {
                     containsAll = false;
@@ -655,11 +655,14 @@ public sealed class ESGenerator : IIncrementalGenerator
     }
 
     private static string NormalizePathKey(string path)
+        => GetLocalSourcePath(path).Replace('\\', '/').Trim();
+
+    private static string GetLocalSourcePath(string path)
     {
         if (Uri.TryCreate(path, UriKind.Absolute, out var sourceUri) && sourceUri.IsFile)
-            path = sourceUri.LocalPath;
+            return sourceUri.LocalPath;
 
-        return path.Replace('\\', '/').Trim();
+        return path;
     }
 
     private static string EnsureDirectorySeparator(string path)

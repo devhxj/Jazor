@@ -33,6 +33,9 @@ public sealed class SemanticWalkerNullableContractTests
             walker.CompileNullableValue(symbol, context, handler, [], fixture.Touch));
         Assert.ThrowsExactly<InvalidOperationException>(() =>
             walker.CompileNullableValue(symbol, context, handler, [], fixture.PlainProperty));
+        var staticPropertyError = Assert.ThrowsExactly<InvalidOperationException>(() =>
+            walker.CompileNullableValue(symbol, context, handler, [], fixture.StaticProperty));
+        Assert.Contains("requires a direct property reference", staticPropertyError.Message);
     }
 
     [TestMethod]
@@ -69,6 +72,7 @@ public sealed class SemanticWalkerNullableContractTests
             class TestClass
             {
                 int PlainProperty => 1;
+                static int StaticProperty => 2;
 
                 static int Parse(string value) => int.Parse(value);
 
@@ -79,6 +83,7 @@ public sealed class SemanticWalkerNullableContractTests
                     var current = value.Value;
                     var fallback = value.GetValueOrDefault();
                     var plain = PlainProperty;
+                    var other = StaticProperty;
                     Touch();
                     var parsed = Parse("1");
                 }
@@ -115,6 +120,9 @@ public sealed class SemanticWalkerNullableContractTests
                 .OfType<IPropertyReferenceOperation>()
                 .Single(static operation => operation.Property.Name == "PlainProperty"),
             block.DescendantsAndSelf()
+                .OfType<IPropertyReferenceOperation>()
+                .Single(static operation => operation.Property.Name == "StaticProperty"),
+            block.DescendantsAndSelf()
                 .OfType<IInvocationOperation>()
                 .Single(static operation => operation.TargetMethod.Name == "Parse"));
     }
@@ -124,5 +132,6 @@ public sealed class SemanticWalkerNullableContractTests
         IInvocationOperation NullableDefault,
         IInvocationOperation Touch,
         IPropertyReferenceOperation PlainProperty,
+        IPropertyReferenceOperation StaticProperty,
         IInvocationOperation StaticParse);
 }

@@ -128,6 +128,20 @@ public sealed class SenseArgumentScenarioTests
     }
 
     [TestMethod]
+    public void BindImports_CurrentProjectSource_ReusesTheDeclaredLocalBinding()
+    {
+        var argument = new SenseArgument(UseImportAliases: true).WithImportContext(
+            [], [], ["render"], "./src/app.mjs", ["render"],
+            currentModuleOutputPath: "src/app.mjs", projectSourceImportKeys: []);
+
+        var binding = argument.BindProjectSourceImportSpecifier("./src/app.mjs", "render");
+
+        Assert.AreEqual("render", binding.Name);
+        Assert.IsEmpty(argument.FlushImportSpecifiers());
+        Assert.IsEmpty(argument.ProjectSourceImportKeys);
+    }
+
+    [TestMethod]
     [DynamicData(nameof(ContextCases))]
     public void Context_MatchesCopyAndScopeContract(SenseArgumentContextScenario testCase)
     {

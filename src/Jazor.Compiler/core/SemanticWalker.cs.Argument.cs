@@ -174,8 +174,8 @@ public partial class SemanticWalker
             syntax.RefKindKeyword.IsKind(SyntaxKind.InKeyword))
             return true;
 
-        // Omitted in syntax can still refer to existing storage. A non-identity
-        // conversion creates a temporary, while parentheses preserve the location.
+        // Omitted in syntax can still refer to existing storage. Parentheses and
+        // implicit identity conversions preserve it, but an authored cast is a value.
         return UnwrapConstructorReferenceTarget(argument.Value) is
             ILocalReferenceOperation { Local.IsConst: false } or
             IParameterReferenceOperation or IFieldReferenceOperation { Field.IsConst: false } or
@@ -195,7 +195,7 @@ public partial class SemanticWalker
                 case IParenthesizedOperation parenthesized:
                     value = parenthesized.Operand;
                     continue;
-                case IConversionOperation { Conversion.IsIdentity: true } conversion:
+                case IConversionOperation { IsImplicit: true, Conversion.IsIdentity: true } conversion:
                     value = conversion.Operand;
                     continue;
                 default:

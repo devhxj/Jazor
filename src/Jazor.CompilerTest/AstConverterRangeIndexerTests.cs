@@ -226,6 +226,18 @@ public sealed class AstConverterRangeIndexerTests
                     return [buffer.Trace, result];
                 }
 
+                public static int[] ReadCastIndex(Buffer buffer)
+                {
+                    int result = buffer.Receiver()[(Index)(Index)(^buffer.Mark(2))];
+                    return [buffer.Trace, result];
+                }
+
+                public static int[] ReadCastRange(Buffer buffer)
+                {
+                    int result = buffer.Receiver()[(Range)(Range)((Index)buffer.Mark(2)..(Index)(^buffer.Mark(3)))];
+                    return [buffer.Trace, result];
+                }
+
                 public static int[] ReadConvertedRange(Buffer buffer)
                 {
                     int result = buffer.Receiver()[new Boundary(buffer)..^buffer.Mark(1)];
@@ -235,18 +247,20 @@ public sealed class AstConverterRangeIndexerTests
             """,
             """
             import assert from "node:assert/strict";
-            import { Buffer, ReadConvertedRange, ReadFromStartRange, ReadIndex, ReadRange } from "./scenario.mjs";
+            import { Buffer, ReadCastIndex, ReadCastRange, ReadConvertedRange, ReadFromStartRange, ReadIndex, ReadRange } from "./scenario.mjs";
 
             globalThis.__jazorTest("implicit Index and Range evaluate receiver, bounds, then length", () => {
                 assert.deepEqual(ReadIndex(new Buffer()), [1245, 6]);
                 assert.deepEqual(ReadRange(new Buffer()), [13245, 51]);
                 assert.deepEqual(ReadFromStartRange(new Buffer()), [1235, 21]);
+                assert.deepEqual(ReadCastIndex(new Buffer()), [1245, 6]);
+                assert.deepEqual(ReadCastRange(new Buffer()), [12345, 23]);
                 assert.deepEqual(ReadConvertedRange(new Buffer()), [12145, 61]);
             });
             """);
     }
 
-    private static async Task RunModuleAsync(string source, string test)
+    internal static async Task RunModuleAsync(string source, string test)
     {
         var tree = CSharpSyntaxTree.ParseText(source, TestMetadataReferences.PreviewParseOptions, path: "RangeIndexer.cs");
         var compilation = CSharpCompilation.Create(

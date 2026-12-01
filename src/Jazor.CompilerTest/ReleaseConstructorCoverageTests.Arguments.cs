@@ -72,8 +72,72 @@ public sealed partial class ReleaseConstructorCoverageTests
             """, 937);
 
     [TestMethod]
+    public Task Convert_OverloadedInConstructor_IdentityCastAndConstLocalUseTemporaryStorage()
+        => AssertRuntimeResult("""
+            public static class TestModule
+            {
+                public static int Run()
+                {
+                    int source = 3;
+                    const int constant = 4;
+                    var result = new Probe(ref source, (int)source, constant);
+                    return result.Value * 10 + source;
+                }
+
+                public sealed class Probe
+                {
+                    public int Value;
+                    public Probe() { }
+                    public Probe(ref int writer, in int snapshot, in int constant)
+                    {
+                        writer = 9;
+                        Value = snapshot * 10 + constant;
+                    }
+                }
+            }
+            """, 349);
+
+    [TestMethod]
+    public Task Convert_OverloadedConstructors_ForwardInParameterAsLiveStorage()
+        => AssertRuntimeResult("""
+            public static class TestModule
+            {
+                public static int Run()
+                {
+                    int value = 3;
+                    var result = new Outer(ref value, in value);
+                    return result.Value * 10 + value;
+                }
+
+                public sealed class Outer
+                {
+                    public int Value;
+                    public Outer() { }
+                    public Outer(ref int writer, in int alias)
+                    {
+                        var inner = new Inner(ref writer, alias);
+                        Value = inner.Value;
+                    }
+                }
+
+                public sealed class Inner
+                {
+                    public int Value;
+                    public Inner() { }
+                    public Inner(ref int writer, in int alias)
+                    {
+                        writer = 7;
+                        Value = alias;
+                    }
+                }
+            }
+            """, 77);
+
+    [TestMethod]
+    [DataRow("in holder.Alias", "public ref readonly int Alias => ref values[0];")]
     [DataRow("holder.Alias", "public ref readonly int Alias => ref values[0];")]
     [DataRow("holder.Alias", "public ref int Alias => ref values[0];")]
+    [DataRow("in holder.Alias()", "public ref readonly int Alias() => ref values[0];")]
     [DataRow("holder.Alias()", "public ref readonly int Alias() => ref values[0];")]
     public async Task Convert_OverloadedInConstructor_RejectsUnsupportedRefReturningStorage(
         string argument, string member)
@@ -95,7 +159,11 @@ public sealed partial class ReleaseConstructorCoverageTests
                     public Probe(in int value) { }
                 }
             }
-            """, out _);
+            """, out var compilation);
+
+        var errors = compilation.GetDiagnostics().Where(static diagnostic =>
+            diagnostic.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error).ToArray();
+        Assert.IsEmpty(errors, string.Join(Environment.NewLine, errors.Select(static error => error.ToString())));
 
         var exception = await Assert.ThrowsExactlyAsync<OperationTransformationException>(converter.Convert);
 

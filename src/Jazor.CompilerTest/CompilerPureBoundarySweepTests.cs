@@ -345,8 +345,7 @@ public sealed class CompilerPureBoundarySweepTests
         Assert.IsFalse((bool)half.Invoke(null, [null])!);
         var unwrapNullable = GetPrivateStatic("UnwrapNullableValueType", typeof(ITypeSymbol));
         Assert.AreSame(intType, unwrapNullable.Invoke(null, [intType]));
-        var unwrapInterpolation = GetPrivateStatic("UnwrapNullableInterpolationType", typeof(ITypeSymbol));
-        Assert.AreSame(customType, unwrapInterpolation.Invoke(null, [customType]));
+        Assert.AreSame(customType, unwrapNullable.Invoke(null, [customType]));
         var tupleLike = GetPrivateStatic("IsTupleLikeHost", typeof(ITypeSymbol));
         var genericType = CSharpCompilation.Create(
             "GenericBoundary",
@@ -1002,19 +1001,16 @@ public sealed class CompilerPureBoundarySweepTests
 
         var defaultOperation = block.DescendantsAndSelf().OfType<IDefaultValueOperation>()
             .Single(static operation => operation.Type?.SpecialType == SpecialType.System_String);
-        var deterministic = typeof(SemanticWalker)
-            .GetMethods(BindingFlags.Instance | BindingFlags.NonPublic)
-            .Single(static method => method.Name == "TryResolveDeterministicRuntimeValue");
-        var deterministicArgs = new object?[] { defaultOperation, null, false };
-        Assert.IsTrue((bool)deterministic.Invoke(walker, deterministicArgs)!);
+        var deterministic = GetPrivateStatic("TryResolveDeterministicRuntimeValue",
+            typeof(IOperation), typeof(ITypeSymbol).MakeByRefType());
+        var deterministicArgs = new object?[] { defaultOperation, null };
+        Assert.IsTrue((bool)deterministic.Invoke(null, deterministicArgs)!);
         Assert.IsNull(deterministicArgs[1]);
-        Assert.IsFalse((bool)deterministicArgs[2]!);
         var valueTypeDefault = block.DescendantsAndSelf().OfType<IDefaultValueOperation>()
             .Single(static operation => operation.Type?.SpecialType == SpecialType.System_Int32);
-        var valueTypeDefaultArgs = new object?[] { valueTypeDefault, null, false };
-        Assert.IsTrue((bool)deterministic.Invoke(walker, valueTypeDefaultArgs)!);
+        var valueTypeDefaultArgs = new object?[] { valueTypeDefault, null };
+        Assert.IsTrue((bool)deterministic.Invoke(null, valueTypeDefaultArgs)!);
         Assert.AreEqual(compilation.GetSpecialType(SpecialType.System_Int32), valueTypeDefaultArgs[1]);
-        Assert.IsTrue((bool)valueTypeDefaultArgs[2]!);
 
         var unsupportedMessage = GetPrivateInstance(
             "BuildUnsupportedErasedInterfaceIsTypeCheckMessage",

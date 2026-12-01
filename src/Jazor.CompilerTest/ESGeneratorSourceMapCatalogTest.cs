@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Linq;
 using System.Threading;
+using System.Text.Json;
 using Acornima.Ast;
 using Jazor.ComplierTest;
 using Jazor.Compiler;
@@ -12,6 +13,22 @@ namespace Jazor.CompilerTest;
 [TestClass]
 public sealed class ESGeneratorSourceMapCatalogTest
 {
+    [TestMethod]
+    public void RunGenerator_ReferencesWithoutSource_ProducesNoCatalogOrDiagnostics()
+    {
+        var compilation = CSharpCompilation.Create(
+            "SourceMapCatalog.ReferencesOnly",
+            references: TestMetadataReferences.Net11.Add(MetadataReference.CreateFromFile(
+                typeof(ECMAScript.ECMAScriptModuleAttribute).Assembly.Location)),
+            options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+        var (output, runResult) = RunGeneratorWithResult(compilation);
+
+        Assert.IsEmpty(runResult.GeneratedTrees);
+        Assert.IsEmpty(runResult.Diagnostics);
+        Assert.IsEmpty(output.GetDiagnostics().Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+    }
+
     [TestMethod]
     public void RunGenerator_ConcurrentModules_PreserveCatalogBytesAndDiagnosticOrder()
     {
@@ -208,6 +225,15 @@ public sealed class ESGeneratorSourceMapCatalogTest
             references: TestMetadataReferences.Net11,
             options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
 
+        string? observedRoot = null;
+        string? sourceMap = null;
+        using var scope = OverrideSourceMapArtifactFactoryForTest((node, path, include, root, read) =>
+        {
+            observedRoot = root;
+            var artifact = node.ToKnRECMAScriptWithSourceMap(path, include, root, read);
+            sourceMap = artifact.SourceMapContent;
+            return artifact;
+        });
         var (_, runResult) = RunGeneratorWithResult(compilation);
         var diagnostics = runResult.Results
             .SelectMany(static result => result.Diagnostics)
@@ -216,6 +242,11 @@ public sealed class ESGeneratorSourceMapCatalogTest
         Assert.HasCount(0, diagnostics, string.Join(Environment.NewLine, diagnostics.Select(static item => item.ToString())));
 
         var moduleCatalog = GetGeneratedSource(runResult, "Jazor.Generated.ModuleCatalog.g.cs");
+        Assert.AreEqual(Path.GetDirectoryName(sourcePath), observedRoot);
+        Assert.IsNotNull(sourceMap);
+        using var parsed = JsonDocument.Parse(sourceMap);
+        Assert.AreEqual("UriModule.cs", parsed.RootElement.GetProperty("sources")[0].GetString());
+        Assert.AreEqual(moduleSource, parsed.RootElement.GetProperty("sourcesContent")[0].GetString());
         StringAssert.Contains(moduleCatalog, "modules/uri.js");
         StringAssert.Contains(moduleCatalog, "sourcesContent");
         StringAssert.Contains(moduleCatalog, "public static int Read() => 73;");

@@ -1283,40 +1283,21 @@ public partial class SemanticWalker
 	}
 
 
-	private string ResolveInitializerAssignmentMemberName(IOperation operation, ISymbol symbol, string usage, ITypeSymbol hostType)
+	private string ResolveInitializerMemberName(IOperation operation, ISymbol symbol, string usage,
+		ITypeSymbol hostType, bool writing)
 	{
-		var validationSymbol = symbol switch
-		{
-			IPropertySymbol { SetMethod: not null } property => (ISymbol)property.SetMethod,
-			_ => symbol
-		};
+		var validationSymbol = symbol is IPropertySymbol property
+			? (ISymbol?)(writing ? property.SetMethod : property.GetMethod) ?? property
+			: symbol;
 
-        if (TryGetWhiteListValue(WhiteList.Members, validationSymbol, out _, out var entry) &&
-            entry.Op == Op.Alias)
+		if (TryGetWhiteListValue(WhiteList.Members, validationSymbol, out _, out var entry) &&
+			entry.Op == Op.Alias)
 			return entry.Value!;
 
 		if (!IsStructuralMember(symbol))
 			RejectUnsupportedRuntimeFallback(operation, validationSymbol, usage, hostType);
 
 		return symbol is IFieldSymbol field ? GetRuntimeFieldName(field) : GetCurrentModuleDeclaredOrConfigName(symbol);
-	}
-
-	private string ResolveInitializerAccessMemberName(IOperation operation, ISymbol symbol, string usage, ITypeSymbol hostType)
-	{
-		var validationSymbol = symbol switch
-		{
-			IPropertySymbol { GetMethod: not null } property => (ISymbol)property.GetMethod,
-			_ => symbol
-		};
-
-        if (TryGetWhiteListValue(WhiteList.Members, validationSymbol, out _, out var entry) &&
-            entry.Op == Op.Alias)
-			return entry.Value!;
-
-		if (!IsStructuralMember(symbol))
-			RejectUnsupportedRuntimeFallback(operation, validationSymbol, usage, hostType);
-
-		return GetCurrentModuleDeclaredOrConfigName(symbol);
 	}
 
 	private Expression BuildMemberInitializerReceiver(
@@ -1403,22 +1384,22 @@ public partial class SemanticWalker
 
 				if (string.IsNullOrEmpty(alias))
 				{
-					ResolveInitializerAccessMemberName(
+					ResolveInitializerMemberName(
 						operation,
 						propertyReference.Property,
 						"member initializer access",
-						propertyReference.Instance!.Type!);
+						propertyReference.Instance!.Type!, writing: false);
 			}
 
 				return new MemberExpression(instance, arguments[0], computed: true, optional: false);
 			}
 
 			var propertyName = string.IsNullOrEmpty(alias)
-				? ResolveInitializerAccessMemberName(
+				? ResolveInitializerMemberName(
 					operation,
 					propertyReference.Property,
 					"member initializer access",
-					propertyReference.Instance!.Type!)
+					propertyReference.Instance!.Type!, writing: false)
 				: alias!;
 
 			return BuildAliasedPropertyAccess(
@@ -1434,11 +1415,11 @@ public partial class SemanticWalker
 			return fieldMapperExpr;
 
 		var fieldName = string.IsNullOrEmpty(fieldAlias)
-			? ResolveInitializerAccessMemberName(
+			? ResolveInitializerMemberName(
 				operation,
 				fieldReference.Field,
 				"member initializer access",
-				fieldReference.Instance!.Type!)
+				fieldReference.Instance!.Type!, writing: false)
 			: fieldAlias!;
 
 		return BuildFieldAccess(fieldInstance, fieldReference.Field, fieldName, optional: false);
@@ -1464,71 +1445,65 @@ public partial class SemanticWalker
 		{
 			if (initializer is ISimpleAssignmentOperation simpleAssignmentOp)
 			{
-				Expression left;
-				IPropertyReferenceOperation? propertyReference = null;
-				Expression? propertyInstance = null;
-				if (simpleAssignmentOp.Target is IPropertyReferenceOperation propertyReferenceOp)
-				{
-					propertyReference = propertyReferenceOp;
-					propertyInstance = Translate<Expression>(propertyReferenceOp.Instance, argument, null) ?? obj;
-					if (propertyReferenceOp.Arguments.Length > 0)
-					{
-						if (propertyReferenceOp.Arguments.Length != 1)
-							return HandleTransformationFailure<List<Expression>>(initializer, "Indexed initializer target could not be translated to JavaScript.");
-
-						var index = Translate<Expression>(propertyReferenceOp.Arguments[0].Value, argument);
-						left = new MemberExpression(propertyInstance, index, computed: true, optional: false);
-					}
-					else
-					{
-						var propertyName = ResolveInitializerAssignmentMemberName(
-							simpleAssignmentOp,
-							propertyReferenceOp.Property,
-							"object initializer property assignment",
-							propertyReferenceOp.Instance!.Type!);
-						left = BuildAliasedPropertyAccess(propertyInstance, propertyName, optional: false);
-					}
-				}
-				else
-				{
-					var fieldReferenceOp = (IFieldReferenceOperation)simpleAssignmentOp.Target;
-					ValidateFieldWrite(fieldReferenceOp, argument);
-					var fieldInstance = Translate<Expression>(fieldReferenceOp.Instance, argument, null) ?? obj;
-					var fieldName = ResolveInitializerAssignmentMemberName(
-						simpleAssignmentOp,
-						fieldReferenceOp.Field,
-						"object initializer field assignment",
-						fieldReferenceOp.Instance!.Type!);
-					left = BuildFieldAccess(fieldInstance, fieldReferenceOp.Field, fieldName, optional: false);
-				}
-
-				// Nested creation produces one RHS expression (usually an IIFE). It must still flow
-				// through the same mapped setter path as every other initializer assignment.
-				var right = simpleAssignmentOp.Value is IObjectCreationOperation subObjectCreationOp &&
-					subObjectCreationOp.Initializer is not null
-					? BuildObjectCreation(subObjectCreationOp, argument)
+				// Nested creation is one RHS expression and uses the same bound setter as
+				// a simple RHS. The emitted call evaluates receiver and indices before it.
+				var right = simpleAssignmentOp.Value is IObjectCreationOperation { Initializer: not null } creation
+					? BuildObjectCreation(creation, argument)
 					: TranslateTupleForTarget(simpleAssignmentOp.Value, simpleAssignmentOp.Target.Type, argument);
 
-				if (propertyReference is not null)
+				switch (simpleAssignmentOp.Target)
 				{
-					var setMethod = propertyReference.Property.SetMethod!;
-					var setterArguments = new List<Expression>(propertyReference.Arguments.Length + 1);
-					foreach (var propertyArgument in propertyReference.Arguments)
-						setterArguments.Add(Translate<Expression>(propertyArgument.Value, argument));
-					setterArguments.Add(right);
-
-					var mapperExpr = GetWhiteListExpression(setMethod, argument, setterArguments, propertyInstance!, out var setterAlias, propertyReference);
-					if (mapperExpr is not null)
-					{
-						exprs.Add(mapperExpr);
-						continue;
-					}
-
-					if (string.IsNullOrEmpty(setterAlias))
-						RejectUnsupportedRuntimeFallback(simpleAssignmentOp, setMethod, "object initializer property assignment", propertyReference.Instance!.Type!);
+					case IPropertyReferenceOperation property:
+						var instance = Translate<Expression>(property.Instance, argument, null) ?? obj;
+						var indices = property.Arguments.Select(index =>
+							TranslateTupleForTarget(index.Value, index.Parameter!.Type, argument)).ToList();
+						exprs.Add(BuildPropertySetterAssignment(property, argument, instance, indices, right));
+						break;
+					case IArrayElementReferenceOperation element:
+						var array = obj;
+						foreach (var index in element.Indices)
+						{
+							Expression key;
+							if (IsSystemIndexType(index.Type))
+							{
+								var lengthReceiver = MaterializePropertyMutationOperand(array, index, argument, exprs, "initializer-array");
+								var input = MaterializePropertyMutationOperand(TranslateImplicitIndexInput(index, argument),
+									index, argument, exprs, "initializer-input");
+								var length = new MemberExpression(lengthReceiver, new Identifier("length"), computed: false, optional: false);
+								key = MaterializePropertyMutationOperand(BuildImplicitIndexOffset(element, index, input, length, argument),
+									index, argument, exprs, "initializer-offset");
+							}
+							else
+								key = Translate<Expression>(index, argument);
+							array = new MemberExpression(array, key, computed: true, optional: false);
+						}
+						exprs.Add(new AssignmentExpression(Operator.Assignment, array, right));
+						break;
+					case IImplicitIndexerReferenceOperation indexer:
+						var indexInput = MaterializePropertyMutationOperand(TranslateImplicitIndexInput(indexer.Argument, argument),
+							indexer, argument, exprs, "initializer-input");
+						var receiverForLength = RequiresIndexLengthAccess(indexer.Argument)
+							? MaterializePropertyMutationOperand(obj, indexer, argument, exprs, "initializer-receiver")
+							: null;
+						var indexLength = receiverForLength is null ? null :
+							BuildImplicitIndexerLengthAccess(indexer, indexer.LengthSymbol, receiverForLength, argument, indexer.Instance.Type!);
+						// C# obtains Length before rereading the nested target for its indexed write.
+						var offset = MaterializePropertyMutationOperand(
+							BuildImplicitIndexOffset(indexer, indexer.Argument, indexInput, indexLength, argument),
+							indexer, argument, exprs, "initializer-offset");
+						exprs.Add(BuildImplicitIndexerSetterAssignment(indexer, argument,
+							(IPropertySymbol)indexer.IndexerSymbol, obj, [offset], right));
+						break;
+					default:
+						var field = (IFieldReferenceOperation)simpleAssignmentOp.Target;
+						ValidateFieldWrite(field, argument);
+						var fieldInstance = Translate<Expression>(field.Instance, argument, null) ?? obj;
+						var fieldName = ResolveInitializerMemberName(simpleAssignmentOp, field.Field,
+							"object initializer field assignment", field.Instance!.Type!, writing: true);
+						var target = BuildFieldAccess(fieldInstance, field.Field, fieldName, optional: false);
+						exprs.Add(new AssignmentExpression(Operator.Assignment, target, right));
+						break;
 				}
-
-				exprs.Add(new AssignmentExpression(Operator.Assignment, left, right));
 			}
 			else if (initializer is IMemberInitializerOperation memberInitializerOp)
 			{
@@ -1609,11 +1584,11 @@ public partial class SemanticWalker
 					AppendKeyedMember(indexerProperty, omitNull);
 					continue;
 				}
-				var memberName = ResolveInitializerAssignmentMemberName(
+				var memberName = ResolveInitializerMemberName(
 					simpleAssignmentOp,
 					memberReference.Member,
 					"object literal member initialization",
-					hostType);
+					hostType, writing: true);
 				// Omitting a null data key must not silently skip an authored setter.
 				if (omitNull)
 					continue;
@@ -1632,11 +1607,11 @@ public partial class SemanticWalker
 			{
 				var memberReference = (IMemberReferenceOperation)memberInitializerOp.InitializedMember;
 				orderSymbol = memberReference.Member;
-				target = CreateObjectPropertyKey(ResolveInitializerAccessMemberName(
+				target = CreateObjectPropertyKey(ResolveInitializerMemberName(
 					memberInitializerOp,
 					memberReference.Member,
 					"object literal member initialization",
-					memberReference.Instance!.Type!));
+					memberReference.Instance!.Type!, writing: false));
 				value = RecursiveObjectOrCollectionInitializer(memberInitializerOp.Initializer, argument);
 			}
 			else
@@ -2067,21 +2042,21 @@ public partial class SemanticWalker
 		ITypeSymbol targetType;
 		if (operation.InitializedMember is IPropertyReferenceOperation propertyReference)
 		{
-			target = CreateObjectPropertyKey(ResolveInitializerAssignmentMemberName(
+			target = CreateObjectPropertyKey(ResolveInitializerMemberName(
 				operation,
 				propertyReference.Property,
 				"member initializer assignment",
-				propertyReference.Instance!.Type!));
+				propertyReference.Instance!.Type!, writing: true));
 			targetType = propertyReference.Property.Type;
 		}
 		else
 		{
 			var fieldReference = (IFieldReferenceOperation)operation.InitializedMember;
-			target = CreateObjectPropertyKey(ResolveInitializerAssignmentMemberName(
+			target = CreateObjectPropertyKey(ResolveInitializerMemberName(
 				operation,
 				fieldReference.Field,
 				"member initializer assignment",
-				fieldReference.Instance!.Type!));
+				fieldReference.Instance!.Type!, writing: true));
 			targetType = fieldReference.Field.Type;
 		}
 

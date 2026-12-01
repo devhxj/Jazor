@@ -2460,18 +2460,20 @@ public sealed class SemanticWalkerTupleTest
     /// 测试元组 - 作为字典键
     /// </summary>
     [TestMethod]
-    public void Visit_Tuple_AsDictionaryKey()
+    [DataRow("(int, int)")]
+    [DataRow("(int, int)?")]
+    public void Visit_Tuple_AsDictionaryKey(string keyType)
     {
-        var block = GetBlockOperation(@"
+        var block = GetBlockOperation($$"""
             class TestClass
             {
                 void TestMethod()
                 {
-                    var dict = new System.Collections.Generic.Dictionary<(int, int), string>();
-                    dict[(1, 2)] = ""value"";
+                    var dict = new System.Collections.Generic.Dictionary<{{keyType}}, string>();
+                    dict[(1, 2)] = "value";
                 }
             }
-            ");
+            """);
 
         var walker = new SemanticWalker(true);
         var exception = Assert.Throws<OperationTransformationException>(() =>
@@ -2480,8 +2482,8 @@ public sealed class SemanticWalkerTupleTest
         });
 
         StringAssert.Contains(exception.Message, "JS-stable default equality");
-        StringAssert.Contains(exception.Message, "System.Collections.Generic.Dictionary<(int, int), string>");
-        StringAssert.Contains(exception.Message, "(int, int)");
+        StringAssert.Contains(exception.Message, $"System.Collections.Generic.Dictionary<{keyType}, string>");
+        StringAssert.Contains(exception.Message, "Tuple keys/elements lower structurally");
     }
 
     /// <summary>

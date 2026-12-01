@@ -22,11 +22,8 @@ public partial class SemanticWalker
 
     private void AppendRuntimeWitnesses(IInvocationOperation operation, SenseArgument argument, List<Expression> arguments)
     {
-        if (RuntimeWitnesses is not { } witnesses || operation.TargetMethod.Arity != 1)
-            return;
-
-        var type = operation.TargetMethod.TypeArguments[0];
-        if (witnesses.GetSlots(operation.TargetMethod) is not { IsDefaultOrEmpty: false } slots)
+        if (RuntimeWitnesses is not { } witnesses ||
+            witnesses.GetSlots(operation.TargetMethod) is not { IsDefaultOrEmpty: false } slots)
             return;
 
         if (witnesses.GetForwardingCaller(operation) is { } caller)
@@ -42,6 +39,7 @@ public partial class SemanticWalker
             return;
         }
 
+        var type = operation.TargetMethod.TypeArguments[0];
         if (GenericRuntimeWitness.ContainsOpenType(type))
             HandleTransformationFailure<Node>(operation, GenericRuntimeWitness.ClosedCallRequired);
         else

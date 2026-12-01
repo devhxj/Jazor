@@ -5,6 +5,46 @@ namespace Jazor.CompilerTest;
 public sealed partial class ReleaseControlFlowCoverageTests
 {
     [TestMethod]
+    public async Task ErasedInterfacePattern_PreservesNullableBoxingAndNumericConversion()
+    {
+        await AssertJavaScriptAsync("""
+            private const long ConvertedConstant = 4;
+
+            public static bool[] Run(int? input)
+                => new[] { HasNullableValue(input), MatchesBeforeConversion(), MatchesAfterConversion(), MatchesConstant() };
+
+            private static bool HasNullableValue(int? input)
+            {
+                object value = input;
+                return value is System.IComparable;
+            }
+
+            private static bool MatchesBeforeConversion()
+            {
+                object value = (long)4;
+                return value is System.IComparable<int>;
+            }
+
+            private static bool MatchesConstant()
+            {
+                const long value = ConvertedConstant;
+                object local = value;
+                object field = ConvertedConstant;
+                return local is System.IComparable<int> || field is System.IComparable<int>;
+            }
+
+            private static bool MatchesAfterConversion()
+            {
+                object value = (long)4;
+                return value is System.IComparable<long>;
+            }
+            """, """
+            assert.deepEqual(Run(null), [false, false, true, false]);
+            assert.deepEqual(Run(4), [true, false, true, false]);
+            """);
+    }
+
+    [TestMethod]
     public async Task GenericPattern_SwitchArmsRetainDiscriminantThroughImmutableAlias()
     {
         await AssertJavaScriptAsync("""

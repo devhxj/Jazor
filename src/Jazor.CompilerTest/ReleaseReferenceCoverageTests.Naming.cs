@@ -3,6 +3,39 @@ namespace Jazor.CompilerTest;
 public sealed partial class SyntaxAuditRegressionTests
 {
     [TestMethod]
+    public Task RuntimeFieldNames_PreserveInheritedInstanceAliasesAndSeparateStaticAliases()
+        => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(113, """
+            using ECMAScript;
+
+            public static class M
+            {
+                public class Base
+                {
+                    [ECMAScriptName("value")]
+                    internal int Original = 40;
+
+                    [ECMAScriptName("counter")]
+                    public static int Count = 1;
+                }
+
+                public sealed class Derived : Base
+                {
+                    [ECMAScriptName("value")]
+                    public int Extra = 2;
+
+                    [ECMAScriptName("counter")]
+                    public int Current = 3;
+                }
+
+                public static int Run()
+                {
+                    var reading = new Derived();
+                    return reading.Original * reading.Extra + Base.Count + reading.Current;
+                }
+            }
+            """, null, Expected: "84"));
+
+    [TestMethod]
     public Task RuntimeMethodNames_ExpandDirectRecordInlineWithoutPrototypeDispatch()
         => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(113, """
             using ECMAScript;
@@ -29,6 +62,30 @@ public sealed partial class SyntaxAuditRegressionTests
                     public interface IReading { int Read(); }
 
                     public sealed record Reading(int Value) : IReading
+                    {
+                        public int Read() => Value;
+                    }
+
+                    public static int? Run(Reading? value) => ((IReading?)value)?.Read();
+                }
+                """));
+
+        StringAssert.Contains(failure.Message, "record", StringComparison.OrdinalIgnoreCase);
+        StringAssert.Contains(failure.SourceLocation.SourceTree!.GetText().ToString(failure.SourceLocation.SourceSpan),
+            "Read()", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public async Task RuntimeMethodNames_RejectConditionalInterfaceDispatchOnABoxedNullableRecordStruct()
+    {
+        var failure = await Assert.ThrowsExactlyAsync<OperationTransformationException>(
+            () => Compile("""
+                #nullable enable
+                public static class M
+                {
+                    public interface IReading { int Read(); }
+
+                    public readonly record struct Reading(int Value) : IReading
                     {
                         public int Read() => Value;
                     }

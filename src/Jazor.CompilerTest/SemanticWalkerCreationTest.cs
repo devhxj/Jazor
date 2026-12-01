@@ -1153,20 +1153,20 @@ public sealed class SemanticWalkerCreationTest
 
         var operation = GetObjectCreationOperationAt(block);
         var walker = new SemanticWalker(true);
-        var node = walker.VisitObjectCreation(operation, new());
+        var node = walker.Visit(operation, new());
         var script = node?.ToKnRECMAScript();
 
         AssertScriptEqual(
 @"(() => {
   let v$0 = new Outer;
   v$0.Middle = (() => {
-    let v$0 = new Middle;
-    v$0.Inner = (() => {
-      let v$0 = new Inner;
-      v$0.Value = 42;
-      return v$0;
+    let v$1 = new Middle;
+    v$1.Inner = (() => {
+      let v$2 = new Inner;
+      v$2.Value = 42;
+      return v$2;
     })();
-    return v$0;
+    return v$1;
   })();
   return v$0;
 })()", script);
@@ -2752,7 +2752,7 @@ public sealed class SemanticWalkerCreationTest
 
         var operation = GetObjectCreationOperationAt(block);
         var walker = new SemanticWalker(true);
-        var node = walker.VisitObjectCreation(operation, new());
+        var node = walker.Visit(operation, new());
         var script = node?.ToKnRECMAScript();
 
         // 多层嵌套会逐级创建对象
@@ -2760,17 +2760,17 @@ public sealed class SemanticWalkerCreationTest
 @"(() => {
   let v$0 = new A;
   v$0.B = (() => {
-    let v$0 = new B;
-    v$0.C = (() => {
-      let v$0 = new C;
-      v$0.D = (() => {
-        let v$0 = new D;
-        v$0.Value = 999;
-        return v$0;
+    let v$1 = new B;
+    v$1.C = (() => {
+      let v$2 = new C;
+      v$2.D = (() => {
+        let v$3 = new D;
+        v$3.Value = 999;
+        return v$3;
       })();
-      return v$0;
+      return v$2;
     })();
-    return v$0;
+    return v$1;
   })();
   return v$0;
 })()", script);

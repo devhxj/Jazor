@@ -30,10 +30,10 @@ public partial class SemanticWalker
 		foreach (var argumentExpression in args)
 			arguments.Add(argumentExpression!);
 
-		var sourceType = originOperation is IInvocationOperation invocation
-			? UnwrapImplicitConversions(invocation.Arguments[0].Value).Type
-			: method.Parameters[0].Type;
-		if (TryBuildEnumerableArrayLikeIntrinsic(method, arguments, sourceType, context, out var loweredExpression))
+		var source = originOperation is IInvocationOperation invocation
+			? UnwrapImplicitConversions(invocation.Arguments[0].Value)
+			: null;
+		if (TryBuildEnumerableArrayLikeIntrinsic(method, arguments, source, context, out var loweredExpression))
 			return loweredExpression;
 
 		return HandleTransformationFailure<Expression>(

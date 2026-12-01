@@ -4,6 +4,7 @@ using ECMAScript.Contract;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace Jazor.Compiler;
@@ -85,10 +86,8 @@ public partial class SemanticWalker
     private static Expression BuildIntrinsicBigIntegerBinary(
         IMethodSymbol method, Operator kind, Expression left, Expression right)
     {
-        // Mixed operators can bind to a CLR Number-width argument (e.g. shift counts).
-        // The JavaScript BigInt operator requires both numeric operands to be BigInt.
-        if (method.Parameters[0].Type.SpecialType == SpecialType.System_Int32)
-            left = new CallExpression(new Identifier("BigInt"), NodeList.From(left), optional: false);
+        // The intrinsic shift overloads take an Int32 right-hand count, but JavaScript
+        // BigInt shifts require a BigInt count. The left operand is always BigInteger.
         if (method.Parameters[1].Type.SpecialType == SpecialType.System_Int32)
             right = new CallExpression(new Identifier("BigInt"), NodeList.From(right), optional: false);
         return new NonLogicalBinaryExpression(kind, left, right);
@@ -200,36 +199,9 @@ public partial class SemanticWalker
             TryBuildBoundOperatorCall(method, operation, argument, [value]) is { } converted)
             return converted;
 
-        if (conversion is { IsImplicit: true, IsNumeric: true })
-        {
-            var sourceMapper = GetMapperType(source).Mapper;
-            var targetMapper = GetMapperType(target).Mapper;
-            if (targetMapper is TypeMapper.Number or TypeMapper.BigInt &&
-                (sourceMapper is TypeMapper.Number or TypeMapper.BigInt || source.SpecialType == SpecialType.System_Char))
-            {
-                // Roslyn binds an implicit conversion on each side of a source
-                // operator. Only carrier changes and single-precision rounding
-                // need runtime work for numeric widening.
-                if (source.SpecialType == SpecialType.System_Char)
-                {
-                    value = new CallExpression(
-                        new MemberExpression(value, new Identifier("charCodeAt"), computed: false, optional: false),
-                        NodeList.From<Expression>(new NumericLiteral(0, "0")), optional: false);
-                }
-
-                if (targetMapper == TypeMapper.BigInt)
-                    return sourceMapper == TypeMapper.BigInt ? value :
-                        new CallExpression(new Identifier("BigInt"), NodeList.From(value), optional: false);
-
-                if (sourceMapper == TypeMapper.BigInt)
-                    value = new CallExpression(new Identifier("Number"), NodeList.From(value), optional: false);
-
-                return target.SpecialType == SpecialType.System_Single
-                    ? new CallExpression(new MemberExpression(new Identifier("Math"), new Identifier("fround"),
-                        computed: false, optional: false), NodeList.From(value), optional: false)
-                    : value;
-            }
-        }
+        if (conversion.IsImplicit &&
+            ConvertImplicitNumericValue((CSharpCompilation)operation.SemanticModel!.Compilation, source, target, value) is { } numeric)
+            return numeric;
 
         return HandleTransformationFailure<Expression>(operation,
             $"Compound assignment conversion from '{source}' to '{target}' requires an implemented conversion protocol.");

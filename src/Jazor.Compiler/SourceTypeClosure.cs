@@ -98,8 +98,8 @@ internal static class SourceTypeClosure
                 !isRoot && (Util.HasECMAScriptSupportMarker(type) || Util.HasECMAScriptSupportMarkerBaseType(type) ||
                     includeDependency?.Invoke(type) == false))
                 return;
-            if (included.Add(type))
-                pending.Enqueue(type);
+            included.Add(type);
+            pending.Enqueue(type);
         }
     }
 

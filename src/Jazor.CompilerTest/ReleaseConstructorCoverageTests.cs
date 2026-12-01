@@ -170,9 +170,9 @@ public sealed partial class ReleaseConstructorCoverageTests
             """, 12342134);
     }
 
-    private static async Task AssertRuntimeResult(string source, int expected)
+    private static async Task AssertRuntimeResult(string source, int expected, string? partialSource = null)
     {
-        var converter = CreateConverter(source, out var compilation);
+        var converter = CreateConverter(source, out var compilation, partialSource);
         using var stream = new MemoryStream();
         var emit = compilation.Emit(stream);
         Assert.IsTrue(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics));
@@ -210,12 +210,13 @@ public sealed partial class ReleaseConstructorCoverageTests
         }
     }
 
-    private static AstConverter CreateConverter(string source, out CSharpCompilation compilation)
+    private static AstConverter CreateConverter(string source, out CSharpCompilation compilation, string? partialSource = null)
     {
         var tree = CSharpSyntaxTree.ParseText(source, TestMetadataReferences.PreviewParseOptions, path: "ReleaseConstructorCoverage.cs");
         compilation = CSharpCompilation.Create(
             "ReleaseConstructorCoverage_" + Guid.NewGuid().ToString("N"),
-            [tree],
+            partialSource is null ? [tree] : [tree, CSharpSyntaxTree.ParseText(
+                partialSource, TestMetadataReferences.PreviewParseOptions, path: "ReleaseConstructorCoverage.Partial.cs")],
             TestMetadataReferences.Net11.Add(MetadataReference.CreateFromFile(typeof(ECMAScript.ECMAScriptModuleAttribute).Assembly.Location)),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         var errors = compilation.GetDiagnostics().Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ToArray();

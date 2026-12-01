@@ -4,6 +4,7 @@ using Jazor.ComplierTest;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace Jazor.CompilerTest;
@@ -336,6 +337,19 @@ public sealed class UniqueNameInfrastructureScenarioTests
             new UniqueNameSession(first, ScopeSite.RootFragment()).OwnerKey,
             new UniqueNameSession(second, ScopeSite.RootFragment()).OwnerKey,
             scenarioId);
+    }
+
+    [TestMethod]
+    public void OwnerKey_ControlFlowGraphOperation_RequiresAnEnclosingSymbol()
+    {
+        var block = GetBlockOperation("class TestClass { int TestMethod() { int value = 2; return value; } }");
+        var graph = ControlFlowGraph.Create((IMethodBodyOperation)block.Parent!);
+        var flowBlock = graph.Blocks.Single(candidate => candidate.Operations.Length > 0);
+
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => new UniqueNameSession(flowBlock.Operations[0], ScopeSite.RootFragment()));
+
+        Assert.Contains("without a Roslyn enclosing symbol", exception.Message);
     }
 
     private static void AssertOwnerSymbolSeparation(string scenarioId)

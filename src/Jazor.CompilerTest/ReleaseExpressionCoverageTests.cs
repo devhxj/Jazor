@@ -12,6 +12,24 @@ namespace Jazor.CompilerTest;
 public sealed partial class ReleaseExpressionCoverageTests
 {
     [TestMethod]
+    public Task Interpolation_UsesTheVirtualToStringSlotDespiteGenericOverloads() => AssertMatchesClrAsync("""
+        public static class Subject
+        {
+            private class Display
+            {
+                public override string ToString() => "display";
+                public string ToString<T>() => "generic";
+            }
+
+            public static string Run()
+            {
+                var display = new Display();
+                return $"{display}:{display.ToString<int>()}";
+            }
+        }
+        """);
+
+    [TestMethod]
     public Task EnumFormats_PreserveSignedWidthAndForcedFlagNames() => AssertMatchesClrAsync("""
         public static class Subject
         {

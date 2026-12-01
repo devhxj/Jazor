@@ -155,8 +155,6 @@ internal static class WhiteListLookup
 	{
 		genericParameters = new Dictionary<string, int>(StringComparer.Ordinal);
 		var declarationSegment = GetGenericParameterDeclarationSegment(text);
-		if (string.IsNullOrEmpty(declarationSegment))
-			return false;
 
 		for (var index = 0; index < declarationSegment.Length;)
 		{
@@ -227,7 +225,7 @@ internal static class WhiteListLookup
 				end = accessorIndex;
 		}
 
-		return end <= 0 ? string.Empty : text.Substring(0, end);
+		return text.Substring(0, end);
 	}
 
 	private static bool IsIdentifierStart(char ch)

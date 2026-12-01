@@ -69,13 +69,12 @@ public sealed partial class SemanticWalker
         // C# evaluates the event receiver before the handler expression and only dispatches the
         // accessor after both succeed. Nested IIFEs preserve that order and avoid duplicate reads
         // of a side-effecting method-group receiver without constructing JavaScript source text.
-        var accessor = BuildEventAccessor(eventReference, helperName, argument);
-        var lowered = eventReference.Instance is null || IsBaseInstanceReference(eventReference.Instance)
-            ? BuildEventAssignmentAfterTarget(accessor, handler)
-            : JavaScriptAstFactory.CreateSingleEvaluationArrowInvocation(
-                [("$eventTarget", ((MemberExpression)accessor).Object)],
+        var lowered = eventReference.Instance is { } receiver && !IsBaseInstanceReference(receiver)
+            ? JavaScriptAstFactory.CreateSingleEvaluationArrowInvocation(
+                [("$eventTarget", Translate<Expression>(receiver, argument))],
                 eventTargets => BuildEventAssignmentAfterTarget(
-                    BuildAliasedPropertyAccess(eventTargets[0], helperName, optional: false), handler));
+                    BuildAliasedPropertyAccess(eventTargets[0], helperName, optional: false), handler))
+            : BuildEventAssignmentAfterTarget(BuildEventAccessor(eventReference, helperName, argument), handler);
         return WithOriginIfMissing(lowered, operation);
     }
 

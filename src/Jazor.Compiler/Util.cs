@@ -366,6 +366,13 @@ public static class Util
     {
         symbol = GetRuntimeClassMemberSlot(symbol);
 
+        // Calls through a CLR virtual method use its whitelist alias (e.g. object.ToString).
+        // Declare source overrides at that same JS name, including beside same-name overloads.
+        if (symbol is IMethodSymbol { IsOverride: true } &&
+            WhiteListLookup.TryGetValue(WhiteList.Members, symbol, out _, out var mapping) &&
+            mapping.Op == Op.Alias)
+            return mapping.Value!;
+
         // Conversion overloads may differ only by return type. The complete Roslyn
         // signature identifies the same slot at the declaration and every use.
         if (symbol is IMethodSymbol sourceOperator && IsSourceRuntimeOperator(sourceOperator))
@@ -768,7 +775,6 @@ public static class Util
                 {
                     IConversionOperation cast when cast.GetConversion() is
                         { IsIdentity: true } or { IsReference: true } or { IsBoxing: true } => cast.Operand,
-                    IParenthesizedOperation parens => parens.Operand,
                     IConditionalAccessInstanceOperation placeholder => StructuralRecordSupport.GetConditionalReceiver(placeholder),
                     _ => null
                 };
@@ -803,13 +809,11 @@ public static class Util
         if (symbol is null)
             return false;
 
-        var effectiveHost = hostType ?? symbol.ContainingType;
-        if (!StructuralRecordSupport.IsStructuralRecordType(effectiveHost))
+        if ((hostType ?? symbol.ContainingType) is not INamedTypeSymbol { IsRecord: true } effectiveHost)
             return false;
 
         if (!HasDirectECMAScriptSupportMarker(effectiveHost) &&
-            (effectiveHost is not INamedTypeSymbol namedHost ||
-             !HasDirectECMAScriptSupportMarkerBaseType(namedHost)))
+            !HasDirectECMAScriptSupportMarkerBaseType(effectiveHost))
         {
             return false;
         }

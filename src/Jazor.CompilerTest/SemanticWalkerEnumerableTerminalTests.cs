@@ -13,6 +13,41 @@ namespace Jazor.ComplierTest;
 public sealed class SemanticWalkerEnumerableTerminalTests
 {
     [TestMethod]
+    public Task ConvertModule_EnumerableToArray_CopiesSharedResultsFromSourceMethods()
+        => AstConverterRangeIndexerTests.RunModuleAsync(
+            """
+            using System.Linq;
+
+            public static class TestModule
+            {
+                public sealed class Source
+                {
+                    private int[] values = [1, 2];
+                    public int[] slice() => values;
+                    public int[] map() => values;
+                }
+
+                public static int[] Run()
+                {
+                    var source = new Source();
+                    var fromSlice = source.slice().ToArray();
+                    var fromMap = source.map().ToArray();
+                    fromSlice[0] = 9;
+                    fromMap[1] = 8;
+                    return source.slice();
+                }
+            }
+            """,
+            """
+            import assert from "node:assert/strict";
+            import { Run } from "./scenario.mjs";
+
+            globalThis.__jazorTest("ToArray copies shared source-method results", () => {
+                assert.deepEqual(Run(), [1, 2]);
+            });
+            """);
+
+    [TestMethod]
     public void Visit_EnumerableFirstAndLast_UsesBoundImportsAndPreservesPredicateLambdas()
     {
         var block = GetBlockOperation(

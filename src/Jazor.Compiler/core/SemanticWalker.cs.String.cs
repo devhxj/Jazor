@@ -57,7 +57,7 @@ public partial class SemanticWalker
 		// formatting can use `?? ""` with one evaluation; only a conversion call needs a cached receiver.
 		var requiresNullGuard = IsNullableType(valueType) || valueType.IsReferenceType;
 		var requiresAlignment = operation.Alignment is not null;
-		var runtimeType = UnwrapNullableInterpolationType(valueType);
+		var runtimeType = UnwrapNullableValueType(valueType);
 		var useNullishTextFallback = requiresNullGuard &&
 			UsesDirectInterpolationValue(operation, runtimeType);
 		var expressions = new List<Expression>();
@@ -322,24 +322,23 @@ public partial class SemanticWalker
 			hostType: stringType);
 	}
 
-	private static ITypeSymbol UnwrapNullableInterpolationType(ITypeSymbol type)
-		=> type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable
-			? nullable.TypeArguments[0]
-			: type;
-
 	private static IMethodSymbol FindParameterlessToStringMethod(INamedTypeSymbol type)
 	{
 		// Every named type that reaches this path is neither an interface nor an error carrier.
 		// Its base chain therefore reaches System.Object, which declares the final ToString contract.
 		for (var current = type; ; current = current.BaseType!)
 		{
-			var method = current.GetMembers(nameof(ToString))
-				.OfType<IMethodSymbol>()
-				.SingleOrDefault(static candidate => !candidate.IsStatic && candidate.Parameters.Length == 0);
-			if (method is not null)
-				return method;
+			foreach (var method in current.GetMembers(nameof(ToString)).OfType<IMethodSymbol>())
+			{
+				// Interpolation dispatches through object.ToString(). A hidden or generic
+				// overload on the source type belongs to a different virtual slot.
+				var slot = method;
+				while (slot.OverriddenMethod is { } overridden)
+					slot = overridden;
+				if (slot.ContainingType.SpecialType == SpecialType.System_Object)
+					return method;
+			}
 		}
-
 	}
 
 	private static IMethodSymbol? FindFormattableToStringMethod(INamedTypeSymbol type)

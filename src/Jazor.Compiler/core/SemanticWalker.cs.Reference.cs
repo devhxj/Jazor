@@ -1178,21 +1178,33 @@ public partial class SemanticWalker
 		return GetMapperType(typeSymbol).Mapper == TypeMapper.Array;
 	}
 
-	private static bool IsArrayProducingExpression(Expression expression)
+	private static bool IsArrayProducingExpression(Expression expression, IOperation? source)
 	{
+		// Emitted names alone cannot establish ownership: a source method named slice or map
+		// can return an existing array. Require a bound Array projection for these calls.
+		while (source is IConversionOperation conversion)
+			source = conversion.Operand;
+
+		var method = (source as IInvocationOperation)?.TargetMethod;
+		var owner = method?.ContainingType.OriginalDefinition.ToDisplayString(Format.NameFormat);
 		switch (expression)
 		{
 			case ArrayExpression:
 				return true;
 
 			case NewExpression { Callee: Identifier { Name: "Array" } }:
-				return true;
+				return source is IArrayCreationOperation ||
+					source is IObjectCreationOperation creation &&
+					creation.Type?.OriginalDefinition.ToDisplayString(Format.NameFormat) == "ECMAScript.Array<T>";
 
-			case CallExpression { Callee: MemberExpression { Object: Identifier { Name: "Array" }, Property: Identifier { Name: "from" or "of" } } }:
-				return true;
+			case CallExpression { Callee: MemberExpression { Computed: false, Object: Identifier { Name: "Array" }, Property: Identifier { Name: "from" or "of" } } }:
+				return owner == "ECMAScript.Array<T>" ||
+					method is not null && TryGetEcmascriptInlineTemplate(method, out _);
 
-			case CallExpression { Callee: MemberExpression { Property: Identifier { Name: var methodName } } }:
-				return FreshArrayResultMethodNames.Contains(methodName);
+			case CallExpression { Callee: MemberExpression { Computed: false, Property: Identifier { Name: var methodName } } }:
+				return (owner == "ECMAScript.Array<T>" ||
+					owner == "System.Collections.Generic.List<T>" && method!.Name == "ToArray") &&
+					FreshArrayResultMethodNames.Contains(methodName);
 
 			default:
 				return false;
@@ -1202,7 +1214,7 @@ public partial class SemanticWalker
 	private bool TryBuildEnumerableArrayLikeIntrinsic(
 		IMethodSymbol method,
 		List<Expression> arguments,
-		ITypeSymbol? sourceType,
+		IOperation? source,
 		SenseArgument context,
 		out Expression? expression)
 	{
@@ -1216,7 +1228,8 @@ public partial class SemanticWalker
 			return false;
 
 		var sourceExpression = arguments[0];
-		var sourceIsArrayProducingExpression = IsArrayProducingExpression(sourceExpression);
+		var sourceType = source?.Type ?? method.Parameters[0].Type;
+		var sourceIsArrayProducingExpression = IsArrayProducingExpression(sourceExpression, source);
 		var sourceIsEnumerableContract = IsEnumerableContractType(sourceType);
 		var sourceSupportsArrayMethods =
 			IsListLikeContractType(sourceType) ||
@@ -1393,7 +1406,7 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 			method,
 			arguments,
 			operation.Arguments.Length > 0
-				? UnwrapImplicitConversions(operation.Arguments[0].Value).Type
+				? UnwrapImplicitConversions(operation.Arguments[0].Value)
 				: null,
 			argument,
 			out expression))
@@ -1562,9 +1575,7 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 
 		if (TryUnwrapFromEndIndexArgument(indexOperation, out var unary))
 		{
-			var lengthAccess = new MemberExpression(target, new Identifier("length"), computed: false, optional: false);
-			var innerIndex = Translate<Expression>(unary.Operand, argument);
-			Expression fromEndIndex = new NonLogicalBinaryExpression(Operator.Subtraction, lengthAccess, innerIndex);
+			var fromEndIndex = BuildArrayFromEndIndex(target, unary, argument);
 			if (cacheIndexForRepeatedReadWrite)
 			{
 				fromEndIndex = MaterializePropertyMutationOperand(
@@ -1847,7 +1858,7 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 		SenseArgument argument,
 		ITypeSymbol hostType)
 	{
-		var usage = TryGetRangeArgument(operation.Argument, out _) || IsSystemRangeType(operation.Argument.Type)
+		var usage = IsSystemRangeType(operation.Argument.Type)
 			? "implicit range access"
 			: "implicit indexer access";
 		return BuildListPatternBoundAccess(
@@ -1935,17 +1946,8 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 		if (string.IsNullOrEmpty(setterAlias))
 			RejectUnsupportedRuntimeFallback(operation, setter, "implicit indexer assignment", operation.Instance.Type!);
 
-		var target = BuildImplicitIndexerWriteTarget(operation, instance, arguments, property);
+		var target = new MemberExpression(instance, arguments[0], computed: true, optional: false);
 		return new AssignmentExpression(Operator.Assignment, target, value);
-	}
-
-	private Expression BuildImplicitIndexerWriteTarget(
-		IImplicitIndexerReferenceOperation operation,
-		Expression instance,
-		List<Expression> arguments,
-		IPropertySymbol property)
-	{
-		return new MemberExpression(instance, arguments[0], computed: true, optional: false);
 	}
 
 	private Expression BuildImplicitIndexerLengthAccess(
@@ -2009,8 +2011,8 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 			return true;
 		}
 
+		// Explicit casts to System.Range can wrap the range syntax in identity conversions.
 		if (operation is IConversionOperation { Conversion.IsIdentity: true } conversion &&
-			IsSystemRangeType(conversion.Type) &&
 			TryGetRangeArgument(conversion.Operand, out range))
 		{
 			rangeOperation = range;
@@ -2525,18 +2527,18 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 		var hasBoundExtensionReceiver = boundExtensionReceiverOperation is not null;
 		var count = hasBoundExtensionReceiver
 			? GetMethodReferenceDelegateParameterCount(operation)
-			: operation.Method.Parameters.Length + (operation.Method.IsStatic ? 0 : 1);
+			: operation.Method.Parameters.Length;
 		var args = Enumerable.Range(0, count)
 			.Select(i => new Identifier($"{name}${i}") as Expression)
 			.ToList();
 
-		// Method-reference proxies model the receiver as their first JavaScript parameter. Split it
-		// before dispatch so Compile, Inline, and Import all observe the normal invocation contract.
-		var proxyInstance = operation.Method.IsStatic ? null : args[0];
+		// A mapped instance method gets its receiver from the method group conversion,
+		// never from a delegate argument.
+		var proxyInstance = operation.Method.IsStatic ? null : new Identifier($"{name}$receiver");
 		// Keep delegate parameters independent from invocation arguments. A bound extension receiver
 		// is inserted only into the static call; mutating args would incorrectly expose it as a
 		// caller-supplied delegate parameter.
-		var explicitArgs = operation.Method.IsStatic ? [.. args] : args.Skip(1).ToList();
+		var explicitArgs = new List<Expression>(args);
 		Identifier? boundExtensionReceiver = null;
 		Expression? extensionReceiverValue = null;
 		if (hasBoundExtensionReceiver)
@@ -2548,17 +2550,25 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 			explicitArgs.Insert(0, boundExtensionReceiver);
 		}
 
-		Expression CaptureExtensionReceiver(Expression reference)
+		Expression CaptureReceiver(Expression reference)
 		{
-			if (boundExtensionReceiver is null)
+			var receiver = boundExtensionReceiver ?? proxyInstance;
+			if (receiver is null)
 				return reference;
 
-			var capture = new ArrowFunctionExpression(NodeList.From<Node>(boundExtensionReceiver),
+			var value = extensionReceiverValue ?? Translate<Expression>(operation.Instance!, argument);
+			var capture = new ArrowFunctionExpression(NodeList.From<Node>(receiver),
 				reference, expression: true, async: false);
-			return new CallExpression(capture, NodeList.From(extensionReceiverValue!), optional: false);
+			return new CallExpression(capture, NodeList.From(value), optional: false);
 		}
 
-		var valueExpr = GetWhiteListExpression(operation.Method, argument, explicitArgs, proxyInstance, out var alias, operation);
+		// A source override owns its emitted dispatch slot. A CLR mapping inherited from
+		// its base would bypass that slot and may try to capture bare `super` as a value.
+		var sourceOverride = operation.Method.IsOverride &&
+			TryGetCurrentModuleDeclaredName(operation.Method.ContainingType, out _);
+		string? alias = null;
+		var valueExpr = sourceOverride ? null :
+			GetWhiteListExpression(operation.Method, argument, explicitArgs, proxyInstance, out alias, operation);
 		if (valueExpr is not null)
 		{
 			// 生成箭头函数表达式作为代理方法
@@ -2569,7 +2579,7 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 				async: false
 			);
 
-			return WithOriginIfMissing(CaptureExtensionReceiver(func), operation);
+			return WithOriginIfMissing(CaptureReceiver(func), operation);
 		}
 
 		if (string.IsNullOrEmpty(alias) && operation.Method.IsStatic &&
@@ -2578,7 +2588,7 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 		{
 			// A shorter projected method group replays the direct invocation's slot layout.
 			var forward = new ArrowFunctionExpression(NodeList.From<Node>(args), inline!, expression: true, async: false);
-			return WithOriginIfMissing(CaptureExtensionReceiver(forward), operation);
+			return WithOriginIfMissing(CaptureReceiver(forward), operation);
 		}
 
 		if (string.IsNullOrEmpty(alias) && TryBuildSourceExtensionCallee(operation.Method) is { } sourceExtension)
@@ -2600,7 +2610,7 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 			? boundExtensionReceiver
 			: Translate<Expression>(operation.Instance, argument, null);
 		if (Host?.RewriteMethodReference(operation, argument, instance) is Expression hostExpression)
-			return WithOriginIfMissing(CaptureExtensionReceiver(hostExpression), operation);
+			return WithOriginIfMissing(hasBoundExtensionReceiver ? CaptureReceiver(hostExpression) : hostExpression, operation);
 		var methodName = string.IsNullOrEmpty(alias) ? GetCurrentModuleDeclaredOrConfigName(operation.Method) : alias;
 		if (hasBoundExtensionReceiver)
 		{
@@ -2627,7 +2637,7 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 				call,
 				expression: true,
 				async: false);
-			return WithOriginIfMissing(CaptureExtensionReceiver(func), operation);
+			return WithOriginIfMissing(CaptureReceiver(func), operation);
 		}
 
 		var initializations = new List<Expression>();

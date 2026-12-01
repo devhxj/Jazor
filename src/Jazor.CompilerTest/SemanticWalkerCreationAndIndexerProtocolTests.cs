@@ -160,7 +160,7 @@ public sealed class SemanticWalkerCreationAndIndexerProtocolTests
         var exception = Assert.Throws<OperationTransformationException>(() =>
             new SemanticWalker(true).Visit(block, new SenseArgument()));
 
-        StringAssert.Contains(exception.Message, "Indexed initializer target could not be translated");
+        StringAssert.Contains(exception.Message, "JavaScript fallback for indexers only supports a single translated index argument.");
     }
 
     [TestMethod]

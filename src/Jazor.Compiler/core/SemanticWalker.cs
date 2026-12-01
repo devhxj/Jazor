@@ -469,11 +469,8 @@ public sealed partial class SemanticWalker : OperationVisitor<SenseArgument, Nod
     }
 
     private static ITypeSymbol UnwrapNullableValueType(ITypeSymbol typeSymbol)
-        => typeSymbol is INamedTypeSymbol
-        {
-            OriginalDefinition.SpecialType: SpecialType.System_Nullable_T
-        } nullableType
-            ? nullableType.TypeArguments[0]
+        => typeSymbol.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T
+            ? ((INamedTypeSymbol)typeSymbol).TypeArguments[0]
             : typeSymbol;
 
     private static bool HasCustomDefaultEqualitySemantics(INamedTypeSymbol typeSymbol)
@@ -1543,10 +1540,7 @@ public sealed partial class SemanticWalker : OperationVisitor<SenseArgument, Nod
 
             default:
                 foreach (var child in operation.ChildOperations)
-                {
-                    if (child is not null)
-                        builder.Append("|child=").Append(BuildSemanticNameKey(child));
-                }
+                    builder.Append("|child=").Append(BuildSemanticNameKey(child));
                 break;
         }
 

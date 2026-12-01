@@ -873,6 +873,56 @@ public sealed class SourceTypeCompilationTests
     }
 
     [TestMethod]
+    public async Task Convert_FixedSlotsAndNamedArgumentsPreserveOrderAndOmission()
+    {
+        var script = await Convert("""
+            using ECMAScript;
+            using System.Runtime.InteropServices;
+
+            [ECMAScript]
+            public class Host
+            {
+                [ECMAScriptFixedBooleanArgument(5, false)]
+                [ECMAScriptFixedBooleanArgument(1, true)]
+                public extern int Select(int first, [Optional] int? middle, int last = 3,
+                    int beforeFixed = 9, int trailing = 8);
+            }
+
+            public static class TestModule
+            {
+                private static int Next(ref int order, int digit)
+                {
+                    order = order * 10 + digit;
+                    return digit;
+                }
+
+                public static int Read(Host host)
+                {
+                    int order = 0;
+                    var omitted = host.Select(last: Next(ref order, 2), first: Next(ref order, 1));
+                    var explicitNull = host.Select(1, null, 2);
+                    return order * 100 + omitted * 10 + explicitNull;
+                }
+            }
+            """);
+
+        await AssertRun(script + """
+
+            export function Run() {
+              const host = {
+                Select(first, flag, middle, last, beforeFixed, finalFlag) {
+                  if (arguments.length !== 6 || first !== 1 || flag !== true || last !== 2 ||
+                      beforeFixed !== 9 || finalFlag !== false)
+                    throw new Error('invalid host call');
+                  return middle === undefined ? 3 : middle === null ? 4 : -1;
+                }
+              };
+              return Read(host);
+            }
+            """, 2134);
+    }
+
+    [TestMethod]
     public async Task Convert_HostAliasesKeepExplicitOptionalDefaults()
     {
         var script = await Convert("""
@@ -1404,6 +1454,7 @@ public sealed class SourceTypeCompilationTests
             public static class TestModule
             {
                 private static int ClrDefault(int first = 7, int second = 8) => first + second;
+                private static int ClrOptional([Optional] int first, int second = 8) => first + second;
 
                 public static int Call(Host host, ECMAScript.Array<int> values)
                 {
@@ -1412,7 +1463,7 @@ public sealed class SourceTypeCompilationTests
                     host.Slots(null, 0);
                     host.HostDefault(second: 0);
                     values.Join();
-                    return ClrDefault(second: 0) + ClrDefault();
+                    return ClrDefault(second: 0) + ClrDefault() + ClrOptional(second: 2);
                 }
             }
             """);
@@ -1422,7 +1473,7 @@ public sealed class SourceTypeCompilationTests
         StringAssert.Contains(script, "host.Slots(null, 0)");
         StringAssert.Contains(script, "host.HostDefault((");
         StringAssert.Contains(script, "values.join()");
-        StringAssert.Contains(script, "return ClrDefault((");
+        StringAssert.Contains(script, "ClrDefault((");
         Assert.AreEqual(2, script.Split(" = 7, __arg$").Length - 1);
         StringAssert.Contains(script, "ClrDefault(7, 8)");
 
@@ -1443,7 +1494,7 @@ public sealed class SourceTypeCompilationTests
                 throw new Error('incorrect host argument slots');
               return result;
             }
-            """, 22);
+            """, 24);
     }
 
     [TestMethod]

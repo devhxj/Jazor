@@ -380,7 +380,7 @@ public partial class SemanticWalker
 		if (operation.PropertySubpatterns.Length > 0)
 		{
 			var canCheckPropertyExistence = CanUseInOperatorForPropertyExistenceCheck(
-				operation.MatchedType ?? operation.InputType);
+				operation.MatchedType);
 
 			foreach (var propertySubpattern in operation.PropertySubpatterns)
 			{
@@ -523,7 +523,9 @@ public partial class SemanticWalker
 		}
 
 		RejectUnsupportedRuntimeFallback(memberReference, symbol, "pattern property access", memberReference.Instance?.Type ?? memberReference.Member.ContainingType);
-		var configuredName = Util.GetConfigOrSymbolName(memberReference.Member);
+		var configuredName = memberReference.Member is IFieldSymbol field
+			? GetRuntimeFieldName(field)
+			: Util.GetConfigOrSymbolName(memberReference.Member);
 		existencePropertyName = GetAliasedPropertyKey(configuredName);
 		return BuildAliasedPropertyAccess(targetExpr, configuredName, optional: false);
 	}
@@ -810,7 +812,7 @@ public partial class SemanticWalker
 
 	private static Expression BuildRecursivePatternFallbackMatch(IRecursivePatternOperation operation, Expression targetExpr)
 	{
-		if (operation.MatchedType?.IsValueType == true &&
+		if (operation.MatchedType.IsValueType &&
 			operation.MatchedType.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T &&
 			!IsNullableType(operation.InputType))
 		{
@@ -891,10 +893,8 @@ public partial class SemanticWalker
 		if (isIntrinsicArrayCarrier)
 			return true;
 
-		var lengthSymbol = operation.LengthSymbol!;
-		var lookupSymbol = lengthSymbol is IPropertySymbol { GetMethod: not null } property
-			? (ISymbol)property.GetMethod!
-			: lengthSymbol;
+		// The bound length member is a readable Length or Count property.
+		var lookupSymbol = ((IPropertySymbol)operation.LengthSymbol!).GetMethod!;
 
 		return TryGetWhiteListValue(WhiteList.Members, lookupSymbol, out _, out var entry) &&
 			entry.Op == ECMAScript.Contract.Op.Alias &&
@@ -1302,7 +1302,7 @@ public partial class SemanticWalker
 					: new BooleanLiteral(matches, matches ? "true" : "false");
 				return PrependEvaluation(initialization, test);
 			}
-			if (TryResolveDeterministicRuntimeValue(resolved, out var runtimeType, out _))
+			if (TryResolveDeterministicRuntimeValue(resolved, out var runtimeType))
 				return PrependEvaluation(initialization, new BooleanLiteral(SymbolEqualityComparer.Default.Equals(runtimeType, typeSymbol),
 					SymbolEqualityComparer.Default.Equals(runtimeType, typeSymbol) ? "true" : "false"));
 			return HandleTransformationFailure<Expression>(operation,
@@ -1551,13 +1551,10 @@ public partial class SemanticWalker
 		out InterfaceTypeCheckFold result)
 	{
 		result = InterfaceTypeCheckFold.AlwaysFalse;
-		var sourceOperation = ResolveIsTypeSourceOperation(operation);
-		var resolvedSource = sourceOperation is null
-			? null
-			: ResolveSingleAssignmentValueSource(sourceOperation, operation);
+		var resolvedSource = ResolveTypeCheckValueSource(operation);
 
 		if (resolvedSource is not null &&
-			TryResolveDeterministicRuntimeValue(resolvedSource, out var runtimeType, out _))
+			TryResolveDeterministicRuntimeValue(resolvedSource, out var runtimeType))
 		{
 			// null is never an instance of a nominal target type.
 			if (runtimeType is null)
@@ -1591,10 +1588,6 @@ public partial class SemanticWalker
 
 	private static bool IsRuntimeTypeAssignableToClass(ITypeSymbol runtimeType, ITypeSymbol targetType)
 	{
-		// C# boxes Nullable<T> as either null or its underlying T; prove the non-null branch against T.
-		if (IsNullableType(runtimeType))
-			return IsRuntimeTypeAssignableToClass(((INamedTypeSymbol)runtimeType).TypeArguments[0], targetType);
-
 		// 比较构造后的符号，让类型实参参与证明：Task<int> 不能证明 Task<string>。
 		for (var current = runtimeType; current is not null; current = current.BaseType)
 		{
@@ -1614,11 +1607,9 @@ public partial class SemanticWalker
 		return conversion.IsImplicit && (conversion.IsIdentity || conversion.IsReference || conversion.IsBoxing);
 	}
 
-	private IOperation ResolveSingleAssignmentValueSource(IOperation sourceOperation, IOperation useSiteOperation)
-	{
-		var compilation = (CSharpCompilation)sourceOperation.SemanticModel!.Compilation;
-		return ResolveIdentityPreservingTypeCheckSource(sourceOperation, useSiteOperation, compilation)!;
-	}
+	private static IOperation? ResolveTypeCheckValueSource(IOperation operation)
+		=> ResolveIdentityPreservingTypeCheckSource(ResolveIsTypeSourceOperation(operation), operation,
+			(CSharpCompilation)operation.SemanticModel!.Compilation);
 
 	private static IOperation? ResolveIsTypeSourceOperation(IOperation operation)
 	{
@@ -1663,10 +1654,7 @@ public partial class SemanticWalker
 
 	private string BuildUnsupportedErasedInterfaceIsTypeCheckMessage(IOperation operation, ITypeSymbol interfaceType)
 	{
-		var sourceOperation = ResolveIsTypeSourceOperation(operation);
-		var resolvedSource = sourceOperation is null
-			? null
-			: ResolveSingleAssignmentValueSource(sourceOperation, operation);
+		var resolvedSource = ResolveTypeCheckValueSource(operation);
 		var sourceType = resolvedSource?.Type ?? ResolvePatternInputStaticType(operation);
 		var interfaceTypeName = interfaceType.ToDisplayString(Jazor.Common.Format.NameFormat);
 
@@ -1677,56 +1665,40 @@ public partial class SemanticWalker
 		return $"Unsupported interface is-type operation: source static type '{sourceTypeName}' cannot be statically proven assignable to '{interfaceTypeName}'.";
 	}
 
-	private bool TryResolveDeterministicRuntimeValue(
+	private static bool TryResolveDeterministicRuntimeValue(
 		IOperation sourceOperation,
-		out ITypeSymbol? runtimeType,
-		out bool definitelyNonNull)
+		out ITypeSymbol? runtimeType)
 	{
 		runtimeType = null;
-		definitelyNonNull = false;
-		var operation = sourceOperation;
-
-		// Compile-time null constants (null literal / default of reference-like targets).
-		if (operation.ConstantValue.HasValue && operation.ConstantValue.Value is null)
-			return true;
-
-		switch (operation)
+		if (sourceOperation.ConstantValue.HasValue)
 		{
-			case IObjectCreationOperation objectCreation:
-				runtimeType = objectCreation.Type!;
-				definitelyNonNull = true;
-				return true;
+			if (sourceOperation.ConstantValue.Value is not null)
+				runtimeType = sourceOperation.Type;
+			return true;
+		}
 
-			case IAnonymousObjectCreationOperation anonymousObjectCreation:
-				runtimeType = anonymousObjectCreation.Type!;
-				definitelyNonNull = true;
-				return true;
-
-			case IArrayCreationOperation arrayCreation:
-				runtimeType = arrayCreation.Type!;
-				definitelyNonNull = true;
-				return true;
-
-			case ILiteralOperation literal when literal.ConstantValue.HasValue:
-				runtimeType = literal.Type!;
-				definitelyNonNull = true;
-				return true;
-
-			case IDefaultValueOperation defaultValue:
-				var defaultType = defaultValue.Type!;
-				// default(reference-like) -> null
-				if (defaultType.IsReferenceType || IsNullableType(defaultType))
-					return true;
-
-				// default(non-nullable value-type) keeps concrete runtime type.
+		if (sourceOperation is IDefaultValueOperation)
+		{
+			var defaultType = sourceOperation.Type!;
+			if (defaultType.TypeKind == TypeKind.TypeParameter)
+				return false;
+			if (!defaultType.IsReferenceType && !IsNullableType(defaultType))
 				runtimeType = defaultType;
-				definitelyNonNull = true;
-				return true;
+			return true;
+		}
 
-			case IConversionOperation { ConstantValue.HasValue: true, Type: { IsValueType: true } type }:
-				runtimeType = type;
-				definitelyNonNull = true;
-				return true;
+		if (sourceOperation is IAnonymousObjectCreationOperation or IArrayCreationOperation)
+		{
+			runtimeType = sourceOperation.Type;
+			return true;
+		}
+
+		// A parameterless Nullable<T> creation boxes to null, whereas an
+		// initialized one boxes to T. Leave null testing to the typed fold.
+		if (sourceOperation is IObjectCreationOperation && !IsNullableType(sourceOperation.Type!))
+		{
+			runtimeType = sourceOperation.Type;
+			return true;
 		}
 
 		return false;
@@ -2019,23 +1991,19 @@ public partial class SemanticWalker
 		for (var caseIndex = 0; caseIndex < operation.Cases.Length; caseIndex++)
 		{
 			var switchCase = operation.Cases[caseIndex];
-			var hasDefault = false;
 			// 收集所有条件表达式
 			var conditions = new List<Expression>();
 			foreach (var clause in switchCase.Clauses)
 			{
 				if (clause.CaseKind == CaseKind.Default)
-					hasDefault = true;
-				else
-				{
-					// 兼容常量 null 模式
-					var expr = Translate<Expression>(clause, caseArg);
-					if ((clause.CaseKind == CaseKind.SingleValue) ||
-						(expr is Literal literal && literal.Kind == TokenKind.NullLiteral))
-						expr = new NonLogicalBinaryExpression(Operator.StrictEquality, inputId, expr);
+					continue;
 
-					conditions.Add(expr);
-				}
+				var expr = Translate<Expression>(clause, caseArg);
+				if (clause.CaseKind == CaseKind.SingleValue ||
+					(expr is Literal literal && literal.Kind == TokenKind.NullLiteral))
+					expr = new NonLogicalBinaryExpression(Operator.StrictEquality, inputId, expr);
+
+				conditions.Add(expr);
 			}
 
 			// 处理 case 体：隔离 scope，变量声明留在 case 块内
@@ -2055,7 +2023,7 @@ public partial class SemanticWalker
 				var ifStmt = new IfStatement(combinedCondition, new NestedBlockStatement(NodeList.From(bodyStatements)), null);
 				statements.Add(ifStmt);
 			}
-			else if (hasDefault)
+			else
 			{
 				statements.AddRange(bodyStatements);
 			}

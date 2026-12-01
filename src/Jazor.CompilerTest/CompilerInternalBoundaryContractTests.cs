@@ -1212,7 +1212,7 @@ public sealed class CompilerInternalBoundaryContractTests
     }
 
     [TestMethod]
-    public void InitializerMemberNameResolvers_PreserveStructuralAndMappedMemberContracts()
+    public void InitializerMemberNameResolver_PreserveStructuralAndMappedMemberContracts()
     {
         var (_, block) = CreateBlock(
             """
@@ -1235,11 +1235,8 @@ public sealed class CompilerInternalBoundaryContractTests
                 }
             }
             """);
-        var accessResolver = typeof(SemanticWalker).GetMethod(
-            "ResolveInitializerAccessMemberName",
-            BindingFlags.Instance | BindingFlags.NonPublic)!;
-        var assignmentResolver = typeof(SemanticWalker).GetMethod(
-            "ResolveInitializerAssignmentMemberName",
+        var resolver = typeof(SemanticWalker).GetMethod(
+            "ResolveInitializerMemberName",
             BindingFlags.Instance | BindingFlags.NonPublic)!;
         var walker = new SemanticWalker(true);
         var references = block.DescendantsAndSelf().OfType<IPropertyReferenceOperation>().ToArray();
@@ -1256,19 +1253,20 @@ public sealed class CompilerInternalBoundaryContractTests
             reference.Property.IsIndexer &&
             reference.Parent is ISimpleAssignmentOperation);
 
-        Assert.AreEqual("Value", Resolve(accessResolver, structuralRead, "member initializer access"));
-        Assert.AreEqual("this[]", Resolve(accessResolver, mappedRead, "member initializer access"));
-        Assert.AreEqual("Value", Resolve(assignmentResolver, structuralWrite, "object initializer property assignment"));
-        Assert.AreEqual("this[]", Resolve(assignmentResolver, mappedWrite, "object initializer property assignment"));
+        Assert.AreEqual("Value", Resolve(structuralRead, writing: false));
+        Assert.AreEqual("this[]", Resolve(mappedRead, writing: false));
+        Assert.AreEqual("Value", Resolve(structuralWrite, writing: true));
+        Assert.AreEqual("this[]", Resolve(mappedWrite, writing: true));
 
-        string Resolve(MethodInfo resolver, IPropertyReferenceOperation reference, string usage)
+        string Resolve(IPropertyReferenceOperation reference, bool writing)
             => Invoke<string>(
                 resolver,
                 walker,
                 reference,
                 reference.Property,
-                usage,
-                reference.Instance!.Type!);
+                writing ? "object initializer property assignment" : "member initializer access",
+                reference.Instance!.Type!,
+                writing);
     }
 
     [TestMethod]

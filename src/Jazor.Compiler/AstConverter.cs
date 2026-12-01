@@ -299,7 +299,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             switch (member)
             {
                 case IFieldSymbol field:
-                    await ConvertModuleField(members, field, cancellationToken, defaultStorage, staticInitializers);
+                    ConvertModuleField(members, field, cancellationToken, defaultStorage, staticInitializers);
                     break;
                 case IPropertySymbol:
                     break;                    
@@ -564,12 +564,12 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
     /// <param name="statements"></param>
     /// <param name="symbol"></param>
     /// <returns></returns>
-    private async Task ConvertModuleField(List<Statement> statements, IFieldSymbol symbol, CancellationToken cancellationToken,
+    private void ConvertModuleField(List<Statement> statements, IFieldSymbol symbol, CancellationToken cancellationToken,
         List<Statement>? defaultStorage = null, List<Statement>? staticInitializers = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        var (declaration, localName) = await ConvertVariableField(symbol, cancellationToken);
+        var (declaration, localName) = ConvertVariableField(symbol, cancellationToken);
         var target = statements;
         if (defaultStorage is not null && !symbol.IsConst)
         {
@@ -655,48 +655,25 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         foreach (var witness in _runtimeWitnesses.GetSlots(symbol))
             parameters.Add(new Identifier(witness.Name));
 
-        // 获取方法体
         BlockSyntax? blockSyntax = null;
-        ExpressionSyntax? expressionSyntax = null;
+        ArrowExpressionClauseSyntax? arrowSyntax = null;
         foreach (var reference in implementation.DeclaringSyntaxReferences)
         {
             var syntax = await reference.GetSyntaxAsync(cancellationToken);
-            if (syntax is MethodDeclarationSyntax methodDecl)
+            (blockSyntax, arrowSyntax) = syntax switch
             {
-                if (methodDecl.Body is not null)
-                {
-                    blockSyntax = methodDecl.Body;
-                    break;
-                }
-                else if (methodDecl.ExpressionBody is not null)
-                {
-                    expressionSyntax = methodDecl.ExpressionBody.Expression;
-                    break;
-                }
-            }
-            else if (syntax is AccessorDeclarationSyntax accessorDecl)
-            {
-                if (accessorDecl.Body is not null)
-                {
-                    blockSyntax = accessorDecl.Body;
-                    break;
-                }
-                else if (accessorDecl.ExpressionBody is not null)
-                {
-                    expressionSyntax = accessorDecl.ExpressionBody.Expression;
-                    break;
-                }
-            }
-            else if (syntax is ArrowExpressionClauseSyntax arrowExpr)
-            {
-                expressionSyntax = arrowExpr.Expression;
+                MethodDeclarationSyntax method => (method.Body, method.ExpressionBody),
+                AccessorDeclarationSyntax accessor => (accessor.Body, accessor.ExpressionBody),
+                ArrowExpressionClauseSyntax arrow => (null, arrow),
+                _ => (null, null)
+            };
+            if (blockSyntax is not null || arrowSyntax is not null)
                 break;
-            }
         }
 
         FunctionBody? body = null;
         IOperation? functionOperation = null;
-        if (blockSyntax is null && expressionSyntax is null &&
+        if (blockSyntax is null && arrowSyntax is null &&
             (symbol.MethodKind == MethodKind.PropertyGet || symbol.MethodKind == MethodKind.PropertySet))
         {
             // 自动属性
@@ -726,21 +703,11 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             body = MaterializeFunctionBody(walker.Visit(operation, argument)!, argument, symbol.ReturnsVoid);
             MergeImports(argument);
         }
-        else if (expressionSyntax is not null)
+        else if (arrowSyntax is not null)
         {
             // Expression-bodied members are equally guaranteed to have a semantic operation once
             // the owning source tree passed C# compilation.
-            var model = GetSemanticModel(expressionSyntax);
-            var operation = model.GetOperation(expressionSyntax);
-            // The arrow owns the implicit conversion on its bound return. Keep the
-            // direct expression scope for other methods to preserve their emitted names.
-            var arrow = model.GetOperation(expressionSyntax.Parent!);
-            var hasBoundOperatorConversion = arrow is IBlockOperation { Operations.Length: 1 } block &&
-                block.Operations[0] is IReturnOperation { ReturnedValue: IConversionOperation { OperatorMethod: not null } };
-            if (operation is null || hasBoundOperatorConversion ||
-                SymbolEqualityComparer.Default.Equals(symbol.ReturnType.OriginalDefinition,
-                    model.Compilation.GetTypeByMetadataName("System.Linq.Expressions.Expression`1")))
-                operation = arrow!;
+            var operation = GetArrowExpressionOperation(symbol, arrowSyntax);
             functionOperation = operation;
             var walker = CreateSemanticWalker(cancellationToken);
             // Keep the historic expression-root scope key stable. The marker only distinguishes
@@ -833,69 +800,20 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
     private static bool TryGetClrImportRuntimeName(ISymbol symbol, out string runtimeName)
         => Util.TryGetJazorImportRuntimeName(symbol, out runtimeName);
 
-    private async Task<(VariableDeclaration Declaration, string LocalName)> ConvertVariableField(IFieldSymbol symbol, CancellationToken cancellationToken)
+    private (VariableDeclaration Declaration, string LocalName) ConvertVariableField(IFieldSymbol symbol, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        Expression? init = null;
-        if (symbol.HasConstantValue)
-            init = CreateEqualsValueClauseSyntaxLiteral(symbol.Type.SpecialType, symbol.ConstantValue);
-        else
-            foreach (var item in symbol.DeclaringSyntaxReferences)
-            {
-                // Source fields bind directly to VariableDeclaratorSyntax. Implicit property
-                // backing fields have no declaration here and continue to the property route.
-                var syntax = (VariableDeclaratorSyntax)await item.GetSyntaxAsync(cancellationToken);
-                if (syntax.Initializer is not null)
-                {
-                    init = CreateEqualsValueClauseSyntaxLiteral(syntax.Initializer, cancellationToken);
-                    break;
-                }
-            }
-
-        string name;
-        bool isPropertyInitOnly = false;
-        if (symbol.AssociatedSymbol is IPropertySymbol property)
-        {
-            isPropertyInitOnly = property.DeclaringSyntaxReferences
-                .Select(r => r.GetSyntax())
-                .OfType<PropertyDeclarationSyntax>()
-                .Any(static p => p.AccessorList?.Accessors.Any(a => a.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.InitAccessorDeclaration)) == true);
-            if (symbol.IsImplicitlyDeclared)
-                name = Format.HashName(symbol.AssociatedSymbol!.OriginalDefinition.ToDisplayString(Format.NameFormat));
-            else
-                name = Util.GetConfigOrSymbolName(symbol);
-
-            // C#只有自动实现的属性或使用 ‘field’ 关键字的属性才能具有初始值设定项。
-            // 要查找对应的属性，是否有初始化赋值
-            if (init is null)
-            {
-                foreach (var item in property.DeclaringSyntaxReferences)
-                {
-                    var syntax = (PropertyDeclarationSyntax)await item.GetSyntaxAsync(cancellationToken);
-                    if (syntax.Initializer is not null)
-                    {
-                        init = CreateEqualsValueClauseSyntaxLiteral(syntax.Initializer, cancellationToken);
-                        break;
-                    }
-                }
-            }
-        }
-        else
-            name = Util.GetConfigOrSymbolName(symbol);
-
-        name = GetModuleDeclaredName(symbol);
-
-        init ??= GetMemberFieldDefaultValue(symbol);
-
-        var identifier = new Identifier(name);
-        var kind = symbol.IsConst || isPropertyInitOnly
+        var init = GetMemberFieldInitializer(symbol, cancellationToken);
+        var name = GetModuleDeclaredName(symbol);
+        var kind = symbol.IsConst || symbol.AssociatedSymbol is IPropertySymbol property &&
+            property.DeclaringSyntaxReferences.Select(static reference => reference.GetSyntax())
+                .OfType<PropertyDeclarationSyntax>().Any(static declaration => declaration.AccessorList?.Accessors.Any(
+                    static accessor => accessor.IsKind(SyntaxKind.InitAccessorDeclaration)) == true)
             ? VariableDeclarationKind.Const
             : VariableDeclarationKind.Let;
-        var declarator = new VariableDeclarator(identifier, init);
-        var declaration = new VariableDeclaration(kind, NodeList.From([declarator]));
-
-        return (declaration, name);
+        var declarator = new VariableDeclarator(new Identifier(name), init);
+        return (new VariableDeclaration(kind, NodeList.From([declarator])), name);
     }
 
     private static ExportNamedDeclaration CreateNamedExport(string localName, string exportName)
@@ -945,35 +863,10 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         return defaultValue;
     }
 
-    private Expression? GetMemberFieldInitializer(IFieldSymbol symbol)
-    {
-        if (symbol.HasConstantValue)
-            return CreateEqualsValueClauseSyntaxLiteral(symbol.Type.SpecialType, symbol.ConstantValue);
-
-        foreach (var item in symbol.DeclaringSyntaxReferences)
-        {
-            // Explicit source fields bind directly to VariableDeclaratorSyntax. Implicit backing
-            // fields have no declaration here and are handled through their associated property.
-            var syntax = (VariableDeclaratorSyntax)item.GetSyntax();
-            if (syntax.Initializer is not null)
-                return CreateEqualsValueClauseSyntaxLiteral(syntax.Initializer);
-        }
-
-        // Auto-properties materialize their private storage through the property conversion path.
-        // Their implicit backing field has no declaration syntax of its own, so its initializer
-        // remains owned by the associated source property.
-        if (symbol.AssociatedSymbol is IPropertySymbol property)
-        {
-            foreach (var item in property.DeclaringSyntaxReferences)
-            {
-                var syntax = (PropertyDeclarationSyntax)item.GetSyntax();
-                if (syntax.Initializer is not null)
-                    return CreateEqualsValueClauseSyntaxLiteral(syntax.Initializer);
-            }
-        }
-
-        return GetMemberFieldDefaultValue(symbol);
-    }
+    private Expression? GetMemberFieldInitializer(IFieldSymbol symbol, CancellationToken cancellationToken = default)
+        => !symbol.HasConstantValue && GetFieldInitializerSyntax(symbol) is { } initializer
+            ? CreateEqualsValueClauseSyntaxLiteral(initializer, cancellationToken)
+            : GetMemberFieldDefaultValue(symbol);
 
     private Expression GetImplicitMemberFieldDefaultValue(IParameterSymbol parameter)
     {
@@ -1008,6 +901,23 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         MergeImports(argument);
 
         return MaterializeFunctionBody(visited, argument, returnsVoid);
+    }
+
+    private IOperation GetArrowExpressionOperation(IMethodSymbol symbol, ArrowExpressionClauseSyntax syntax)
+    {
+        var model = GetSemanticModel(syntax);
+        var arrow = model.GetOperation(syntax)!;
+        var expression = model.GetOperation(syntax.Expression);
+        // The bound return carries conversions absent from the standalone expression operation.
+        if (expression is null ||
+            arrow is IBlockOperation { Operations.Length: 1 } block &&
+            block.Operations[0] is IReturnOperation { ReturnedValue: IConversionOperation conversion } &&
+            (conversion.OperatorMethod is not null || conversion.Conversion.IsNumeric || conversion.Conversion.IsNullable) ||
+            SymbolEqualityComparer.Default.Equals(symbol.ReturnType.OriginalDefinition,
+                model.Compilation.GetTypeByMetadataName("System.Linq.Expressions.Expression`1")))
+            return arrow;
+
+        return expression;
     }
 
     private MethodDefinition ConvertMemberMethod(IMethodSymbol symbol, CancellationToken cancellationToken, string? eventAccessorName = null)
@@ -1051,7 +961,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             }
             else if (syntax is ArrowExpressionClauseSyntax arrowExpr)
             {
-                operation = GetSemanticModel(arrowExpr.Expression).GetOperation(arrowExpr.Expression)!;
+                operation = GetArrowExpressionOperation(symbol, arrowExpr);
                 isExpressionBody = true;
                 break;
             }
@@ -2204,7 +2114,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
 
     private IEnumerable<(IEventSymbol Contract, IEventSymbol Implementation)> GetEventInterfaceBindings(INamedTypeSymbol type)
     {
-        var seen = new HashSet<IEventSymbol>(SymbolEqualityComparer.Default);
+        var slots = new Dictionary<IEventSymbol, IEventSymbol>(SymbolEqualityComparer.Default);
         foreach (var contractType in type.AllInterfaces)
         {
             if (!ModuleDeclaredNames.ContainsKey(contractType.OriginalDefinition) &&
@@ -2214,15 +2124,23 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             {
                 if (!EventLowering.IsSupportedEvent(contract, out _) ||
                     type.FindImplementationForInterfaceMember(contract) is not IEventSymbol implementation ||
-                    !ShouldIncludeMemberClassMember(implementation) ||
-                    SymbolEqualityComparer.Default.Equals(implementation, type.BaseType?.FindImplementationForInterfaceMember(contract)))
+                    !ShouldIncludeMemberClassMember(implementation))
                     continue;
-                // An erased interface generic argument cannot select a different prototype slot.
-                if (!seen.Add((IEventSymbol)contract.OriginalDefinition))
-                    throw new SymbolTransformationException(contract.Kind,
-                        $"Event '{contract.Name}' has multiple interface bindings with the same erased accessor slot.",
-                        type.Locations.FirstOrDefault(static location => location.IsInSource) ?? Location.None);
-                yield return (contract, implementation);
+                // Include inherited bindings: a new forwarder can overwrite an inherited
+                // slot when two closed interfaces erase to the same runtime contract.
+                var slot = (IEventSymbol)contract.OriginalDefinition;
+                if (slots.TryGetValue(slot, out var boundImplementation))
+                {
+                    if (!SymbolEqualityComparer.Default.Equals(implementation, boundImplementation))
+                        throw new SymbolTransformationException(contract.Kind,
+                            $"Event '{contract.Name}' has multiple interface bindings with the same erased accessor slot.",
+                            type.Locations.FirstOrDefault(static location => location.IsInSource) ?? Location.None);
+                    continue;
+                }
+
+                slots.Add(slot, implementation);
+                if (!SymbolEqualityComparer.Default.Equals(implementation, type.BaseType?.FindImplementationForInterfaceMember(contract)))
+                    yield return (contract, implementation);
             }
         }
     }
@@ -2327,58 +2245,40 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        ConstructorDeclarationSyntax? constructorSyntax = null;
-        IInvocationOperation? initializerOperation = null;
-        foreach (var reference in symbol.DeclaringSyntaxReferences)
-        {
-            switch (reference.GetSyntax())
-            {
-                case ConstructorDeclarationSyntax ctorDecl:
-                    constructorSyntax = ctorDecl;
-                    if (ctorDecl.Initializer is { } initializer &&
-                        baseType is null && initializer.IsKind(SyntaxKind.BaseConstructorInitializer))
-                    {
-                        throw new SyntaxNodeTransformationException(
-                            initializer.Kind(),
-                            $"Jazor member class '{symbol.ContainingType.Name}' does not support an explicit initializer for the external base constructor.",
-                            initializer.GetLocation());
-                    }
-
-                    if (baseType is not null || ctorDecl.Initializer is not null)
-                    {
-                        // Roslyn also binds an omitted base() to the accessible overload.
-                        var bodyOperation = (IConstructorBodyOperation)GetSemanticModel(ctorDecl).GetOperation(ctorDecl, cancellationToken)!;
-                        initializerOperation = (bodyOperation.Initializer as IExpressionStatementOperation)?.Operation as IInvocationOperation;
-                        if (ctorDecl.Initializer is { } thisInitializer &&
-                            thisInitializer.IsKind(SyntaxKind.ThisConstructorInitializer))
-                        {
-                            var error = GetSemanticModel(ctorDecl).GetDiagnostics(thisInitializer.Span, cancellationToken)
-                                .FirstOrDefault(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
-                            if (error is not null || initializerOperation is null)
-                                throw new SyntaxNodeTransformationException(
-                                    thisInitializer.Kind(),
-                                    error?.GetMessage() ?? "Could not bind the chained constructor.",
-                                    thisInitializer.GetLocation());
-                        }
-                    }
-
-                    break;
-                case ClassDeclarationSyntax { ParameterList: { } } primaryConstructorDeclaration:
-                    return PreparePrimaryConstructorLowering(
-                        symbol,
-                        primaryConstructorDeclaration,
-                        baseType,
-                        cancellationToken);
-            }
-
-            if (constructorSyntax is not null)
-                break;
-        }
-
-        if (constructorSyntax is null)
+        // Roslyn binds each explicit class constructor to its single authored declaration,
+        // including a primary constructor declared on one part of a partial class.
+        var syntax = symbol.DeclaringSyntaxReferences[0].GetSyntax(cancellationToken);
+        if (syntax is ClassDeclarationSyntax { ParameterList: { } } primary)
+            return PreparePrimaryConstructorLowering(symbol, primary, baseType, cancellationToken);
+        if (syntax is not ConstructorDeclarationSyntax declaredConstructor)
             throw new NotSupportedException($"Jazor member class constructor {symbol.Name} has no supported source declaration.");
 
-        var declaredConstructor = constructorSyntax;
+        var model = GetSemanticModel(declaredConstructor);
+        var authoredInitializer = declaredConstructor.Initializer;
+        if (baseType is null && authoredInitializer?.IsKind(SyntaxKind.BaseConstructorInitializer) == true)
+            throw new SyntaxNodeTransformationException(
+                authoredInitializer.Kind(),
+                $"Jazor member class '{symbol.ContainingType.Name}' does not support an explicit initializer for the external base constructor.",
+                authoredInitializer.GetLocation());
+
+        IInvocationOperation? initializerOperation = null;
+        if (baseType is not null || authoredInitializer is not null)
+        {
+            // Roslyn also binds an omitted base() to the accessible overload.
+            var bodyOperation = (IConstructorBodyOperation)model.GetOperation(declaredConstructor, cancellationToken)!;
+            initializerOperation = (bodyOperation.Initializer as IExpressionStatementOperation)?.Operation as IInvocationOperation;
+            if (authoredInitializer?.IsKind(SyntaxKind.ThisConstructorInitializer) == true)
+            {
+                var error = model.GetDiagnostics(authoredInitializer.Span, cancellationToken)
+                    .FirstOrDefault(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+                if (error is not null || initializerOperation is null)
+                    throw new SyntaxNodeTransformationException(
+                        authoredInitializer.Kind(),
+                        error?.GetMessage() ?? "Could not bind the chained constructor.",
+                        authoredInitializer.GetLocation());
+            }
+        }
+
         var isExpressionBody = declaredConstructor.Body is null;
         var operation = declaredConstructor.Body is { } bodySyntax
             ? GetSemanticModel(bodySyntax).GetOperation(bodySyntax)!
@@ -2464,12 +2364,9 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         if (initializers.IsEmpty)
             return;
 
-        var overriddenMethods = type.GetMembers().SelectMany(static member => member switch
-        {
-            IMethodSymbol method => new[] { method },
-            IPropertySymbol property => new[] { property.GetMethod, property.SetMethod },
-            _ => []
-        }).Where(static method => method?.IsOverride == true).ToArray();
+        // GetMembers already includes property accessor methods, with their own override slots.
+        var overriddenMethods = type.GetMembers().OfType<IMethodSymbol>()
+            .Where(static method => method.IsOverride).ToArray();
         if (overriddenMethods.Length == 0)
             return;
 
@@ -2524,8 +2421,8 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                         continue;
 
                     var location = overriddenMethods.Where(method =>
-                            dispatched.Any(accessor => accessor is not null && Overrides(method!, accessor)))
-                        .SelectMany(method => method!.DeclaringSyntaxReferences)
+                            dispatched.Any(accessor => accessor is not null && Overrides(method, accessor)))
+                        .SelectMany(method => method.DeclaringSyntaxReferences)
                         .Select(reference => reference.GetSyntax(cancellationToken))
                         .Select(syntax => GetSemanticModel(syntax).GetOperation(syntax, cancellationToken))
                         .Where(operation => operation is not null)
@@ -2702,8 +2599,14 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             }
         }
 
+        // Source offsets are only comparable within a tree. Match Roslyn's initialization
+        // order for partial declarations by ordering the trees as they enter the compilation.
+        var treeOrder = _classModel.Compilation.SyntaxTrees
+            .Select((tree, index) => (tree, index))
+            .ToDictionary(static item => item.tree, static item => item.index);
         return initializers
-            .OrderBy(static initializer => initializer.Syntax.SpanStart)
+            .OrderBy(initializer => treeOrder[initializer.Syntax.SyntaxTree])
+            .ThenBy(static initializer => initializer.Syntax.SpanStart)
             .ToImmutableArray();
     }
 

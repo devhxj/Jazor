@@ -139,6 +139,34 @@ public sealed class AstConverterInterpolatedHandlerTests
 
             private static void WriteVoid(VoidHandler handler) { trace += "W"; }
 
+            [InterpolatedStringHandler]
+            public sealed class NestedCaptureHandler
+            {
+                public NestedCaptureHandler(int literalLength, int formattedCount, int mode) => trace += $"C{mode}";
+                public void AppendFormatted(int value) => trace += $"F{value}";
+            }
+
+            private static int Inner(int mode, [InterpolatedStringHandlerArgument(nameof(mode))] NestedCaptureHandler handler)
+            {
+                trace += $"I{mode}";
+                return mode;
+            }
+
+            private static void Outer(
+                int mode,
+                [InterpolatedStringHandlerArgument(nameof(mode))] NestedCaptureHandler first,
+                [InterpolatedStringHandlerArgument(nameof(mode))] NestedCaptureHandler second)
+            {
+                trace += $"O{mode}";
+            }
+
+            public static string RunNestedCaptures()
+            {
+                trace = "";
+                Outer(Mark(2), $"{Inner(Mark(3), $"{Mark(4)}")}", $"{Mark(5)}");
+                return trace;
+            }
+
             public static string Run(int mode)
             {
                 trace = "";
@@ -245,7 +273,7 @@ public sealed class AstConverterInterpolatedHandlerTests
         {
             var type = context.LoadFromStream(image).GetType("Fixture")!;
             var cases = new[] { ("Run", (int?)0), ("Run", 1), ("Run", 2), ("Run", 3), ("RunNamed", null), ("RunVoid", null), ("RunOrdinary", 55),
-                ("RunConverted", null), ("RunRepeated", 0), ("RunRepeated", 2), ("RunTopLevel", 6), ("RunNested", 9), ("RunStateless", 0), ("RunStateless", 1), ("RunStateless", 2), ("RunReceiverOnly", null) };
+                ("RunConverted", null), ("RunRepeated", 0), ("RunRepeated", 2), ("RunTopLevel", 6), ("RunNested", 9), ("RunStateless", 0), ("RunStateless", 1), ("RunStateless", 2), ("RunReceiverOnly", null), ("RunNestedCaptures", null) };
             var assertions = new List<string>();
             foreach (var (name, value) in cases)
             {
@@ -265,7 +293,7 @@ public sealed class AstConverterInterpolatedHandlerTests
                 await File.WriteAllTextAsync(Path.Combine(root, "app.mjs"), script);
                 var testPath = Path.Combine(root, "test.mjs");
                 await File.WriteAllTextAsync(testPath, """
-                    import { Run, RunNamed, RunVoid, RunOrdinary, RunConverted, RunRepeated, RunTopLevel, RunNested, RunStateless, RunReceiverOnly } from './app.mjs';
+                    import { Run, RunNamed, RunVoid, RunOrdinary, RunConverted, RunRepeated, RunTopLevel, RunNested, RunStateless, RunReceiverOnly, RunNestedCaptures } from './app.mjs';
                     import assert from 'node:assert/strict';
                     globalThis.__jazorTest('CLR interpolated string handlers', () => {
                     """ + Environment.NewLine + string.Join(Environment.NewLine, assertions) + Environment.NewLine + "});");

@@ -6077,7 +6077,7 @@ export function Run(value, left, right, third) {
   let deg = value * Math.PI / 180;
   let sin = Math.sin(value);
   let tanPi = Math.tan(value * Math.PI);
-  return log2 + expM1 + ceil + floor + round + trunc + atan2Pi + fused + ieee + lerp + reciprocal + acosh + logBase + clamp + max + abs + (even ? 1 : 0) + (integer ? 1 : 0) + (positive ? 1 : 0) + (real ? 1 : 0) + pow + sqrt + acosPi + cosPi + deg + sin + tanPi;
+  return log2 + expM1 + ceil + floor + round + trunc + atan2Pi + fused + ieee + lerp + reciprocal + acosh + logBase + clamp + max + abs + Math.fround(even ? 1 : 0) + Math.fround(integer ? 1 : 0) + Math.fround(positive ? 1 : 0) + Math.fround(real ? 1 : 0) + pow + sqrt + acosPi + cosPi + deg + sin + tanPi;
 }
 ".ReplaceLineEndings("\n"), script?.ReplaceLineEndings("\n"));
     }

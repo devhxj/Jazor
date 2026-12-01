@@ -609,17 +609,18 @@ public sealed class CompilerCoverage98BoundaryTests
             Assert.AreSame(tryCast.Operand, resolveSource.Invoke(null, [tryCast]));
         Assert.AreSame(isPattern.Value, resolveSource.Invoke(null, [isPattern.Pattern])) ;
 
-        var resolveAssignment = GetPrivateInstance(
+        var resolveAssignment = GetPrivateStatic(
             typeof(SemanticWalker),
-            "ResolveSingleAssignmentValueSource",
+            "ResolveIdentityPreservingTypeCheckSource",
             typeof(IOperation),
-            typeof(IOperation));
+            typeof(IOperation),
+            typeof(CSharpCompilation));
         var directReference = body.Descendants().OfType<ILocalReferenceOperation>()
             .First(reference => reference.Local.Name == "direct");
-        Assert.IsNotNull(resolveAssignment.Invoke(walker, [directReference, isType]));
+        Assert.IsNotNull(resolveAssignment.Invoke(null, [directReference, isType, compilation]));
         var reassignedReference = body.Descendants().OfType<ILocalReferenceOperation>()
             .First(reference => reference.Local.Name == "reassigned");
-        Assert.IsNotNull(resolveAssignment.Invoke(walker, [reassignedReference, isType]));
+        Assert.IsNotNull(resolveAssignment.Invoke(null, [reassignedReference, isType, compilation]));
 
         var evaluate = typeof(SemanticWalker).GetMethod(
             "TryEvaluateCompileTimeErasedInterfaceIsTypeCheck",
@@ -1506,13 +1507,14 @@ public sealed class CompilerCoverage98BoundaryTests
             }
             """);
         var localReferences = block.DescendantsAndSelf().OfType<ILocalReferenceOperation>().ToArray();
-        var resolveSource = GetPrivateInstance(
+        var resolveSource = GetPrivateStatic(
             typeof(SemanticWalker),
-            "ResolveSingleAssignmentValueSource",
+            "ResolveIdentityPreservingTypeCheckSource",
             typeof(IOperation),
-            typeof(IOperation));
+            typeof(IOperation),
+            typeof(CSharpCompilation));
         foreach (var localReference in localReferences)
-            _ = resolveSource.Invoke(new SemanticWalker(true), [localReference, block]);
+            _ = resolveSource.Invoke(null, [localReference, block, (CSharpCompilation)block.SemanticModel!.Compilation]);
 
         var resolveIsSource = GetPrivateStatic(typeof(SemanticWalker), "ResolveIsTypeSourceOperation", typeof(IOperation));
         foreach (var operation in block.DescendantsAndSelf().OfType<IOperation>())
@@ -1582,12 +1584,11 @@ public sealed class CompilerCoverage98BoundaryTests
             .OfType<MethodDeclarationSyntax>()
             .Single(static declaration => declaration.Identifier.ValueText == "TestMethod");
         var block = Assert.IsInstanceOfType<IBlockOperation>(model.GetOperation(method.Body!));
-        var deterministic = GetPrivateInstance(
+        var deterministic = GetPrivateStatic(
             typeof(SemanticWalker),
             "TryResolveDeterministicRuntimeValue",
             typeof(IOperation),
-            typeof(ITypeSymbol).MakeByRefType(),
-            typeof(bool).MakeByRefType());
+            typeof(ITypeSymbol).MakeByRefType());
         foreach (var operation in block.DescendantsAndSelf()
                      .Where(static operation => operation is IObjectCreationOperation or
                                                 IArrayCreationOperation or
@@ -1595,8 +1596,8 @@ public sealed class CompilerCoverage98BoundaryTests
                                                 ILiteralOperation or
                                                 IConversionOperation))
         {
-            var arguments = new object?[] { operation, null, false };
-            _ = deterministic.Invoke(new SemanticWalker(true), arguments);
+            var arguments = new object?[] { operation, null };
+            _ = deterministic.Invoke(null, arguments);
         }
 
         var tupleShape = GetPrivateStatic(
@@ -1800,28 +1801,27 @@ public sealed class CompilerCoverage98BoundaryTests
             "TryBuildEnumerableArrayLikeIntrinsic",
             typeof(IMethodSymbol),
             typeof(List<Expression>),
-            typeof(ITypeSymbol),
+            typeof(IOperation),
             typeof(SenseArgument),
             typeof(Expression).MakeByRefType());
 
-        bool Invoke(IInvocationOperation operation, ITypeSymbol? sourceType, Expression source)
+        bool Invoke(IInvocationOperation operation, IOperation? sourceOperation, Expression source)
         {
             var arguments = new object?[]
             {
                 operation.TargetMethod,
                 new List<Expression> { source, new Identifier("callback") },
-                sourceType,
+                sourceOperation,
                 new SenseArgument(),
                 null
             };
             return (bool)intrinsic.Invoke(new SemanticWalker(true), arguments)!;
         }
 
-        Assert.IsTrue(Invoke(toArray, toArray.Arguments[0].Value.Type!, new ArrayExpression(NodeList.Empty<Expression?>())));
-        Assert.IsTrue(Invoke(toList, toList.Arguments[0].Value.Type!, new Identifier("values")));
-        Assert.IsTrue(Invoke(where, where.Arguments[0].Value.Type!, new Identifier("values")));
-        Assert.IsTrue(Invoke(indexedWhere, indexedWhere.Arguments[0].Value.Type!, new Identifier("values")));
-        Assert.IsTrue(Invoke(toArray, compilation.GetSpecialType(SpecialType.System_Int32), new Identifier("value")));
+        Assert.IsTrue(Invoke(toArray, toArray.Arguments[0].Value, new ArrayExpression(NodeList.Empty<Expression?>())));
+        Assert.IsTrue(Invoke(toList, toList.Arguments[0].Value, new Identifier("values")));
+        Assert.IsTrue(Invoke(where, where.Arguments[0].Value, new Identifier("values")));
+        Assert.IsTrue(Invoke(indexedWhere, indexedWhere.Arguments[0].Value, new Identifier("values")));
         Assert.IsTrue(Invoke(toArray, null, new Identifier("values")));
     }
 
@@ -1877,7 +1877,7 @@ public sealed class CompilerCoverage98BoundaryTests
     }
 
     [TestMethod]
-    public void AstConverterInheritanceBoundaries_CoverBaseResolutionAndConstructorSelection()
+    public void AstConverterInheritanceBoundaries_CoverBaseResolution()
     {
         var compilation = CreateCompilation(
             """
@@ -1904,17 +1904,7 @@ public sealed class CompilerCoverage98BoundaryTests
         Assert.IsNull(runtimeBase.Invoke(converter, [plainType]));
         Assert.AreSame(baseType, runtimeBase.Invoke(converter, [derivedType]));
 
-        var prepareConstructor = GetPrivateInstance(
-            typeof(AstConverter),
-            "PrepareMemberConstructorLowering",
-            typeof(IMethodSymbol),
-            typeof(INamedTypeSymbol),
-            typeof(bool),
-            typeof(CancellationToken));
-        var plainConstructor = plainType.InstanceConstructors.Single();
-        var prepareFailure = Assert.Throws<TargetInvocationException>(() =>
-            prepareConstructor.Invoke(converter, [plainConstructor, plainType, false, CancellationToken.None]));
-        Assert.IsInstanceOfType<NotSupportedException>(prepareFailure.InnerException);
+
     }
 
     [TestMethod]

@@ -50,9 +50,7 @@ public partial class SemanticWalker
         CatchClause? handler = null;
         if (operation.Catches.Length == 1)
         {
-			var @catch = operation.Catches[0];
-			RejectUnsupportedSingleCatchTypeIfNeeded(@catch);
-			handler = (CatchClause)Visit(@catch, argument)!;
+			handler = (CatchClause)Visit(operation.Catches[0], argument)!;
         }
         else if (operation.Catches.Length > 1)
         {
@@ -99,7 +97,8 @@ public partial class SemanticWalker
                 var filterArgument = currentParam is not null
                     ? mergedCatchArg.WithCatchVar(currentParam.Name)
                     : mergedCatchArg;
-                var handlerStatements = ExtractCatchHandlerStatements(@catch, mergedCatchArg, tryParam);
+                var handlerScope = mergedCatchArg.EnterScope(@catch, ScopeSite.CatchBody()).WithCatchVar(tryParam.Name);
+                var handlerStatements = ExtractCatchHandlerStatements(@catch, handlerScope);
                 if (@catch.Filter is not null)
                 {
                     var filterExpr = Translate<Expression>(@catch.Filter, filterArgument);
@@ -329,20 +328,12 @@ public partial class SemanticWalker
             bodyStatements.Add(filterCheck);
         }
 
-        bodyStatements.AddRange(ExtractCatchHandlerStatements(operation, argument, exceptionParam));
+        bodyStatements.AddRange(ExtractCatchHandlerStatements(operation, argument));
         return bodyStatements;
     }
 
-    private List<Statement> ExtractCatchHandlerStatements(ICatchClauseOperation operation, SenseArgument argument, Identifier? exceptionParam)
+    private List<Statement> ExtractCatchHandlerStatements(ICatchClauseOperation operation, SenseArgument catchContext)
     {
-        // catch 体：隔离 scope，变量声明不泄漏到 catch 外
-        // 同时传递异常参数名（用于 re-throw）
-        var catchContextBase = exceptionParam is not null
-            ? argument.WithCatchVar(exceptionParam.Name)
-            : argument;
-        var catchContext = catchContextBase.ScopeContext is not null && ReferenceEquals(catchContextBase.ScopeContext.Anchor, operation)
-            ? catchContextBase
-            : catchContextBase.EnterScope(operation, ScopeSite.CatchBody());
         var catchPending = LowerLabelDispatch(operation.Handler, catchContext) ?? TranslateOperationsToStatements(operation.Handler.Operations, catchContext);
 
         return MaterializeScopedStatements(catchContext, catchPending);

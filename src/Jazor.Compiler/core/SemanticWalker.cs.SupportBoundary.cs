@@ -140,7 +140,9 @@ public partial class SemanticWalker
             Util.HasECMAScriptSupportMarker(valueType))
             HandleTransformationFailure<Node>(operation, "Readonly source struct values require a carrier in the current generated module.");
 
-        if (boxedType is not null && IsLoweredReadonlyStruct(boxedType))
+        // Nullable boxing either yields null or boxes the underlying value as a
+        // fresh object. The same carrier cannot stand in for that new identity.
+        if (boxedType is not null && IsLoweredReadonlyStruct(UnwrapNullableValueType(boxedType)))
             HandleTransformationFailure<Node>(operation, SourceStructBoxingMessage);
 
         if (operation is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance, Type: INamedTypeSymbol instanceType } &&

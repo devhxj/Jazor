@@ -1080,7 +1080,7 @@ public sealed class CompilerLoweringCoverageRegressionTests
         var exception = Assert.Throws<OperationTransformationException>(
             () => new SemanticWalker(true).Visit(block, new SenseArgument()));
 
-        StringAssert.Contains(exception.Message, "Indexed initializer target", StringComparison.Ordinal);
+        StringAssert.Contains(exception.Message, "JavaScript fallback for indexers only supports a single translated index argument.", StringComparison.Ordinal);
     }
 
     [TestMethod]
@@ -1641,7 +1641,7 @@ public sealed class CompilerLoweringCoverageRegressionTests
         var exception = Assert.Throws<OperationTransformationException>(
             () => new SemanticWalker(true).Visit(block, new SenseArgument()));
 
-        StringAssert.Contains(exception.Message, "Indexed initializer target", StringComparison.Ordinal);
+        StringAssert.Contains(exception.Message, "JavaScript fallback for indexers only supports a single translated index argument.", StringComparison.Ordinal);
     }
 
     [TestMethod]
@@ -2872,7 +2872,7 @@ public sealed class CompilerLoweringCoverageRegressionTests
         {
             sendMethod,
             new List<Acornima.Ast.Expression> { identifier },
-            arrayType,
+            null,
             new SenseArgument(),
             null
         };

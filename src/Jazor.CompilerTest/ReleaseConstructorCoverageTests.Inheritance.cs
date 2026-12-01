@@ -67,7 +67,10 @@ public sealed partial class ReleaseConstructorCoverageTests
 
             public static class TestModule
             {
-                public sealed class Derived : HostBase { }
+                public interface IMarker { }
+
+                public sealed partial class Derived : IMarker { }
+                public sealed partial class Derived : HostBase { }
             }
             """, out _);
 
@@ -75,4 +78,92 @@ public sealed partial class ReleaseConstructorCoverageTests
         Assert.Contains("direct super() arguments", failure.Message);
         Assert.AreEqual("HostBase", failure.SourceLocation.SourceTree!.GetText().ToString(failure.SourceLocation.SourceSpan));
     }
+    [TestMethod]
+    public async Task Convert_PartialDerivedClass_UsesBoundBaseOverloadAlongsideInterface()
+    {
+        await AssertRuntimeResult("""
+            public static class TestModule
+            {
+                public interface IMarker { }
+
+                public class Base
+                {
+                    protected readonly int Marker;
+                    public Base(int value) => Marker = value;
+                    public Base(string value) => Marker = value.Length + 10;
+                }
+
+                public sealed partial class Derived : IMarker
+                {
+                    public int Read() => Marker;
+                }
+
+                public sealed partial class Derived : Base
+                {
+                    public Derived(int value) : base(value) { }
+                    public Derived(string value) : base(value) { }
+                }
+
+                public static int Run() => new Derived(4).Read() * 100 + new Derived("abc").Read();
+            }
+            """, 413);
+    }
+    [TestMethod]
+    public async Task Convert_HostBaseWithSameArityOverloads_RejectsOnlyTheBoundImportedConstructor()
+    {
+        var converter = CreateConverter("""
+            using ECMAScript;
+
+            [ECMAScript]
+            public class HostBase
+            {
+                public HostBase(int value) { }
+
+                [ECMAScript("constructor-factory")]
+                public HostBase(string value) { }
+            }
+
+            public static class TestModule
+            {
+                public sealed class Direct : HostBase
+                {
+                    public Direct() : base(1) { }
+                }
+
+                public sealed class Imported : HostBase
+                {
+                    public Imported() : base("value") { }
+                }
+            }
+            """, out _);
+
+        var failure = await Assert.ThrowsExactlyAsync<SymbolTransformationException>(converter.Convert);
+        Assert.Contains("direct super() arguments", failure.Message);
+        Assert.AreEqual(": base(\"value\")", failure.SourceLocation.SourceTree!.GetText().ToString(failure.SourceLocation.SourceSpan));
+    }
+    [TestMethod]
+    public Task Convert_PartialDerivedFields_PreserveCompilationTreeOrderBeforeBase()
+        => AssertRuntimeResult("""
+            public static partial class TestModule
+            {
+                private static int trace;
+                private static int Mark(int digit) => trace = trace * 10 + digit;
+                public class Base { protected Base() => Mark(3); }
+
+                public sealed partial class Derived : Base
+                {
+                    public int First = Mark(1);
+                }
+
+                public static int Run() => new Derived().First * 1000 + trace;
+            }
+            """, 1123, """
+            public static partial class TestModule
+            {
+                public sealed partial class Derived
+                {
+                    public int Second { get; } = Mark(2);
+                }
+            }
+            """);
 }

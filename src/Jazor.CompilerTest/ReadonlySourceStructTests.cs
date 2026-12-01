@@ -312,6 +312,8 @@ public sealed class ReadonlySourceStructTests
 
     [TestMethod]
     [DataRow("public static object Run() => new Value();", "requires an independent CLR object identity")]
+    [DataRow("private static object Box(Value? value) => value; public static object Run() => Box(new Value());", "requires an independent CLR object identity")]
+    [DataRow("private static object Box(Value? value) { return value; } public static object Run() => Box(new Value());", "requires an independent CLR object identity")]
     [DataRow("public static object Run() { return new Value(); }", "requires an independent CLR object identity")]
     [DataRow("public static int Run() { var value = new Value() with { }; return value.Number; }", "requires a carrier-preserving copy")]
     [DataRow("public static System.Type Run() => typeof(Value);", "does not expose a stable runtime type token")]
@@ -360,6 +362,30 @@ public sealed class ReadonlySourceStructTests
 
         StringAssert.Contains(error.Message, "requires an independent CLR object identity", StringComparison.Ordinal);
         Assert.AreEqual(call, error.SourceLocation.SourceTree!.GetText().ToString(error.SourceLocation.SourceSpan));
+    }
+
+    [TestMethod]
+    [DataRow("ref T value", "ref value", "value", DisplayName = "Ref helper boxes T")]
+    [DataRow("params T[] values", "value", "values[0]", DisplayName = "Params helper boxes T")]
+    public async Task ConvertModule_GenericStructBoxing_FollowsIneligibleHelpers(
+        string parameters, string argument, string boxed)
+    {
+        var converter = Compile($$"""
+            public static class App
+            {
+                private readonly struct Value { public readonly int Number; }
+
+                private static object Box<T>({{parameters}}) => {{boxed}};
+                private static object Forward<T>(T value) => Box({{argument}});
+                public static object Run() => Forward(new Value());
+            }
+            """);
+
+        var error = await Assert.ThrowsExactlyAsync<OperationTransformationException>(converter.Convert);
+
+        Assert.Contains("requires an independent CLR object identity", error.Message);
+        var location = error.SourceLocation;
+        Assert.AreEqual("Forward(new Value())", location.SourceTree!.GetText().ToString(location.SourceSpan));
     }
 
     [TestMethod]

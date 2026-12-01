@@ -27,22 +27,26 @@ public partial class SemanticWalker
         => new CallExpression(new MemberExpression(value, new Identifier("charCodeAt"), false, false),
             NodeList.From<Expression>(new NumericLiteral(0, "0")), false);
 
-    private static Expression ConvertImplicitNumericValue(
+    private static Expression? ConvertImplicitNumericValue(
         CSharpCompilation compilation, ITypeSymbol source, ITypeSymbol target, Expression value)
     {
         var from = UnwrapNullableValueType(source);
         var to = UnwrapNullableValueType(target);
         var conversion = compilation.ClassifyConversion(from, to);
         if (!conversion.IsImplicit || !conversion.IsNumeric)
-            return value;
+            return null;
 
         var fromWidth = IntegralWidth(from).Bits;
         var toWidth = IntegralWidth(to).Bits;
         var isCharacter = from.SpecialType == SpecialType.System_Char;
         var toSingle = to.SpecialType == SpecialType.System_Single;
         var toDouble = to.SpecialType == SpecialType.System_Double;
-        if (!(toWidth != 0 || toSingle || toDouble) ||
-            !(isCharacter || toSingle || fromWidth == 64 && toDouble || fromWidth != 64 && toWidth == 64))
+        var toDecimal = to.SpecialType == SpecialType.System_Decimal;
+        if (!(isCharacter || fromWidth != 0 || from.SpecialType is SpecialType.System_Single or SpecialType.System_Double) ||
+            !(toWidth != 0 || toSingle || toDouble || toDecimal))
+            return null;
+
+        if (!isCharacter && !toSingle && (fromWidth == 64) == (toWidth == 64))
             return value;
 
         if (!IsNullableType(source))

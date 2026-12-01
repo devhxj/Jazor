@@ -56,10 +56,10 @@ public partial class SemanticWalker
 		return LabelDispatchTarget(operation, new ForOfStatement(left, right!, body, @await: operation.IsAsynchronous));
 	}
 
-	private static bool IsSourceForEachCollection(IForEachLoopOperation operation)
+	private bool IsSourceForEachCollection(IForEachLoopOperation operation)
 		=> UnwrapImplicitConversions(operation.Collection).Type is
 			INamedTypeSymbol { TypeKind: TypeKind.Class or TypeKind.Struct } sourceType &&
-			sourceType.Locations.Any(location => location.IsInSource) &&
+			(sourceType.Locations.Any(location => location.IsInSource) || LibraryImports?.ContainsType(sourceType) == true) &&
 			!Util.HasECMAScriptSupportMarker(sourceType);
 
 	private Statement LowerSourceForEach(IForEachLoopOperation operation, SenseArgument argument,

@@ -545,6 +545,10 @@ public partial class SemanticWalker
 			};
 		}
 
+		static bool IsTrivialTupleSlot(IOperation slot)
+			=> slot.ConstantValue.HasValue || slot is ILocalReferenceOperation or IParameterReferenceOperation ||
+				slot is IConversionOperation { Conversion.IsIdentity: true } conversion && IsTrivialTupleSlot(conversion.Operand);
+
 		static string ComposeTupleSlot(string parentSlot, int index)
 		{
 			var segment = index.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -576,11 +580,11 @@ public partial class SemanticWalker
 				return Translate<Expression>(fieldReference, argument, null)!;
 
 			var instance = TranslateWriteOperand(fieldReference.Instance, "instance");
-			var fieldName = ResolveInitializerAssignmentMemberName(
+			var fieldName = ResolveInitializerMemberName(
 				fieldReference,
 				fieldReference.Field,
 				"deconstruction assignment",
-				fieldReference.Instance?.Type ?? fieldReference.Field.ContainingType);
+				fieldReference.Instance?.Type ?? fieldReference.Field.ContainingType, writing: true);
 			if (instance is not null)
 				return BuildFieldAccess(instance, fieldReference.Field, fieldName, optional: false);
 
@@ -598,7 +602,7 @@ public partial class SemanticWalker
 		{
 			// Roslyn supplies a numeric conversion per slot, independently of the tuple shape.
 			if (target.Type is { } targetType)
-				right = ConvertImplicitNumericValue((CSharpCompilation)operation.SemanticModel!.Compilation, sourceType, targetType, right);
+				right = ConvertImplicitNumericValue((CSharpCompilation)operation.SemanticModel!.Compilation, sourceType, targetType, right) ?? right;
 			if (resultSlots is not null)
 			{
 				// The value of an assignment expression is the complete tuple, including
@@ -713,20 +717,34 @@ public partial class SemanticWalker
 					preparations.Add(new AssignmentExpression(Operator.Assignment, tempVar, init));
 				}
 
+				var literal = value.Operation switch
+				{
+					ITupleOperation direct => direct,
+					IConversionOperation { Operand: ITupleOperation converted } => converted,
+					_ => null
+				};
+				// All RHS elements, including discards, precede destination writes. A
+				// call or member access in any slot can also change other slot values.
+				var snapshotLiteral = literal is not null &&
+					literal.Elements.Any(slot => !IsTrivialTupleSlot(slot));
+
+				var writesMembers = targetSymbols.Any(symbol => symbol is IFieldSymbol or IPropertySymbol);
 				var cachedValues = new Expression?[tupleTarget.Elements.Length];
 				for (var index = 0; index < tupleTarget.Elements.Length; index++)
 				{
 					var element = tupleTarget.Elements[index];
 					var field = ((INamedTypeSymbol)valueType).TupleElements[index];
 
-					if (element is IDiscardOperation && resultSlots is null && !callsExtension)
+					if (element is IDiscardOperation && resultSlots is null && !callsExtension && !snapshotLiteral)
 						continue;
 
 					var fieldValue = GetTupleFieldValue(value, field, index, tempVar, argument);
 
 					// Snapshot every source slot before nested calls can mutate it, and
 					// evaluate discarded tuple literal elements for their side effects.
-					if (callsExtension || ShouldCacheTupleField(value, index, targetSymbols))
+					if (callsExtension || snapshotLiteral ||
+						literal is not null && writesMembers && !literal.Elements[index].ConstantValue.HasValue ||
+						ShouldCacheTupleField(value, index, targetSymbols))
 					{
 						// 右侧这个槽位会引用左侧的某个写目标。
 						// 必须先把槽位值缓存下来，再进行后续赋值，否则会被前面已执行的回写污染。

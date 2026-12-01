@@ -9,6 +9,92 @@ namespace Jazor.CompilerTest;
 public sealed class ReleaseReferenceBindingTests
 {
     [TestMethod]
+    public Task MappedInstanceMethodGroups_CaptureReceiversAndPreserveDelegateArity()
+        => AstConverterRangeIndexerTests.RunModuleAsync(
+            """
+            using System;
+
+            public static class TestModule
+            {
+                private static int reads;
+                private static string Read(string value)
+                {
+                    reads++;
+                    return value;
+                }
+
+                public static int[] Run()
+                {
+                    reads = 0;
+                    string value = "b";
+                    Func<string, int> compare = Read(value).CompareTo;
+                    Func<string, bool> equal = value.Equals;
+                    value = "x";
+                    return [compare("a"), compare("c"), equal("b") ? 1 : 0, equal("x") ? 1 : 0, reads];
+                }
+            }
+            """,
+            """
+            import assert from "node:assert/strict";
+            import { Run } from "./scenario.mjs";
+            globalThis.__jazorTest("Mapped groups capture their receiver once", () => {
+                assert.deepEqual(Run(), [1, -1, 1, 0, 1]);
+            });
+            """);
+
+    [TestMethod]
+    public Task ClrOverrideMethodGroups_DispatchThroughTheCapturedSourceReceiver()
+        => AstConverterRangeIndexerTests.RunModuleAsync(
+            """
+            using System;
+
+            public static class TestModule
+            {
+                public class Base
+                {
+                    public override int GetHashCode() => 17;
+                    public override string ToString() => "base";
+                }
+
+                public sealed class Derived : Base
+                {
+                    private event Func<int> Changed;
+
+                    public override int GetHashCode() => 31;
+                    public override string ToString() => "derived";
+
+                    public Func<int> BaseHash() => base.GetHashCode;
+                    public Func<string> BaseName() => base.ToString;
+
+                    public bool RemoveSavedBaseHandler()
+                    {
+                        Changed += BaseHash();
+                        Changed -= base.GetHashCode;
+                        return Changed is null;
+                    }
+                }
+
+                public static string Run()
+                {
+                    Derived derived = new();
+                    Base target = derived;
+                    Func<int> hash = target.GetHashCode;
+                    Func<string> name = target.ToString;
+                    target = new Base();
+                    return name() + ":" + hash() + ":" + derived.BaseName()() + ":" + derived.BaseHash()()
+                        + (derived.RemoveSavedBaseHandler() ? ":removed" : ":retained");
+                }
+            }
+            """,
+            """
+            import assert from "node:assert/strict";
+            import { Run } from "./scenario.mjs";
+            globalThis.__jazorTest("Source override groups preserve virtual and base dispatch", () => {
+                assert.equal(Run(), "derived:31:base:17:removed");
+            });
+            """);
+
+    [TestMethod]
     public async Task VueGenericSlots_KeepThePropsPlaceholderWhenSlotsAreATypeParameter()
     {
         var converter = ReferenceConverter("""
@@ -88,6 +174,30 @@ public sealed class ReleaseReferenceBindingTests
 
         Assert.Contains("NumberExtensions.Transform.bind(null, number)", script);
         Assert.Contains("return Math.imul(value.length, factor)", script);
+        Assert.Contains("return transform(3)", script);
+    }
+
+    [TestMethod]
+    public async Task ClassicExtensionMethodGroups_BindTheModuleLocalDeclaration()
+    {
+        var converter = ReferenceConverter("""
+            using System;
+
+            public static class M
+            {
+                public static int Transform(this string value, int factor) => value.Length * factor;
+
+                public static int Run(string value)
+                {
+                    Func<int, int> transform = value.Transform;
+                    return transform(3);
+                }
+            }
+            """);
+
+        var script = (await converter.Convert())!.ToKnRECMAScript();
+
+        Assert.Contains("Transform.bind(null, value)", script);
         Assert.Contains("return transform(3)", script);
     }
 

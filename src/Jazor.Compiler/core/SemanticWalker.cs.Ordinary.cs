@@ -598,11 +598,16 @@ public partial class SemanticWalker
 		if (TryIntegralConversion(operation, expr) is { } integralConversion)
 			return integralConversion;
 
-		// Lifted operators get already-promoted operands. Preserve the numeric
-		// carrier change here, including nullable int → nullable long.
-		if (operation.Conversion.IsNullable && operation.Conversion.IsImplicit &&
-			operation.Operand.Type is { } nullableSource && operation.Type is { } nullableTarget)
-			return ConvertImplicitNumericValue((CSharpCompilation)operation.SemanticModel!.Compilation, nullableSource, nullableTarget, expr);
+		// Roslyn has already rounded numeric constants to the target precision.
+		if (operation.Type?.SpecialType == SpecialType.System_Single &&
+			operation.Conversion.IsNumeric && operation.ConstantValue is { HasValue: true, Value: float constantSingle })
+			return BuildValueLiteral(operation.Type, constantSingle);
+
+		if (operation.OperatorMethod is null && operation.Conversion.IsImplicit &&
+			(operation.Conversion.IsNumeric || operation.Conversion.IsNullable) &&
+			operation.Operand.Type is { } numericSource && operation.Type is { } numericTarget &&
+			ConvertImplicitNumericValue((CSharpCompilation)operation.SemanticModel!.Compilation, numericSource, numericTarget, expr) is { } numeric)
+			return numeric;
 
 		// 处理 Number 与 BigInt 之间的显式转换
 		if (operation.Type is not null && operation.Operand.Type is not null)
@@ -633,13 +638,10 @@ public partial class SemanticWalker
 						$"Checked conversion from '{source.ToDisplayString()}' to char is not supported. Use a fixed-width integral, float, or double operand.");
 			}
 
-			if (operandIsChar && targetType.Mapper is TypeMapper.Number or TypeMapper.BigInt)
-			{
-				var codeUnit = ReadCharacterCodeUnit(expr);
-				return targetType.Mapper == TypeMapper.BigInt
-					? new CallExpression(new Identifier("BigInt"), NodeList.From<Expression>(codeUnit), optional: false)
-					: codeUnit;
-			}
+			// Built-in char-to-wide conversions were handled above. Remaining Number
+			// targets can include a permitted intrinsic conversion to decimal.
+			if (operandIsChar && targetType.Mapper == TypeMapper.Number)
+				return ReadCharacterCodeUnit(expr);
 
 			if (targetIsChar && operandType.Mapper is TypeMapper.Number or TypeMapper.BigInt)
 				return ConvertNumericCharacter(expr, operation.Operand.Type, operandType.Mapper, isCheckedCharacterConversion);
@@ -2637,11 +2639,11 @@ public partial class SemanticWalker
 			var memberReference = (IMemberReferenceOperation)assignment.Target;
 			var member = memberReference.Member;
 
-			var memberName = ResolveInitializerAssignmentMemberName(
+			var memberName = ResolveInitializerMemberName(
 				assignment,
 				member,
 				"with-expression member assignment",
-				member.ContainingType);
+				member.ContainingType, writing: true);
 			var value = TranslateTupleForTarget(assignment.Value, assignment.Target.Type, argument);
 			properties.Add(new ObjectProperty(
 				kind: PropertyKind.Init,

@@ -10,6 +10,21 @@ namespace Jazor.CompilerTest;
 public sealed class SourceMapLayoutScenarioTests
 {
     [TestMethod]
+    public void Emit_SourceInSiblingDirectoryWithSharedPrefix_KeepsTheAbsolutePath()
+    {
+        var root = Path.Combine(RepositoryTemp.Root, "source-map", "src");
+        var sourcePath = Path.Combine(RepositoryTemp.Root, "source-map", "src-external", "value.cs");
+        var expression = new Identifier("value")
+        {
+            UserData = new SourceOrigin(sourcePath, 2, 3, 2, 8)
+        };
+        var artifact = expression.ToKnRECMAScriptWithSourceMap("value.mjs", sourceRootPath: root);
+
+        using var parsed = JsonDocument.Parse(artifact.SourceMapContent!);
+        Assert.AreEqual(sourcePath.Replace('\\', '/'), parsed.RootElement.GetProperty("sources")[0].GetString());
+    }
+
+    [TestMethod]
     public void Emit_IncludeSourcesContentWithoutReader_PreservesMappingsAndOmitsContent()
     {
         var expression = new Identifier("value")

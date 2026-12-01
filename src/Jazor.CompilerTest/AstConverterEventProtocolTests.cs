@@ -649,6 +649,102 @@ public sealed partial class AstConverterEventProtocolTests
             """, ("Owner", "owner.mjs"));
 
     [TestMethod]
+    [DataRow("[ECMAScriptInline(\"Math.abs(__arg1)\")]", "int value", "Func<int, int>")]
+    [DataRow("[ECMAScriptFixedBooleanArgument(0, true)]", "int value", "Func<int, int>")]
+    [DataRow("", "[ECMAScriptOptional] int? value", "Func<int?, int>")]
+    [DataRow("[ECMAScriptOptional]", "int value", "Func<int, int>")]
+    [DataRow("", "[ECMAScriptPropertyPath] Func<string, int> selector", "Func<Func<string, int>, int>")]
+    [DataRow("", "params int[] values", "Func<int[], int>")]
+    public async Task Convert_HostEventMethodGroupRequiringAdapter_ReportsCallbackLocation(
+        string attribute, string parameter, string delegateType)
+    {
+        var compilation = CompileSource($$"""
+            using System;
+            using ECMAScript;
+
+            [ECMAScript]
+            public static class Recorder
+            {
+                {{attribute}}
+                public static extern int Record({{parameter}});
+            }
+
+            public static class Owner
+            {
+                private static event {{delegateType}} Changed;
+                public static void Add() => Changed += Recorder.Record;
+            }
+            """, out var tree);
+        var owner = compilation.GetTypeByMetadataName("Owner")!;
+        var converter = new AstConverter(owner, compilation.GetSemanticModel(tree));
+
+        var error = await Assert.ThrowsExactlyAsync<OperationTransformationException>(async () => await converter.Convert());
+        StringAssert.Contains(error.Message, "Host method 'Record' requires a call adapter.");
+        Assert.AreEqual("Recorder.Record", tree.GetText().ToString(error.SourceLocation.SourceSpan));
+    }
+
+    [TestMethod]
+    [DataRow("host.Measure", "Host host", "Func<int, int>", "requires a call adapter.")]
+    [DataRow("record.GetValue<int>", "Vue.PartialRecord<Props> record", "Func<Func<Props, int>, int?>", "is outside the compiler-owned event protocol.")]
+    public async Task Convert_ProjectedEventMethodGroupWithoutStableCallback_ReportsCallbackLocation(
+        string callback, string parameter, string delegateType, string diagnostic)
+    {
+        var compilation = CompileSource($$"""
+            using System;
+            using ECMAScript;
+
+            [ECMAScript]
+            public sealed class Host;
+
+            [ECMAScript]
+            public static class Extensions
+            {
+                public static extern int Measure(this Host host, int value);
+            }
+
+            public sealed record Props(int Value) : Vue.VueProps;
+
+            public static class Owner
+            {
+                private static event {{delegateType}} Changed;
+                public static void Add({{parameter}}) => Changed += {{callback}};
+            }
+            """, out var tree);
+        var owner = compilation.GetTypeByMetadataName("Owner")!;
+        var converter = new AstConverter(owner, compilation.GetSemanticModel(tree));
+
+        var error = await Assert.ThrowsExactlyAsync<OperationTransformationException>(async () => await converter.Convert());
+        StringAssert.Contains(error.Message, diagnostic);
+        Assert.AreEqual(callback, tree.GetText().ToString(error.SourceLocation.SourceSpan));
+    }
+
+    [TestMethod]
+    public Task Convert_VariantEventDelegate_PreservesCallbackIdentity()
+        => RunScenarioAsync("""
+            using System;
+
+            public static class Owner
+            {
+                private static event Action<string> Changed;
+                public static void Add(Action<object> handler) => Changed += handler;
+                public static void Remove(Action<object> handler) => Changed -= (Action<string>)handler;
+                public static void Raise(string value) => Changed?.Invoke(value);
+            }
+            """, """
+            import assert from "node:assert/strict";
+            import { Add, Remove, Raise } from "./owner.mjs";
+            globalThis.__jazorTest("delegate variance preserves event callback identity", () => {
+                const trace = [];
+                const handler = value => trace.push(value);
+                Add(handler);
+                Raise("first");
+                Remove(handler);
+                Raise("second");
+                assert.deepEqual(trace, ["first"]);
+            });
+            """, ("Owner", "owner.mjs"));
+
+    [TestMethod]
     public async Task Convert_ImportedEventHandler_UsesTheSameExportForSubscriptionAndRemoval()
     {
         var compilation = CompileSource("""
@@ -718,7 +814,9 @@ public sealed partial class AstConverterEventProtocolTests
     {
         tree = CSharpSyntaxTree.ParseText(source, TestMetadataReferences.PreviewParseOptions, path: "EventProtocol.cs");
         var compilation = CSharpCompilation.Create("EventProtocolTests", [tree],
-            TestMetadataReferences.Net11.Add(MetadataReference.CreateFromFile(typeof(ECMAScript.ECMAScriptModuleAttribute).Assembly.Location)),
+            [.. TestMetadataReferences.Net11,
+                MetadataReference.CreateFromFile(typeof(ECMAScript.ECMAScriptModuleAttribute).Assembly.Location),
+                MetadataReference.CreateFromFile(typeof(ECMAScript.Vue).Assembly.Location)],
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         var errors = compilation.GetDiagnostics().Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ToArray();
         Assert.IsEmpty(errors, string.Join(Environment.NewLine, errors.Select(static diagnostic => diagnostic.ToString())));

@@ -93,8 +93,6 @@ internal static class StructuralRecordEquality
             return true;
         if (!SymbolEqualityComparer.Default.Equals(operand.Type, record))
             return false;
-        while (operand is IParenthesizedOperation parenthesized)
-            operand = parenthesized.Operand;
         return record.IsSealed || operand is IObjectCreationOperation;
     }
 

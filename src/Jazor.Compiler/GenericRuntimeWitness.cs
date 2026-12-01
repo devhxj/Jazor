@@ -84,6 +84,10 @@ internal sealed class GenericRuntimeWitness(Compilation compilation, INamedTypeS
     }
 
     private bool FindBoxing(IMethodSymbol method)
+        => EnumerateForwardedUsages(method, requireWitnessEligibility: false)
+            .Any(static usage => usage.BoxesTypeParameter);
+
+    private IEnumerable<Usage> EnumerateForwardedUsages(IMethodSymbol method, bool requireWitnessEligibility)
     {
         var visited = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default) { method };
         var pending = new Queue<IMethodSymbol>();
@@ -91,15 +95,14 @@ internal sealed class GenericRuntimeWitness(Compilation compilation, INamedTypeS
         while (pending.Count != 0)
         {
             var usage = GetUsage(pending.Dequeue());
-            if (usage.BoxesTypeParameter)
-                return true;
+            yield return usage;
 
+            // Follow only calls that pass the same open T. A closed call supplies its
+            // own implementation. Visit each helper once, including recursive cycles.
             foreach (var target in usage.ForwardedMethods)
-                if (visited.Add(target))
+                if ((!requireWitnessEligibility || IsEligible(target)) && visited.Add(target))
                     pending.Enqueue(target);
         }
-
-        return false;
     }
 
     internal ImmutableArray<Slot> GetSlots(IMethodSymbol method)
@@ -113,20 +116,12 @@ internal sealed class GenericRuntimeWitness(Compilation compilation, INamedTypeS
 
         var contracts = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default);
         var usesDefault = false;
-        var visited = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default) { method };
-        var pending = new Queue<IMethodSymbol>();
-        pending.Enqueue(method);
-        while (pending.Count != 0)
+        // Slots cross only helpers that can accept extra arguments. Boxing is observable
+        // through any same-T call, including helpers with ref or params parameters.
+        foreach (var usage in EnumerateForwardedUsages(method, requireWitnessEligibility: true))
         {
-            var current = pending.Dequeue();
-            var usage = GetUsage(current);
             contracts.UnionWith(usage.Contracts);
             usesDefault |= usage.UsesDefault;
-            // Follow only calls that pass the same open T. A closed call supplies its
-            // own implementation. Visit each helper once, including recursive cycles.
-            foreach (var target in usage.ForwardedMethods)
-                if (IsEligible(target) && visited.Add(target))
-                    pending.Enqueue(target);
         }
 
         var slots = contracts.OrderBy(contract => contract.MetadataName, System.StringComparer.Ordinal)

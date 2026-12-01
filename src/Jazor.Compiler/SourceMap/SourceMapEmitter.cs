@@ -194,13 +194,9 @@ internal static class SourceMapEmitter
                 CaptureOrder: captureOrder));
         }
 
+        // Entries are already unique under the same comparer used to sort them.
         sourceEntries.Sort(static (left, right) =>
-        {
-            var comparison = StringComparer.OrdinalIgnoreCase.Compare(left.NormalizedPath, right.NormalizedPath);
-            return comparison != 0
-                ? comparison
-                : StringComparer.Ordinal.Compare(left.NormalizedPath, right.NormalizedPath);
-        });
+            StringComparer.OrdinalIgnoreCase.Compare(left.NormalizedPath, right.NormalizedPath));
         sourceIndexByPath.Clear();
 
         var sources = new List<GeneratedSourceMapSource>(sourceEntries.Count);
@@ -321,12 +317,7 @@ internal static class SourceMapEmitter
     private static bool IsPathWithinRoot(string path, string rootPath)
     {
         var normalizedPath = path.Replace(Path.AltDirectorySeparatorChar, Path.DirectorySeparatorChar);
-        var normalizedRoot = rootPath.Replace(Path.AltDirectorySeparatorChar, Path.DirectorySeparatorChar);
-
-        if (!normalizedRoot.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal))
-            normalizedRoot += Path.DirectorySeparatorChar;
-
-        return normalizedPath.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase);
+        return normalizedPath.StartsWith(AppendDirectorySeparator(rootPath), StringComparison.OrdinalIgnoreCase);
     }
 
     private static string MakeRelativePath(string rootPath, string fullPath)
