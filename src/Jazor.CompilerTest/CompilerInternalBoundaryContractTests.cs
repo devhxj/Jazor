@@ -1470,25 +1470,21 @@ public sealed class CompilerInternalBoundaryContractTests
     }
 
     [TestMethod]
-    public void MemberBackingFieldNaming_UsesTheAutoPropertySymbolWhenAvailableAndStableFallbackOtherwise()
+    public async Task Convert_MemberAutoProperty_SharesStableStorageAcrossDeclarationAndAccessors()
     {
-        var (compilation, _) = CreateBlock(
+        var compilation = CreateCompilation(
             """
             public static class ModuleHost
             {
                 public sealed class RuntimeHost
                 {
-                    public int Auto { get; set; }
+                    public int Auto { get; set; } = 17;
 
                     public int Manual
                     {
-                        get => 1;
+                        get => 23;
                         set { }
                     }
-                }
-
-                static void TestMethod()
-                {
                 }
             }
             """);
@@ -1497,16 +1493,18 @@ public sealed class CompilerInternalBoundaryContractTests
         var auto = runtimeHost.GetMembers("Auto").OfType<IPropertySymbol>().Single();
         var manual = runtimeHost.GetMembers("Manual").OfType<IPropertySymbol>().Single();
         var converter = new AstConverter(module, compilation.GetSemanticModel(compilation.SyntaxTrees.Single()));
-        var method = typeof(AstConverter).GetMethod(
-            "GetMemberBackingFieldName",
-            BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var converted = await converter.Convert();
+        Assert.IsNotNull(converted);
+        var javascript = converted.ToKnRECMAScript();
+        var autoKey = "#" + Format.HashName(auto.OriginalDefinition.ToDisplayString(Format.NameFormat));
+        var manualKey = "#" + Format.HashName(manual.OriginalDefinition.ToDisplayString(Format.NameFormat));
 
-        Assert.AreEqual(
-            Format.HashName(auto.OriginalDefinition.ToDisplayString(Format.NameFormat)),
-            Invoke<string>(method, converter, auto));
-        Assert.AreEqual(
-            Format.HashName(manual.OriginalDefinition.ToDisplayString(Format.NameFormat)),
-            Invoke<string>(method, converter, manual));
+        Assert.Contains(autoKey + " = 17", javascript);
+        Assert.Contains("return this." + autoKey, javascript);
+        Assert.Contains("this." + autoKey + " = value", javascript);
+        Assert.Contains("return 23", javascript);
+        Assert.DoesNotContain(manualKey, javascript);
+        _ = new Parser().ParseModule(javascript);
     }
 
     [TestMethod]

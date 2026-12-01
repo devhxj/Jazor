@@ -16,6 +16,8 @@ public sealed class LoweringDiagnosticTests
         "((IRead)new Reader()).Read()", "Provide a public implementation", DisplayName = "Explicit interface method")]
     [DataRow("private class Parent { public Parent() { Read(); } public virtual int Read() => 0; } private class Child : Parent { private int field [|= 7|]; public override int Read() => field; }",
         "new Child().Read()", "after construction", DisplayName = "Base constructor calls a derived override")]
+    [DataRow("private class Parent { public Parent() { Observe(); } private void Observe() => Read(); public virtual int Read() => 0; } private class Child : Parent { private int field [|= 7|]; public override int Read() => ReadField(); private int ReadField() => field; }",
+        "new Child().Read()", "after construction", DisplayName = "Base and derived helpers reach initialized storage")]
     [DataRow("private class Values<T> { public static int Value = 1; }",
         "[|Values<int>.Value|]", "explicit state owner", DisplayName = "Closed generic static storage")]
     [DataRow("public static T Add<T>(T a, T b) where T : System.Numerics.IAdditionOperators<T, T, T> => [|a + b|];",
@@ -40,9 +42,45 @@ public sealed class LoweringDiagnosticTests
             Assert.AreEqual("JOLT2001", diagnostic.Id);
             Assert.AreEqual(DiagnosticSeverity.Error, diagnostic.Severity);
             Assert.AreEqual(page.Path, diagnostic.Location.GetMappedLineSpan().Path);
+            Assert.Contains(advice, diagnostic.GetMessage());
             Assert.AreEqual(expectedStart, diagnostic.Location.SourceSpan.Start);
             Assert.AreEqual(expectedLength, diagnostic.Location.SourceSpan.Length);
-            Assert.Contains(advice, diagnostic.GetMessage());
+        }
+        Assert.AreEqual(built.Diagnostics[0].GetMessage(), editor.Analysis.Diagnostics[0].GetMessage());
+    }
+
+    [TestMethod]
+    public async Task ClosedDelegateBoxesSharedStruct_ReportsSameRemediationInBuildAndEditor()
+    {
+        var value = new JoltSource("Value.cs", "namespace App; public readonly struct Value { public readonly int Number; }");
+        const string call = "Make(new Value())";
+        var page = new JoltSource("Editor.jazor", $$"""
+            @code {
+                private static System.Func<object> Make<T>(T value)
+                {
+                    System.Func<object> box = () => value;
+                    var alias = box;
+                    return alias;
+                }
+                private bool Read()
+                {
+                    var box = {{call}};
+                    return object.ReferenceEquals(box(), box());
+                }
+            }
+            """);
+        var options = new JoltCompileOptions { CSharpSources = [value] };
+        var built = await JoltProjectCompiler.CompileAsync([page], options);
+        var editor = JoltProjectCompiler.AnalyzeEditor([page], options, new HashSet<string> { page.Path }, null, default);
+
+        Assert.IsEmpty(built.Modules);
+        foreach (var diagnostics in new[] { built.Diagnostics, editor.Analysis.Diagnostics })
+        {
+            var diagnostic = Assert.ContainsSingle(diagnostics);
+            Assert.AreEqual("JOLT2001", diagnostic.Id);
+            Assert.AreEqual(page.Path, diagnostic.Location.GetMappedLineSpan().Path);
+            Assert.AreEqual(call, page.Content.Substring(diagnostic.Location.SourceSpan.Start, diagnostic.Location.SourceSpan.Length));
+            Assert.Contains("Keep the value strongly typed", diagnostic.GetMessage());
         }
         Assert.AreEqual(built.Diagnostics[0].GetMessage(), editor.Analysis.Diagnostics[0].GetMessage());
     }

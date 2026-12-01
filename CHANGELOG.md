@@ -22,8 +22,8 @@
 
 **问题修复 · Bug Fixes**
 
-- 修复定宽整数移位、可空数值转 `char`、空事件调用、位置模式读取顺序和派生类初始化顺序。部分开放泛型装箱和基类构造期间的虚分派现在报告诊断。Linux 嵌入式 Node 保留标准输入，CSS 哈希按无符号数格式化。by @devhxj
-- Fixed fixed-width shifts, nullable numeric conversions to `char`, empty event invocation, positional pattern reads and derived initializer order. The compiler now diagnoses additional generic boxing and virtual dispatch cases during base construction. Embedded Node preserves standard input on Linux, and CSS hashes use unsigned formatting. by @devhxj
+- 修复定宽整数移位、可空数值转 `char`、空事件调用、条件访问数组成员时的空值、位置模式读取顺序和派生类初始化顺序。部分开放泛型装箱和基类构造期间的虚分派现在报告诊断。Linux 嵌入式 Node 保留标准输入，CSS 哈希按无符号数格式化。by @devhxj
+- Fixed fixed-width shifts, nullable numeric conversions to `char`, empty event invocation, null results in conditional array member access, positional pattern reads and derived initializer order. The compiler now diagnoses additional generic boxing and virtual dispatch cases during base construction. Embedded Node preserves standard input on Linux, and CSS hashes use unsigned formatting. by @devhxj
 
 ## 2026-11-28
 

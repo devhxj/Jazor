@@ -788,8 +788,23 @@ public partial class SemanticWalker
 		if (whenNotNull is SequenceExpression)
 			return whenNotNull;
 
-		return new ChainExpression(whenNotNull);
+		var chain = new ChainExpression(whenNotNull);
+		// A chained array read retains JavaScript's index short circuit; normalize
+		// its missing result before it participates in C# nullable comparisons.
+		return HasChainedArrayRead(operation.WhenNotNull)
+			? new LogicalExpression(Operator.NullishCoalescing, chain, Null)
+			: chain;
 	}
+
+	private static bool HasChainedArrayRead(IOperation operation)
+		=> operation switch
+		{
+			IArrayElementReferenceOperation element =>
+				element.ArrayReference is not IConditionalAccessInstanceOperation,
+			IMemberReferenceOperation { Instance: { } instance } => HasChainedArrayRead(instance),
+			IConversionOperation conversion => HasChainedArrayRead(conversion.Operand),
+			_ => false
+		};
 
 	private bool TryBuildConditionalAccessNullishGuard(
 		IConditionalAccessOperation operation,
@@ -811,7 +826,8 @@ public partial class SemanticWalker
 		var isNullish = new NonLogicalBinaryExpression(Operator.Equality, tempId, Null);
 		// Conditional calls to generated accessors and event delegates yield C# null.
 		Expression missing = operation.Type is { SpecialType: not SpecialType.System_Void } &&
-			(EventLowering.IsEventReference(operation.Operation) ||
+			(HasChainedArrayRead(operation.WhenNotNull) ||
+			 EventLowering.IsEventReference(operation.Operation) ||
 			 operation.WhenNotNull is IEventReferenceOperation ||
 			 operation.WhenNotNull is IPropertyReferenceOperation property &&
 				(IsCurrentModuleRuntimeIndexer(property.Property) || TryBuildSourceExtensionCallee(property.Property.GetMethod!) is not null || TryGetRecordInstanceHelper(property.Property.GetMethod!, out _)) ||

@@ -14,7 +14,7 @@ public partial class SemanticWalker
     private void RejectGenericSourceStructBoxing(IOperation operation, IMethodSymbol method)
     {
         // A closed binding exposes T's concrete carrier. The witness scan follows
-        // same-T calls between eligible private helpers without adding call arguments.
+        // same-T calls between source helpers without adding call arguments.
         if (RuntimeWitnesses is { } witnesses && method.Arity == 1 &&
             IsLoweredReadonlyStruct(method.TypeArguments[0]) && witnesses.BoxesTypeParameter(method))
             HandleTransformationFailure<Node>(operation, SourceStructBoxingMessage);

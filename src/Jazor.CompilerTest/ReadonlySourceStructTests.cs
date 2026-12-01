@@ -291,6 +291,16 @@ public sealed class ReadonlySourceStructTests
     [DataRow("struct Value { public int Number; public void Deconstruct(out int value) => value = Number++; }", "requires value copies and zero initialization")]
     [DataRow("readonly struct Value { public readonly int[] Numbers; }", "requires value copies and zero initialization")]
     [DataRow("struct Value { public Nested Item; public struct Nested { public int Number; } }", "requires value copies and zero initialization")]
+    [DataRow("readonly struct Value { public readonly int Number; public Value(ref int number) => Number = number; }", "requires value copies and zero initialization")]
+    [DataRow("readonly struct Value { public readonly int Number; public Value(params int[] numbers) => Number = numbers.Length; }", "requires value copies and zero initialization")]
+    [DataRow("readonly struct Value { public readonly int Number; public Value(int number) : this() => Number = number; }", "requires value copies and zero initialization")]
+    [DataRow("readonly struct Value { public readonly int Number = 2; public Value() {} }", "requires value copies and zero initialization")]
+    [DataRow("readonly struct Value { public int Number { get; } = 2; public Value() {} }", "requires value copies and zero initialization")]
+    [DataRow("readonly struct Value { public int this[int index] => index; }", "requires value copies and zero initialization")]
+    [DataRow("readonly struct Value { public int Number { get; init; } }", "requires value copies and zero initialization")]
+    [DataRow("readonly struct Value { public static event System.Action Changed { add {} remove {} } }", "requires value copies and zero initialization")]
+    [DataRow("readonly struct Value { public static ref readonly int Read(in int number) => ref number; }", "requires value copies and zero initialization")]
+    [DataRow("readonly struct Value { public static ref int Read(ref int number) => ref number; }", "requires value copies and zero initialization")]
     public async Task ConvertModule_UnsupportedStruct_ReportsDeclaration(string declaration, string message)
     {
         var converter = Compile("public static class App { private " + declaration + " }");
@@ -380,6 +390,39 @@ public sealed class ReadonlySourceStructTests
     }
 
     [TestMethod]
+    [DataRow("var alias = factory; return alias;")]
+    [DataRow("var alias = factory; var copy = alias; return copy;")]
+    [DataRow("const int unrelated = 1; var alias = factory; return alias;")]
+    [DataRow("factory = () => value; return factory;")]
+    [DataRow("return chooseBox ? () => value : () => new object();")]
+    [DataRow("System.Func<object> result = () => new object(); if (chooseBox) result = factory; return result;")]
+    public async Task ConvertModule_GenericStructBoxing_ReportsReturnedDelegateThroughLocalBindings(string statements)
+    {
+        var converter = Compile($$"""
+            public static class App
+            {
+                private readonly struct Value { public readonly int Number; }
+
+                private static System.Func<object> Make<T>(T value, bool chooseBox = true)
+                {
+                    System.Func<object> factory = () => value;
+                    {{statements}}
+                }
+
+                public static bool Run()
+                {
+                    var box = Make(new Value());
+                    return object.ReferenceEquals(box(), box());
+                }
+            }
+            """);
+
+        var error = await Assert.ThrowsExactlyAsync<OperationTransformationException>(converter.Convert);
+        StringAssert.Contains(error.Message, "requires an independent CLR object identity", StringComparison.Ordinal);
+        Assert.AreEqual("Make(new Value())", error.SourceLocation.SourceTree!.GetText().ToString(error.SourceLocation.SourceSpan));
+    }
+
+    [TestMethod]
     public async Task ConvertModule_GenericStructBoxing_PreservesUnusedClosures()
     {
         var converter = Compile("""
@@ -406,6 +449,35 @@ public sealed class ReadonlySourceStructTests
     }
 
     [TestMethod]
+    public async Task ConvertModule_GenericStructBoxing_PreservesUnusedDelegateAssignedInBranch()
+    {
+        var converter = Compile("""
+            public static class App
+            {
+                private readonly struct Value { public readonly int Number; }
+                private static System.Func<object> Make<T>(T value, bool condition)
+                {
+                    System.Func<object> unused = () => new object();
+                    System.Func<object> result = () => new object();
+                    if (condition)
+                    {
+                        unused = () => value;
+                        result = () => new object();
+                    }
+                    return result;
+                }
+                public static int Run()
+                {
+                    var factory = Make(new Value(), true);
+                    return object.ReferenceEquals(factory(), factory()) ? 0 : 1;
+                }
+            }
+            """);
+
+        await RunOnNode(converter, 1);
+    }
+
+    [TestMethod]
     public async Task ConvertModule_GenericStructBoxing_PreservesReassignedReturnedDelegate()
     {
         var converter = Compile("""
@@ -416,7 +488,8 @@ public sealed class ReadonlySourceStructTests
                 {
                     System.Func<object> result = () => value;
                     result = () => new object();
-                    return result;
+                    var alias = result;
+                    return alias;
                 }
 
                 public static int Run()
@@ -478,6 +551,41 @@ public sealed class ReadonlySourceStructTests
         var error = await Assert.ThrowsExactlyAsync<OperationTransformationException>(converter.Convert);
 
         StringAssert.Contains(error.Message, "requires replacing the original storage location", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public async Task ConvertModule_ReadonlyStruct_PreservesIndependentStorageAcrossAssignmentsAndDefaults()
+    {
+        var converter = Compile("""
+            public static class App
+            {
+                private readonly struct Value
+                {
+                    public const int Seed = 5;
+                    public readonly int Number;
+                    public int Twice => Number + Number;
+                    public Value(int number) { Number = number; }
+                }
+
+                private static Value Replace(Value value)
+                {
+                    int number = value.Number;
+                    value = new Value(number + Value.Seed);
+                    return value;
+                }
+
+                public static int Run()
+                {
+                    Value original = new(3);
+                    Value[] snapshot = [original, default];
+                    Value copy = Replace(original);
+                    original = default;
+                    return snapshot[0].Twice * 100 + copy.Number * 10 + original.Number + snapshot[1].Number;
+                }
+            }
+            """);
+
+        await RunOnNode(converter, 680);
     }
 
     private static AstConverter Compile(string source)

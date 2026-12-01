@@ -1068,9 +1068,10 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         // Body-less property accessors only map to auto-properties.
         else if (isProperty)
         {
-            var backingField = GetMemberBackingFieldSymbol((IPropertySymbol)symbol.AssociatedSymbol!);
+            var property = (IPropertySymbol)symbol.AssociatedSymbol!;
+            var backingField = GetMemberBackingFieldSymbol(property);
             var backName = backingField is null
-                ? GetMemberBackingFieldName((IPropertySymbol)symbol.AssociatedSymbol!)
+                ? Format.HashName(property.OriginalDefinition.ToDisplayString(Format.NameFormat))
                 : GetMemberFieldDeclaredName(backingField);
             var backField = CreatePrivateStorageKey(backingField, backName);
             Expression receiver = symbol.IsStatic && GetExplicitStaticConstructor(symbol.ContainingType) is not null
@@ -2481,7 +2482,6 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                 constructors.Enqueue(initializer.TargetMethod);
 
         var examined = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
-        var examinedHelpers = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
         while (constructors.Count > 0)
         {
             var constructor = constructors.Dequeue().OriginalDefinition;
@@ -2508,10 +2508,10 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                 {
                     var dispatched = operation switch
                     {
-                        IInvocationOperation { IsVirtual: true, Instance: IInstanceReferenceOperation
-                            { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } call => new[] { call.TargetMethod },
-                        IPropertyReferenceOperation { Instance: IInstanceReferenceOperation
-                            { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance, Syntax: not BaseExpressionSyntax } } property =>
+                        IInvocationOperation { IsVirtual: true } call when IsConstructionReceiver(call.Instance) =>
+                            new[] { call.TargetMethod },
+                        IPropertyReferenceOperation property when IsConstructionReceiver(property.Instance) &&
+                            property.Instance!.Syntax is not BaseExpressionSyntax =>
                             GetDispatchedAccessors(property),
                         _ => []
                     };
@@ -2524,13 +2524,11 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                         .Select(reference => reference.GetSyntax(cancellationToken))
                         .Select(syntax => GetSemanticModel(syntax).GetOperation(syntax, cancellationToken))
                         .Where(operation => operation is not null)
-                        .SelectMany(operation => EnumeratePotentiallyInvokedOperations(operation!))
+                        .SelectMany(operation => EnumerateConstructionOperations(operation!))
                         .Select(operation => operation switch
                         {
-                            IFieldReferenceOperation { Instance: IInstanceReferenceOperation
-                                { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } field => field.Field,
-                            IPropertyReferenceOperation { Instance: IInstanceReferenceOperation
-                                { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } property => (ISymbol)property.Property,
+                            IFieldReferenceOperation field when IsConstructionReceiver(field.Instance) => field.Field,
+                            IPropertyReferenceOperation property when IsConstructionReceiver(property.Instance) => (ISymbol)property.Property,
                             _ => null
                         })
                         .OfType<ISymbol>()
@@ -2547,18 +2545,22 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         }
 
         IEnumerable<IOperation> EnumerateConstructionOperations(IOperation body)
+            => EnumerateConstructionOperationsCore(body, new HashSet<ISymbol>(SymbolEqualityComparer.Default));
+
+        IEnumerable<IOperation> EnumerateConstructionOperationsCore(IOperation body, HashSet<ISymbol> examinedHelpers)
         {
             foreach (var operation in EnumeratePotentiallyInvokedOperations(body))
             {
                 yield return operation;
 
-                // Private calls on this receiver have a fixed target. Their bodies execute
-                // during construction whenever this call can run.
+                // Roslyn exposes whether this call dispatches virtually. A fixed source
+                // target on the construction receiver can be inspected regardless of visibility.
                 if (operation is not IInvocationOperation
                     {
-                        Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance },
-                        TargetMethod: { MethodKind: MethodKind.Ordinary, DeclaredAccessibility: Accessibility.Private } helper
-                    } || !examinedHelpers.Add(helper.OriginalDefinition))
+                        IsVirtual: false,
+                        TargetMethod: { MethodKind: MethodKind.Ordinary } helper
+                    } call || !IsConstructionReceiver(call.Instance) ||
+                    !examinedHelpers.Add(helper.OriginalDefinition))
                     continue;
 
                 foreach (var reference in helper.OriginalDefinition.DeclaringSyntaxReferences)
@@ -2568,10 +2570,39 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                         GetSemanticModel(syntax).GetOperation(syntax, cancellationToken) is not IMethodBodyOperation helperBody)
                         continue;
 
-                    foreach (var nested in EnumerateConstructionOperations(helperBody))
+                    foreach (var nested in EnumerateConstructionOperationsCore(helperBody, examinedHelpers))
                         yield return nested;
                 }
             }
+        }
+
+        static bool IsConstructionReceiver(IOperation? receiver)
+        {
+            if (receiver is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance })
+                return true;
+            while (receiver is IConversionOperation { Conversion.IsIdentity: true } conversion)
+                receiver = conversion.Operand;
+            if (receiver is not ILocalReferenceOperation local || local.Local.RefKind != RefKind.None)
+                return false;
+
+            IOperation root = local;
+            while (root.Parent is { } parent)
+                root = parent;
+
+            // Only follow a direct alias whose uses are instance receivers. Assignments,
+            // ref arguments and escapes make the alias uncertain for the entire body.
+            return root.Descendants().OfType<IVariableDeclaratorOperation>().Any(declaration =>
+                    SymbolEqualityComparer.Default.Equals(declaration.Symbol, local.Local) &&
+                    declaration.Initializer?.Value is IInstanceReferenceOperation
+                        { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }) &&
+                root.Descendants().OfType<ILocalReferenceOperation>()
+                    .Where(reference => SymbolEqualityComparer.Default.Equals(reference.Local, local.Local))
+                    .All(reference => reference.Parent switch
+                    {
+                        IInvocationOperation invocation => invocation.Instance == reference,
+                        IMemberReferenceOperation member => member.Instance == reference,
+                        _ => false
+                    });
         }
 
         static IEnumerable<IOperation> EnumeratePotentiallyInvokedOperations(IOperation body)
@@ -2651,11 +2682,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                     {
                         if (reference.GetSyntax() is PropertyDeclarationSyntax { Initializer: { } initializer })
                         {
-                            var backingField = property.ContainingType
-                                .GetMembers($"<{property.Name}>k__BackingField")
-                                .OfType<IFieldSymbol>()
-                                .FirstOrDefault();
-                            if (backingField is not null)
+                            if (GetMemberBackingFieldSymbol(property) is { } backingField)
                                 initializers.Add(new InstanceConstructorInitializer(backingField, initializer));
                         }
                     }
@@ -2752,16 +2779,6 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
     private static string GetMemberConstructorHelperName(IMethodSymbol symbol)
         => Util.GetMemberConstructorHelperName(symbol);
 
-    private string GetMemberBackingFieldName(IPropertySymbol property)
-    {
-        var backingField = GetMemberBackingFieldSymbol(property);
-
-        if (backingField is not null)
-            return GetMemberFieldDeclaredName(backingField);
-
-        return Format.HashName(property.OriginalDefinition.ToDisplayString(Format.NameFormat));
-    }
-
     private static string GetMemberFieldDeclaredName(IFieldSymbol symbol)
     {
         if (symbol.AssociatedSymbol is IPropertySymbol && symbol.IsImplicitlyDeclared)
@@ -2770,7 +2787,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         return Util.GetRuntimeClassFieldName(symbol);
     }
 
-    private IFieldSymbol? GetMemberBackingFieldSymbol(IPropertySymbol property)
+    private static IFieldSymbol? GetMemberBackingFieldSymbol(IPropertySymbol property)
         => property.ContainingType
             .GetMembers($"<{property.Name}>k__BackingField")
             .OfType<IFieldSymbol>()

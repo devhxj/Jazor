@@ -471,7 +471,7 @@ public partial class SemanticWalker
 			// 如果数量相等，说明字符串以表达式结尾，需要补一个空的尾部 quasi。
 			quasis.Add(new TemplateElement(TemplateValue.From("", ""), tail: true));
 		}
-		else if (quasis.Count > 0)
+		else
 		{
 			// 否则，字符串以文本结尾，将最后一个 quasi 标记为 tail。
 			var lastQuasi = quasis[quasis.Count - 1];

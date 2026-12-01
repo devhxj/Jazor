@@ -155,35 +155,105 @@ internal sealed class GenericRuntimeWitness(Compilation compilation, INamedTypeS
             SymbolEqualityComparer.Default.Equals(conversion.Operand.Type, parameter) &&
             conversion.GetConversion().IsBoxing;
 
-    private static IAnonymousFunctionOperation? GetReturnedLambda(IOperation operation)
+    private static bool ReturnedDelegateBoxesParameter(IOperation? value, IBlockOperation? block, int index, ITypeParameterSymbol parameter, IOperation functionBody)
     {
-        if (operation is not IReturnOperation returned)
-            return null;
-
-        if (returned.ReturnedValue is IDelegateCreationOperation { Target: IAnonymousFunctionOperation direct })
-            return direct;
-
-        if (returned.ReturnedValue is not ILocalReferenceOperation local ||
-            returned.Parent is not IBlockOperation block)
-            return null;
-
-        var returnIndex = block.Operations.IndexOf(returned);
-        // An adjacent single declaration reaches this return without a possible write
-        // or alias between initialization and use. Other local flows remain erased.
-        if (returnIndex <= 0 ||
-            block.Operations[returnIndex - 1] is not IVariableDeclarationGroupOperation
+        while (true)
+        {
+            switch (value)
             {
-                Declarations.Length: 1
-            } group || group.Declarations[0].Declarators.Length != 1)
-            return null;
+                case IDelegateCreationOperation { Target: IAnonymousFunctionOperation lambda }:
+                    return OperationTree.EnumerateInFunction(lambda.Body).Any(item => BoxesParameter(item, parameter));
+                case IConversionOperation { IsImplicit: true, Operand: IConditionalOperation conditional }:
+                    value = conditional;
+                    break;
+                case IConditionalOperation conditional:
+                    if (conditional.Condition.ConstantValue is { HasValue: true, Value: bool condition })
+                        return ReturnedDelegateBoxesParameter(condition ? conditional.WhenTrue : conditional.WhenFalse, null, 0, parameter, functionBody);
+                    return ReturnedDelegateBoxesParameter(conditional.WhenTrue, null, 0, parameter, functionBody) ||
+                        ReturnedDelegateBoxesParameter(conditional.WhenFalse, null, 0, parameter, functionBody);
+                case ILocalReferenceOperation { Local.RefKind: RefKind.None, Type.TypeKind: TypeKind.Delegate } local:
+                    value = block is not null && index > 0 ? FindDelegateValue(block, ref index, local.Local) : null;
+                    if (value is null)
+                        return MayReturnBoxingDelegate(local.Local, parameter, functionBody);
+                    break;
+                default:
+                    return false;
+            }
+        }
+    }
 
-        var declaration = group.Declarations[0].Declarators[0];
-        if (!SymbolEqualityComparer.Default.Equals(local.Local, declaration.Symbol))
-            return null;
+    private static bool MayReturnBoxingDelegate(ILocalSymbol local, ITypeParameterSymbol parameter, IOperation functionBody)
+    {
+        // A join can supply several bindings. Follow only locals relevant to the
+        // returned delegate, without approximating unrelated nested function bodies.
+        var bindings = OperationTree.EnumerateInFunction(functionBody).Select<IOperation, (ILocalSymbol? Local, IOperation? Value)>(static operation => operation switch
+        {
+            IVariableDeclaratorOperation { Initializer.Value: { } value } declaration => (declaration.Symbol, (IOperation?)value),
+            ISimpleAssignmentOperation { IsRef: false, Target: ILocalReferenceOperation target } assignment => (target.Local, assignment.Value),
+            _ => (null, null)
+        }).Where(static binding => binding.Local is not null).ToLookup(static binding => binding.Local!, SymbolEqualityComparer.Default);
 
-        return declaration.Initializer?.Value is IDelegateCreationOperation { Target: IAnonymousFunctionOperation lambda }
-            ? lambda
-            : null;
+        var seen = new HashSet<ILocalSymbol>(SymbolEqualityComparer.Default) { local };
+        var pending = new Queue<IOperation>();
+        EnqueueBindings(local);
+        while (pending.Count > 0)
+        {
+            switch (pending.Dequeue())
+            {
+                case IDelegateCreationOperation { Target: IAnonymousFunctionOperation lambda }:
+                    if (OperationTree.EnumerateInFunction(lambda.Body).Any(item => BoxesParameter(item, parameter)))
+                        return true;
+                    break;
+                case ILocalReferenceOperation alias when seen.Add(alias.Local):
+                    EnqueueBindings(alias.Local);
+                    break;
+                case IConversionOperation { IsImplicit: true, Operand: IConditionalOperation conditional }:
+                    pending.Enqueue(conditional);
+                    break;
+                case IConditionalOperation { WhenFalse: { } whenFalse } conditional:
+                    pending.Enqueue(conditional.WhenTrue);
+                    pending.Enqueue(whenFalse);
+                    break;
+            }
+        }
+        return false;
+
+        void EnqueueBindings(ILocalSymbol symbol)
+        {
+            foreach (var (_, value) in bindings[symbol])
+                pending.Enqueue(value!);
+        }
+    }
+
+    private static IOperation? FindDelegateValue(IBlockOperation block, ref int index, ILocalSymbol local)
+    {
+        // A plain local assignment establishes the delegate used by a later return.
+        // Unrelated constant declarations have no side effects. Stop at other
+        // statements: their evaluation may write the local or merge control flow.
+        while (--index >= 0)
+        {
+            var statement = block.Operations[index];
+            if (statement is IExpressionStatementOperation
+                {
+                    Operation: ISimpleAssignmentOperation { IsRef: false, Target: ILocalReferenceOperation target } assignment
+                } && SymbolEqualityComparer.Default.Equals(target.Local, local))
+                return assignment.Value;
+
+            if (statement is not IVariableDeclarationGroupOperation { Declarations.Length: 1 } group ||
+                group.Declarations[0].Declarators.Length != 1)
+                return null;
+
+            var declaration = group.Declarations[0].Declarators[0];
+            if (declaration.Symbol.RefKind != RefKind.None)
+                return null;
+            var initializer = declaration.Initializer?.Value;
+            if (SymbolEqualityComparer.Default.Equals(local, declaration.Symbol))
+                return initializer;
+            if (initializer is not { ConstantValue.HasValue: true })
+                return null;
+        }
+
+        return null;
     }
 
     private Usage GetUsage(IMethodSymbol method)
@@ -212,10 +282,11 @@ internal sealed class GenericRuntimeWitness(Compilation compilation, INamedTypeS
                     !parameter.IsReferenceType && SymbolEqualityComparer.Default.Equals(candidate.Type, parameter))
                     usesDefault = true;
 
-                // A directly returned delegate exposes its body at the closed call site.
+                // A returned delegate exposes its body at the closed call site.
                 // Other nested functions may be unused and remain outside this scan.
                 if (BoxesParameter(candidate, parameter) ||
-                    GetReturnedLambda(candidate) is { } lambda && OperationTree.EnumerateInFunction(lambda.Body).Any(item => BoxesParameter(item, parameter)))
+                    candidate is IReturnOperation returned && ReturnedDelegateBoxesParameter(returned.ReturnedValue,
+                        returned.Parent as IBlockOperation, (returned.Parent as IBlockOperation)?.Operations.IndexOf(returned) ?? 0, parameter, operation))
                     boxesTypeParameter = true;
 
                 if (candidate is IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, OperatorMethod: { } contract } binary &&
