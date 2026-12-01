@@ -38,6 +38,58 @@ public sealed class OrdinaryLibraryImportTests
     }
 
     [TestMethod]
+    public async Task Import_ConditionalAnd_RecoversTruthOperatorAndSkipsRightOperand()
+    {
+        using var fixture = new Fixture("""
+            namespace Ordinary;
+            public sealed class Flag
+            {
+                public int Value;
+                public static bool operator true(Flag flag) => flag.Value > 0;
+                public static bool operator false(Flag flag) => flag.Value <= 0;
+                public static Flag operator &(Flag left, Flag right)
+                    => new Flag { Value = left.Value + right.Value };
+            }
+            """);
+        await fixture.Compile("""
+            public static int Run()
+            {
+                int calls = 0;
+                Ordinary.Flag Right()
+                {
+                    calls++;
+                    return new Ordinary.Flag { Value = 3 };
+                }
+                var skipped = new Ordinary.Flag { Value = 0 } && Right();
+                var combined = new Ordinary.Flag { Value = 2 } && Right();
+                return calls * 100 + skipped.Value * 10 + combined.Value;
+            }
+            """);
+        await fixture.AssertRun(105);
+    }
+
+    [TestMethod]
+    public async Task Import_DiscardOnlyListPattern_PrunesUnusedIndexer()
+    {
+        using var fixture = new Fixture("""
+            namespace Ordinary;
+            public sealed class Model
+            {
+                public int Length => 3;
+                public int this[int index] => System.Environment.TickCount;
+            }
+            """, useReferenceAssembly: true);
+        await fixture.Compile("""
+            public static int Run()
+            {
+                var model = new Ordinary.Model();
+                return model is [_, _, _] && model is not [_, _] ? 1 : 0;
+            }
+            """);
+        await fixture.AssertRun(1);
+    }
+
+    [TestMethod]
     public void Import_NameofMetadata_DoesNotRecoverExternalComponentBaseProperties()
     {
         using var fixture = new Fixture("""
@@ -616,6 +668,22 @@ public sealed class OrdinaryLibraryImportTests
     }
 
     [TestMethod]
+    public async Task Import_RecordStaticProperty_ReportsMissingRuntimeMember()
+    {
+        using var fixture = new Fixture("""
+            namespace Ordinary;
+            public sealed record Model(int Value)
+            {
+                public static int DefaultValue => 7;
+            }
+            """);
+        var error = await Assert.ThrowsAsync<OperationTransformationException>(() =>
+            fixture.Compile("public static int Run() => Ordinary.Model.DefaultValue;"));
+        StringAssert.Contains(error.Message, "Ordinary.Model.DefaultValue");
+        StringAssert.Contains(error.Message, "has no runtime implementation on the structural record");
+    }
+
+    [TestMethod]
     public async Task Import_RecordRuntime_UsesExistingStructuralBoundaryInsteadOfRecoveringRuntimeMembers()
     {
         using var fixture = new Fixture("namespace Ordinary; public record Value(int Number) { public int Read() => Number; }");
@@ -964,6 +1032,35 @@ public sealed class OrdinaryLibraryImportTests
         var output = await fixture.Compile("public static int Run() => Ordinary.Algorithms.Sum(new[] { 1, 3 });");
         Assert.DoesNotContain("File.Exists", output, StringComparison.Ordinal);
         await fixture.AssertRun(8);
+    }
+
+    [TestMethod]
+    public void Generator_RecoveredUsageFailure_ReportsConsumerCompilationDiagnostic()
+    {
+        using var fixture = new Fixture("""
+            namespace Ordinary;
+            public static class Backend { public static bool Read() => System.IO.File.Exists("server"); }
+            """);
+        var input = fixture.Consumer("public static bool Run() => Ordinary.Backend.Read();");
+        var syntax = CSharpSyntaxTree.ParseText("""
+            using ECMAScript;
+            [ECMAScriptModule("app.mjs")]
+            public static class App
+            {
+                public static bool Run() => Ordinary.Backend.Read();
+            }
+            """, TestMetadataReferences.PreviewParseOptions, "App.cs");
+        input = input.ReplaceSyntaxTree(input.SyntaxTrees.Single(), syntax)
+            .AddReferences(MetadataReference.CreateFromFile(typeof(ECMAScript.ECMAScriptModuleAttribute).Assembly.Location));
+        var driver = CSharpGeneratorDriver.Create([new ESGenerator().AsSourceGenerator()],
+            additionalTexts: [new ImportManifest("asset|Ordinary|" + fixture.LibraryPath)],
+            parseOptions: TestMetadataReferences.PreviewParseOptions).RunGenerators(input);
+
+        var diagnostic = driver.GetRunResult().Diagnostics.Single();
+        Assert.AreEqual("JAZORG001", diagnostic.Id);
+        StringAssert.Contains(diagnostic.GetMessage(), "System.IO.File");
+        Assert.AreEqual(Location.None, diagnostic.Location);
+        Assert.IsEmpty(driver.GetRunResult().GeneratedTrees);
     }
 
     [TestMethod]
