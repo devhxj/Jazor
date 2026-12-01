@@ -74,7 +74,6 @@ internal sealed partial class Projection(JoltDocument document, string name, str
         _bindingChecks.Clear();
         _insideBoundSelect = false;
         _referenceChecks.Clear();
-        ReferenceTargets.Clear();
         _referenceLoopDepth = 0;
         _exposedDeclarations.Clear();
         _invalidExposedDeclarations.Clear();

@@ -10,7 +10,7 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace Jolt.Compiler;
 
-internal sealed partial class VueLowering(Projection projection, ComponentContract contract) : SemanticWalkerHost
+internal sealed partial class VueLowering(Projection projection, ComponentContract contract, IReadOnlyDictionary<int, string> referenceTargets) : SemanticWalkerHost
 {
     internal string VueSourceRootRelative { get; init; } = ".";
     private readonly Dictionary<ComponentContract, string> _aliases = projection.Dependencies

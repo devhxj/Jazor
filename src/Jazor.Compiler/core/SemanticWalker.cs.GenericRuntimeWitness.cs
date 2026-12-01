@@ -17,7 +17,7 @@ public partial class SemanticWalker
         // same-T calls between eligible private helpers without adding call arguments.
         if (RuntimeWitnesses is { } witnesses && method.Arity == 1 &&
             IsLoweredReadonlyStruct(method.TypeArguments[0]) && witnesses.BoxesTypeParameter(method))
-            HandleTransformationFailure<Node>(operation, "Boxing a readonly source struct requires an independent CLR object identity.");
+            HandleTransformationFailure<Node>(operation, SourceStructBoxingMessage);
     }
 
     private void AppendRuntimeWitnesses(IInvocationOperation operation, SenseArgument argument, List<Expression> arguments)

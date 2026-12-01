@@ -32,6 +32,14 @@ internal sealed partial class LanguageFeatures(
 
     public async Task<object?> GetAsync(string method, int offset, CancellationToken cancellationToken, int? version = null)
     {
+        var result = await GetPositionFeatureAsync(method, offset, cancellationToken, version);
+        if (method != "textDocument/hover" || LoweringGuidanceAt(offset) is not { } guidance)
+            return result;
+        return Hover(result is HoverResult hover ? $"{hover.Contents.Value}\n\n{guidance}" : guidance);
+    }
+
+    private async Task<object?> GetPositionFeatureAsync(string method, int offset, CancellationToken cancellationToken, int? version)
+    {
         var authoring = method == "textDocument/completion" ? AuthoringCompletions(offset) : null;
         if (authoring is { IncludeCSharp: false })
             return authoring.Value.Items;
@@ -121,6 +129,25 @@ internal sealed partial class LanguageFeatures(
                 ? MarkupHover(component.LocalPath ?? $"{component.ExportName} from {component.ModuleSpecifier}@{component.Version}", component.Definition)
                 : FromNpm(component.Definition);
         return local is not null && method == "textDocument/hover" ? Hover(element.Name) : null;
+    }
+
+    private string? LoweringGuidanceAt(int offset)
+    {
+        var position = _text.Lines.GetLinePosition(offset);
+        var authorPath = Path.GetFullPath(projection.Document.Path, projectDirectory);
+        var messages = analysis.Diagnostics.Where(diagnostic => diagnostic.Id == "JOLT2001")
+            .Where(diagnostic =>
+            {
+                var location = diagnostic.Location.GetMappedLineSpan();
+                // Unmapped lowering failures can have an empty fallback span at the start of the file.
+                return location.IsValid && position.CompareTo(location.StartLinePosition) >= 0 &&
+                    position.CompareTo(location.EndLinePosition) < 0 &&
+                    Server.PathEquals(Path.GetFullPath(location.Path, projectDirectory), authorPath);
+            })
+            .Select(diagnostic => $"{diagnostic.Id}: {diagnostic.GetMessage()}")
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        return messages.Length == 0 ? null : string.Join("\n\n", messages);
     }
 
     private static object MarkupHover(string label, NpmDefinition? definition) =>
@@ -984,7 +1011,10 @@ internal sealed partial class LanguageFeatures(
     }
 
     private object Range(TextSpan span) => Server.Range(_text.Lines.GetLinePositionSpan(span));
-    private static object Hover(string text) => new { contents = new { kind = "plaintext", value = text } };
+    private static HoverResult Hover(string text) => new(new("plaintext", text));
+
+    private sealed record HoverResult(HoverContents Contents);
+    private sealed record HoverContents(string Kind, string Value);
 
     private object? FromNpm(NpmDefinition? definition)
     {

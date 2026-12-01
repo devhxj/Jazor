@@ -8,6 +8,9 @@ namespace Jazor.Compiler;
 
 public partial class SemanticWalker
 {
+    private const string SourceStructBoxingMessage =
+        "Boxing a readonly source struct requires an independent CLR object identity. Keep the value strongly typed, or create a new class instance for each distinct identity.";
+
     private bool IsLoweredReadonlyStruct(ITypeSymbol type)
         => type is INamedTypeSymbol namedType && ReadonlySourceStruct.CanLower(namedType) &&
             TryGetCurrentModuleDeclaredName(namedType, out _);
@@ -105,7 +108,7 @@ public partial class SemanticWalker
         };
         if (constrainedOperator is not null && !(operation is IBinaryOperation binaryOperation && RuntimeWitnesses?.TryGetOperatorWitness(binaryOperation, out _) == true))
             HandleTransformationFailure<Node>(operation,
-                $"Constrained operator '{constrainedOperator.ToDisplayString()}' requires a concrete generic runtime implementation. Erased type parameters cannot select an operator body.");
+                $"Constrained operator '{constrainedOperator.ToDisplayString()}' requires a concrete generic runtime implementation. Pass the operation as a delegate or provide a concrete overload.");
 
         var member = operation switch
         {
@@ -138,7 +141,7 @@ public partial class SemanticWalker
             HandleTransformationFailure<Node>(operation, "Readonly source struct values require a carrier in the current generated module.");
 
         if (boxedType is not null && IsLoweredReadonlyStruct(boxedType))
-            HandleTransformationFailure<Node>(operation, "Boxing a readonly source struct requires an independent CLR object identity.");
+            HandleTransformationFailure<Node>(operation, SourceStructBoxingMessage);
 
         if (operation is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance, Type: INamedTypeSymbol instanceType } &&
             IsLoweredReadonlyStruct(instanceType) && ReadonlySourceStruct.HasMutableFields(instanceType) &&

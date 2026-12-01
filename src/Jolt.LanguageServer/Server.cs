@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Jazor.Npm;
 using Jolt.Compiler;
 using Jolt.Project;
@@ -18,6 +19,7 @@ public sealed partial class Server(Stream input, Stream output)
     private bool _refreshSemanticTokens;
     private bool _fileRename;
     private bool _changeAnnotations;
+    private bool _diagnosticRelatedInformation;
     private bool _shutdown;
 
     public static async Task RunStdioAsync(CancellationToken cancellationToken)
@@ -136,6 +138,11 @@ public sealed partial class Server(Stream input, Stream output)
             _refreshSemanticTokens = args.TryGetProperty("capabilities", out var client) &&
                 client.TryGetProperty("workspace", out var workspace) && workspace.TryGetProperty("semanticTokens", out var tokens) &&
                 tokens.TryGetProperty("refreshSupport", out var refresh) && refresh.ValueKind == JsonValueKind.True;
+            _diagnosticRelatedInformation = client.ValueKind == JsonValueKind.Object &&
+                client.TryGetProperty("textDocument", out var textDocument) &&
+                textDocument.TryGetProperty("publishDiagnostics", out var publishDiagnostics) &&
+                publishDiagnostics.TryGetProperty("relatedInformation", out var relatedInformation) &&
+                relatedInformation.ValueKind == JsonValueKind.True;
             if (client.ValueKind == JsonValueKind.Object && client.TryGetProperty("workspace", out var clientWorkspace) &&
                 clientWorkspace.TryGetProperty("workspaceEdit", out var edit))
             {
@@ -520,35 +527,58 @@ public sealed partial class Server(Stream input, Stream output)
     private async Task PublishProject(ProjectSnapshot snapshot, IEnumerable<KeyValuePair<string, Buffer>> documents, ProjectState project,
         VersionedProject versioned, CancellationToken cancellationToken)
     {
-        var diagnostics = snapshot.Workspace.Diagnostics.Concat(snapshot.Analysis.Diagnostics);
+        var diagnostics = snapshot.Workspace.Diagnostics.Concat(snapshot.Analysis.Diagnostics)
+            .Select(diagnostic => (Diagnostic: diagnostic, Primary: diagnostic.Location.GetMappedLineSpan())).ToArray();
         foreach (var entry in documents)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (!IsCurrent(project, versioned) || !_buffers.TryGetValue(entry.Key, out var buffer) || buffer != entry.Value)
                 continue;
-            var sourceDiagnostics = diagnostics.Select(d => (Diagnostic: d, Span: d.Location.GetMappedLineSpan()))
-                    .Where(pair => pair.Span.IsValid && PathEquals(Path.GetFullPath(pair.Span.Path, snapshot.Directory), entry.Key))
-                    .Where(pair => snapshot.Npm is null || !snapshot.NpmImports.Contains(pair.Span.Path) || pair.Diagnostic.Id != "JOLT1001");
-            var result = sourceDiagnostics.Select(pair => (object)new
-                    {
-                        range = Range(pair.Span.Span),
-                        severity = pair.Diagnostic.Severity switch
-                        {
-                            DiagnosticSeverity.Error => 1,
-                            DiagnosticSeverity.Warning => 2,
-                            DiagnosticSeverity.Info => 3,
-                            _ => 4,
-                        },
-                        code = pair.Diagnostic.Id,
-                        source = "Jolt",
-                        message = pair.Diagnostic.GetMessage(),
-                    }).ToList();
+            var result = new List<object>();
+            var published = new HashSet<(string, string, LinePositionSpan, string)>();
+            foreach (var (diagnostic, primary) in diagnostics)
+            {
+                if (!primary.IsValid)
+                    continue;
+                var primaryPath = Path.GetFullPath(primary.Path, snapshot.Directory);
+                if (PathEquals(primaryPath, entry.Key))
+                {
+                    if ((snapshot.Npm is null || !snapshot.NpmImports.Contains(primary.Path) || diagnostic.Id != "JOLT1001") &&
+                        published.Add((diagnostic.Id, primaryPath, primary.Span, diagnostic.GetMessage())))
+                        result.Add(PublishedDiagnostic(diagnostic, primary, diagnostic.GetMessage()));
+                    continue;
+                }
+                // The compiler attaches the consuming component when a source dependency fails.
+                if (diagnostic.AdditionalLocations is not [var ownerLocation])
+                    continue;
+                var owner = ownerLocation.GetMappedLineSpan();
+                if (!owner.IsValid || !PathEquals(Path.GetFullPath(owner.Path, snapshot.Directory), entry.Key))
+                    continue;
+                string relativePath = Path.GetRelativePath(snapshot.Directory, primaryPath);
+                string message = $"{diagnostic.GetMessage()} ({relativePath}:{primary.StartLinePosition.Line + 1})";
+                var related = _diagnosticRelatedInformation
+                    ? new[] { new { location = new { uri = new Uri(primaryPath).AbsoluteUri, range = Range(primary.Span) }, message = diagnostic.GetMessage() } }
+                    : null;
+                result.Add(PublishedDiagnostic(diagnostic, owner, message, related));
+            }
             if (snapshot.Npm is not null && snapshot.NpmImports.Contains(Path.GetRelativePath(snapshot.Directory, entry.Key).Replace('\\', '/')))
                 result.Add(new { range = Range(new LinePositionSpan(default, default)), severity = 3,
                     code = "JOLT1018", source = "Jolt", message = "Loading npm declarations." });
             await PublishAsync(new Uri(entry.Key).AbsoluteUri, buffer.Version, result.ToArray(), cancellationToken);
         }
     }
+
+    private static LspDiagnostic PublishedDiagnostic(Diagnostic diagnostic, FileLinePositionSpan span, string message, object? related = null) =>
+        new(Range(span.Span), diagnostic.Severity switch
+        {
+            DiagnosticSeverity.Error => 1,
+            DiagnosticSeverity.Warning => 2,
+            DiagnosticSeverity.Info => 3,
+            _ => 4,
+        }, diagnostic.Id, "Jolt", message, related);
+
+    private sealed record LspDiagnostic(object Range, int Severity, string Code, string Source, string Message,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] object? RelatedInformation);
 
     private Task PublishAsync(string uri, int? version, object[] diagnostics, CancellationToken cancellationToken) =>
         _transport.WriteAsync(new { jsonrpc = "2.0", method = "textDocument/publishDiagnostics", @params = new { uri, version, diagnostics } }, cancellationToken);

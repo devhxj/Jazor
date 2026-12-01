@@ -145,6 +145,9 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
     /// </summary>
     public IReadOnlyDictionary<ISymbol, string> DeclaredNames => ModuleDeclaredNames;
 
+    // An editor must recheck consumers when a body embedded from another source tree changes.
+    internal ImmutableArray<INamedTypeSymbol> SourceDependencies => _moduleNamePlan.SourceTypes;
+
     private IReadOnlyDictionary<ISymbol, string> BuildEffectiveDeclaredNames()
     {
         if (_declaredNameOverrides is null)
@@ -1794,7 +1797,8 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                     }
                     break;
                 default:
-                    throw new NotSupportedException($"Jazor member class does not support {member.Kind}:{member.Name}.");
+                    throw new SymbolTransformationException(member.Kind,
+                        $"Jazor member class does not support {member.Kind}:{member.Name}.", member.Locations.FirstOrDefault() ?? Location.None);
             }
         }
 
@@ -2536,7 +2540,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                     if (location is null)
                         continue;
                     throw new SyntaxNodeTransformationException(location.Kind(),
-                        $"'{type.Name}' requires pre-base instance initialization because '{constructor.ContainingType.Name}' calls an overridden member during construction.",
+                        $"'{type.Name}' requires pre-base instance initialization because '{constructor.ContainingType.Name}' calls an overridden member during construction. Move the call to the overridden member after construction.",
                         location.GetLocation());
                 }
             }

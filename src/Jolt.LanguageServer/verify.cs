@@ -44,11 +44,15 @@ try
     {
         rootUri = ClientUri(project.FullName),
         initializationOptions = new { visualStudioClassifications = true },
-        capabilities = new { workspace = new
+        capabilities = new
         {
-            workspaceEdit = new { documentChanges = true, resourceOperations = new[] { "rename" }, changeAnnotationSupport = new { } },
-            semanticTokens = new { refreshSupport = true },
-        } },
+            textDocument = new { publishDiagnostics = new { relatedInformation = true } },
+            workspace = new
+            {
+                workspaceEdit = new { documentChanges = true, resourceOperations = new[] { "rename" }, changeAnnotationSupport = new { } },
+                semanticTokens = new { refreshSupport = true },
+            },
+        },
     }, 1);
     var capabilities = (await Response(1)).GetProperty("capabilities");
     var initializeMs = startup.Elapsed.TotalMilliseconds;
@@ -161,6 +165,8 @@ try
             throw new InvalidOperationException("Expected CS0103 after incrementally replacing Count.");
         break;
     }
+    await VerifyLoweringGuidanceAsync();
+    await VerifySharedLoweringDiagnosticAsync();
     await VerifyEditorAsync(capabilities.GetProperty("semanticTokensProvider").GetProperty("legend").GetProperty("tokenTypes"));
     await VerifyAutoImportAsync();
     await VerifyRefactoringAsync();
@@ -1439,6 +1445,185 @@ async Task VerifyEditingAsync()
         for (int line = 0; line < point.GetProperty("line").GetInt32(); line++)
             start = current.IndexOf('\n', start) + 1;
         return start + point.GetProperty("character").GetInt32();
+    }
+}
+
+async Task VerifyLoweringGuidanceAsync()
+{
+    var file = Path.Combine(project.FullName, "LoweringGuidance.jazor");
+    var canonicalDocumentUri = new Uri(file).AbsoluteUri;
+    var document = new { uri = ClientUri(file) };
+    const string awaitExpression = "await CreateAwaitable()";
+    const string methodLine = "        return " + awaitExpression + ";";
+    var text = $$"""
+        @code {
+            private async System.Threading.Tasks.Task<int> Read()
+            {
+        {{methodLine}}
+            }
+
+            /// <summary>Provides a value to await.</summary>
+            private Awaitable CreateAwaitable() => new Awaitable();
+
+            public class Awaitable
+            {
+                public Awaiter GetAwaiter() => new Awaiter();
+            }
+
+            public class Awaiter : System.Runtime.CompilerServices.INotifyCompletion
+            {
+                public bool IsCompleted => true;
+                public int GetResult() => 7;
+                public void OnCompleted(System.Action continuation) { }
+            }
+        }
+        """;
+    const int line = 3;
+    var start = methodLine.IndexOf(awaitExpression, StringComparison.Ordinal);
+    var end = start + awaitExpression.Length;
+    await Send("textDocument/didOpen", new { textDocument = new { document.uri, languageId = "jazor", version = 1, text } });
+    var diagnostics = await DiagnosticsAsync(1);
+    var diagnostic = diagnostics.FirstOrDefault(item => item.GetProperty("code").GetString() == "JOLT2001");
+    if (diagnostic.ValueKind == JsonValueKind.Undefined)
+        throw new InvalidOperationException($"Missing JOLT2001 for custom await: {JsonSerializer.Serialize(diagnostics)}");
+    var message = diagnostic.GetProperty("message").GetString()!;
+    var range = diagnostic.GetProperty("range");
+    var rangeStart = range.GetProperty("start");
+    var rangeEnd = range.GetProperty("end");
+    if (!message.Contains("Custom C# awaiters", StringComparison.Ordinal) || !message.Contains("Task<T>", StringComparison.Ordinal) ||
+        rangeStart.GetProperty("line").GetInt32() != line || rangeStart.GetProperty("character").GetInt32() != start ||
+        rangeEnd.GetProperty("line").GetInt32() != line || rangeEnd.GetProperty("character").GetInt32() != end)
+        throw new InvalidOperationException($"Incorrect mapped diagnostic for custom await: {diagnostic}");
+
+    var guidance = $"JOLT2001: {message}";
+    if (await HoverAsync(3001, start) != guidance)
+        throw new InvalidOperationException("Hover on the unsupported await keyword must show the compiler message.");
+    var symbolHover = await HoverAsync(3002, start + "await ".Length);
+    if (symbolHover?.Contains("CreateAwaitable()", StringComparison.Ordinal) != true ||
+        !symbolHover.Contains("Provides a value to await.", StringComparison.Ordinal) ||
+        !symbolHover.Contains(guidance, StringComparison.Ordinal))
+        throw new InvalidOperationException($"Hover lost the awaited method signature, documentation or compiler guidance: {symbolHover}");
+    if ((await HoverAsync(3003, end))?.Contains("JOLT2001", StringComparison.Ordinal) == true)
+        throw new InvalidOperationException("Hover at the exclusive end of the diagnostic should omit lowering guidance.");
+
+    var otherDocument = new { uri = ClientUri(Path.Combine(project.FullName, "SupportedAwait.jazor")) };
+    var corrected = text.Replace(awaitExpression, "await System.Threading.Tasks.Task.FromResult(7)", StringComparison.Ordinal);
+    await Send("textDocument/didOpen", new { textDocument = new { otherDocument.uri, languageId = "jazor", version = 1, text = corrected } });
+    if ((await HoverAsync(3004, start, otherDocument.uri))?.Contains("JOLT2001", StringComparison.Ordinal) == true)
+        throw new InvalidOperationException("Hover on a supported await keyword in another file should omit lowering guidance.");
+    await Send("textDocument/didClose", new { textDocument = otherDocument });
+
+    await Send("textDocument/didChange", new { textDocument = new { document.uri, version = 2 }, contentChanges = new[] { new { text = corrected } } });
+    if ((await DiagnosticsAsync(2)).Any(item => item.GetProperty("code").GetString() == "JOLT2001") ||
+        (await HoverAsync(3005, start))?.Contains("JOLT2001", StringComparison.Ordinal) == true)
+        throw new InvalidOperationException("Replacing the custom awaiter with a Task should clear the lowering diagnostic and hover guidance.");
+    await Send("textDocument/didClose", new { textDocument = document });
+    Console.WriteLine("Verified source-linked JOLT2001 diagnostics and hover guidance for unsupported await, including after correction.");
+
+    async Task<JsonElement[]> DiagnosticsAsync(int version)
+    {
+        while (true)
+        {
+            var notification = await Read();
+            if (!notification.TryGetProperty("method", out var name) || name.GetString() != "textDocument/publishDiagnostics")
+                continue;
+            var publication = notification.GetProperty("params");
+            if (publication.GetProperty("uri").GetString() == canonicalDocumentUri &&
+                publication.GetProperty("version") is { ValueKind: JsonValueKind.Number } actual && actual.GetInt32() == version)
+                return publication.GetProperty("diagnostics").EnumerateArray().ToArray();
+        }
+    }
+
+    async Task<string?> HoverAsync(int id, int character, string? documentUri = null)
+    {
+        await Send("textDocument/hover", new { textDocument = new { uri = documentUri ?? document.uri }, position = new { line, character } }, id);
+        var response = await Response(id);
+        return response.ValueKind == JsonValueKind.Null ? null : response.GetProperty("contents").GetProperty("value").GetString();
+    }
+}
+
+async Task VerifySharedLoweringDiagnosticAsync()
+{
+    var fixture = project.CreateSubdirectory("SharedLowering");
+    await File.WriteAllTextAsync(Path.Combine(fixture.FullName, "package.json"),
+        """{"name":"shared-lowering","jolt":{"csharpSources":["Models/*.cs"]}}""", token);
+    var helperPath = Path.Combine(fixture.CreateSubdirectory("Models").FullName, "State.cs");
+    const string unsupported = "new Entry(1)";
+    const string expressionLine = "    public int Read() => " + unsupported + ".Number;";
+    await File.WriteAllTextAsync(helperPath, $$"""
+        namespace App;
+        public sealed class State
+        {
+        {{expressionLine}}
+            private sealed record Entry
+            {
+                public Entry(int input) { Number = input; }
+                public int Number { get; init; }
+            }
+        }
+        """, token);
+    var ownerPath = Path.Combine(fixture.FullName, "App.jazor");
+    var otherPath = Path.Combine(fixture.FullName, "Other.jazor");
+    var owner = new { uri = ClientUri(ownerPath) };
+    var other = new { uri = ClientUri(otherPath) };
+    await Send("textDocument/didOpen", new { textDocument = new { other.uri, languageId = "jazor", version = 1, text = "<p>Other</p>" } });
+    await Send("textDocument/didOpen", new { textDocument = new { owner.uri, languageId = "jazor", version = 1, text = "<p>@(new State().Read())</p>" } });
+    // Request an edit on the second document so both publications come from the snapshot with the failing component open.
+    await Send("textDocument/didChange", new { textDocument = new { other.uri, version = 2 }, contentChanges = new[] { new { text = "<p>Unrelated</p>" } } });
+    var ownerUri = new Uri(ownerPath).AbsoluteUri;
+    var otherUri = new Uri(otherPath).AbsoluteUri;
+    var publications = await DiagnosticsAsync((ownerUri, 1), (otherUri, 2));
+    var diagnostic = publications[(ownerUri, 1)].FirstOrDefault(IsLoweringDiagnostic);
+    if (diagnostic.ValueKind == JsonValueKind.Undefined)
+        throw new InvalidOperationException($"Missing shared lowering diagnostic on its owner: {JsonSerializer.Serialize(publications[(ownerUri, 1)])}");
+    if (publications[(otherUri, 2)].Any(IsLoweringDiagnostic))
+        throw new InvalidOperationException("An unrelated component received the shared lowering diagnostic.");
+    var message = diagnostic.GetProperty("message").GetString()!;
+    if (!message.Contains("Use positional data initialization", StringComparison.Ordinal) ||
+        !message.Contains(Path.Combine("Models", "State.cs") + ":4", StringComparison.Ordinal))
+        throw new InvalidOperationException($"Shared lowering diagnostic lost its actionable message or source location: {diagnostic}");
+    CheckRange(diagnostic.GetProperty("range"), 0, 0, 0);
+    var related = diagnostic.GetProperty("relatedInformation").EnumerateArray().Single().GetProperty("location");
+    if (related.GetProperty("uri").GetString() != new Uri(helperPath).AbsoluteUri)
+        throw new InvalidOperationException($"Incorrect shared lowering diagnostic URI: {related}");
+    var start = expressionLine.IndexOf(unsupported, StringComparison.Ordinal);
+    CheckRange(related.GetProperty("range"), 3, start, start + unsupported.Length);
+
+    await Send("textDocument/didChange", new { textDocument = new { owner.uri, version = 2 }, contentChanges = new[] { new { text = "<p>Corrected</p>" } } });
+    publications = await DiagnosticsAsync((ownerUri, 2));
+    if (publications[(ownerUri, 2)].Any(IsLoweringDiagnostic))
+        throw new InvalidOperationException("Removing the shared source use should clear the owner's lowering diagnostic.");
+    await Send("textDocument/didClose", new { textDocument = owner });
+    await Send("textDocument/didClose", new { textDocument = other });
+    Console.WriteLine("Verified shared C# lowering diagnostics, related locations, owner attribution, and clearing after correction.");
+
+    async Task<Dictionary<(string, int), JsonElement[]>> DiagnosticsAsync(params (string, int)[] expected)
+    {
+        var received = new Dictionary<(string, int), JsonElement[]>();
+        while (received.Count < expected.Length)
+        {
+            var notification = await Read();
+            if (!notification.TryGetProperty("method", out var name) || name.GetString() != "textDocument/publishDiagnostics")
+                continue;
+            var publication = notification.GetProperty("params");
+            if (publication.GetProperty("version") is not { ValueKind: JsonValueKind.Number } version)
+                continue;
+            var key = (publication.GetProperty("uri").GetString()!, version.GetInt32());
+            if (expected.Contains(key))
+                received[key] = publication.GetProperty("diagnostics").EnumerateArray().ToArray();
+        }
+        return received;
+    }
+
+    static bool IsLoweringDiagnostic(JsonElement item) => item.GetProperty("code").GetString() == "JOLT2001";
+
+    static void CheckRange(JsonElement range, int line, int start, int end)
+    {
+        var first = range.GetProperty("start");
+        var last = range.GetProperty("end");
+        if (first.GetProperty("line").GetInt32() != line || first.GetProperty("character").GetInt32() != start ||
+            last.GetProperty("line").GetInt32() != line || last.GetProperty("character").GetInt32() != end)
+            throw new InvalidOperationException($"Incorrect shared lowering diagnostic range: {range}");
     }
 }
 

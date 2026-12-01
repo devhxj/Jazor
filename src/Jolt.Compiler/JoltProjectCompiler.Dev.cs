@@ -92,10 +92,10 @@ public static partial class JoltProjectCompiler
             var state = next.GetTypeByMetadataName($"{projection.Namespace}.{projection.ModuleName}+{projection.StateMetadataName}")!;
             var contract = ComponentContract.FromLocal(projection, state, next);
             var bound = BindDocument(model, projection, contract);
-            ValidateBoundDocument(bound, options, _values, diagnostics, cancellationToken, prepareLowering: true);
+            bound = ValidateBoundDocument(bound, options, _values, diagnostics, cancellationToken);
             if (diagnostics.Count != 0)
                 return null;
-            var (module, _) = await EmitDocumentAsync(bound, options, _values?.Bind(next), cancellationToken).ConfigureAwait(false);
+            var (module, _) = await LowerDocumentAsync(bound, options, _values?.Bind(next), cancellationToken).ConfigureAwait(false);
             if (module is null)
                 return null;
 

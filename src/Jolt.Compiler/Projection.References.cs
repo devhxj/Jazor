@@ -10,7 +10,6 @@ namespace Jolt.Compiler;
 internal sealed partial class Projection
 {
     private readonly List<(TextSpan Generated, TextSpan Source)> _referenceChecks = [];
-    internal Dictionary<int, string> ReferenceTargets { get; } = [];
     private int _referenceLoopDepth;
     private readonly List<(string Name, TextSpan Signature, TextSpan Identifier)> _exposedDeclarations = [];
     private readonly List<TextSpan> _invalidExposedDeclarations = [];
@@ -115,8 +114,9 @@ internal sealed partial class Projection
         Write(" = __joltRefValue; }), ");
     }
 
-    internal void CheckReferences(SemanticModel model, INamedTypeSymbol state, List<Diagnostic> validationDiagnostics, bool prepareLowering)
+    internal IReadOnlyDictionary<int, string> CheckReferences(SemanticModel model, INamedTypeSymbol state, List<Diagnostic> validationDiagnostics)
     {
+        var targets = new Dictionary<int, string>();
         foreach (var identifier in _invalidExposedDeclarations)
             ReportValidation(validationDiagnostics, "JOLT1028", identifier, "[Expose] requires a public instance method.");
         var exposed = ExposedMethods(state);
@@ -151,9 +151,10 @@ internal sealed partial class Projection
             };
             if (!valid || !SymbolEqualityComparer.Default.Equals(member?.ContainingType, state))
                 ReportValidation(validationDiagnostics, "JOLT1028", source, "@ref requires a writable nullable instance field or property on this component.");
-            else if (prepareLowering)
-                ReferenceTargets.Add(index, member!.Name);
+            else
+                targets.Add(index, member!.Name);
         }
+        return targets;
     }
 
     private static string NativeReferenceType(string name) => name.ToLowerInvariant() switch

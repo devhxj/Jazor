@@ -1272,13 +1272,36 @@ public partial class SemanticWalker
 	/// <returns>Acornima的ESTree的Node</returns>
 	public override Node? VisitAwait(IAwaitOperation operation, SenseArgument argument)
 	{
-		if (operation.Syntax is AwaitExpressionSyntax awaitSyntax &&
-			operation.SemanticModel!.GetAwaitExpressionInfo(awaitSyntax).GetAwaiterMethod is { } awaiter &&
-			awaiter.Locations.Any(location => location.IsInSource) && !Util.HasECMAScriptSupportMarker(awaiter.ContainingType))
-			return HandleTransformationFailure<Node>(operation,
-				"Custom C# awaiters require GetAwaiter/IsCompleted/OnCompleted/GetResult lowering. JavaScript await only supports the declared Promise protocol.");
+		if (operation.Syntax is AwaitExpressionSyntax awaitSyntax)
+		{
+			var model = operation.SemanticModel!;
+			var binding = model.GetAwaitExpressionInfo(awaitSyntax);
+			if (binding.IsDynamic)
+				return HandleTransformationFailure<Node>(operation,
+					"Dynamic await requires the C# runtime binder. Await a Task<T> or an explicitly projected host Promise.");
+			if (binding.GetAwaiterMethod is { } awaiter && !IsPromiseAwaiter(awaiter, model.Compilation))
+				return HandleTransformationFailure<Node>(operation,
+					"Custom C# awaiters require GetAwaiter/IsCompleted/OnCompleted/GetResult lowering. Await a Task<T> or an explicitly projected host Promise.");
+		}
 		var awaitedExpression = Translate<Expression>(operation.Operation, argument);
 		return new AwaitExpression(awaitedExpression);
+	}
+
+	private static bool IsPromiseAwaiter(IMethodSymbol awaiter, Compilation compilation)
+	{
+		var type = awaiter.ContainingType.OriginalDefinition;
+		if (Util.HasECMAScriptSupportMarker(type))
+			return true;
+
+		// Roslyn binds the CLR awaiter, but these BCL APIs already use a Promise at
+		// runtime. A metadata-only user awaiter still needs its own CLR protocol.
+		var name = type.ContainingNamespace.ToDisplayString() + "." + type.MetadataName;
+		return name is "System.Threading.Tasks.Task" or "System.Threading.Tasks.Task`1" or
+			"System.Threading.Tasks.ValueTask" or "System.Threading.Tasks.ValueTask`1" or
+			"System.Runtime.CompilerServices.ConfiguredTaskAwaitable" or "System.Runtime.CompilerServices.ConfiguredTaskAwaitable`1" or
+			"System.Runtime.CompilerServices.ConfiguredValueTaskAwaitable" or "System.Runtime.CompilerServices.ConfiguredValueTaskAwaitable`1" or
+			"System.Runtime.CompilerServices.YieldAwaitable" &&
+			SymbolEqualityComparer.Default.Equals(type, compilation.GetTypeByMetadataName(name));
 	}
 
 	/// <summary>

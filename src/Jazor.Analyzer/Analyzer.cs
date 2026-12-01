@@ -58,7 +58,7 @@ public partial class Analyzer : DiagnosticAnalyzer
 	private const string ConflictingJavaScriptNameDiagnosticId = "JAZOR006";
 	private const string InvalidPropertyPathDiagnosticId = "JAZOR008";
 	private const string Title = "Jazor";
-	private const string MessageFormat = "[{0}] is not support in ECMAScript";
+	private const string MessageFormat = "Jazor does not support ECMAScript emission for '{0}'";
 	private const string AmbiguousRuntimeTypeFilterMessageFormat = "[{0}] cannot be used for {1} because runtime alias '{2}' is shared with incompatible supported types: {3}";
 	private const string InvalidSpreadUsageMessageFormat = "[Spread] is only valid on instance record properties that participate in structural object lowering";
 	private const string ConflictingSpreadPropertyNameMessageFormat = "[Spread] cannot be combined with explicit JavaScript property-name attributes on '{0}'";

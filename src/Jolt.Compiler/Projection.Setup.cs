@@ -5,9 +5,7 @@ namespace Jolt.Compiler;
 
 internal sealed partial class Projection
 {
-    internal IMethodSymbol? SetupMethod { get; private set; }
-
-    internal void CheckSetup(SemanticModel model, INamedTypeSymbol state, List<Diagnostic> validationDiagnostics, bool prepareLowering)
+    internal IMethodSymbol? CheckSetup(SemanticModel model, INamedTypeSymbol state, List<Diagnostic> validationDiagnostics)
     {
         IMethodSymbol? selected = null;
         var setupAttribute = model.Compilation.GetTypeByMetadataName("JoltAuthoring.SetupAttribute");
@@ -36,7 +34,6 @@ internal sealed partial class Projection
             else
                 ReportValidation(validationDiagnostics, "JOLT1038", Map(attribute.Span) ?? default, "A component can declare only one [Setup] method.");
         }
-        if (prepareLowering)
-            SetupMethod = selected;
+        return selected;
     }
 }

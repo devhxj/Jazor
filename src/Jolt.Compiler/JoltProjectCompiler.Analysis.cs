@@ -30,22 +30,31 @@ public static partial class JoltProjectCompiler
         private readonly Dictionary<Projection, SyntaxTree> _authorTrees;
         private readonly List<BoundDocument> _documents;
         private readonly NpmValueProjection? _valueProjection;
+        internal NpmValueLowering? NpmValues { get; }
         private readonly IReadOnlyList<Diagnostic> _baseDiagnostics;
         private readonly bool _canUpdateSource;
-        private readonly Dictionary<string, (List<Diagnostic> Compiler, List<Diagnostic> Validation)> _documentDiagnostics = new(StringComparer.Ordinal);
+        private sealed class DocumentDiagnostics
+        {
+            internal List<Diagnostic> Compiler { get; } = [];
+            internal List<Diagnostic> Validation { get; } = [];
+            internal HashSet<SyntaxTree> Dependencies { get; } = [];
+        }
+
+        private readonly Dictionary<string, DocumentDiagnostics> _documentDiagnostics = new(StringComparer.Ordinal);
         private IReadOnlyList<JoltSource> _sources = [];
         private JoltCompileOptions _options = new();
         private IReadOnlySet<string> _diagnosticPaths = new HashSet<string>();
         private JoltAnalysis _analysis = null!;
 
         internal AnalysisState(CSharpCompilation compilation, Dictionary<Projection, SyntaxTree> authorTrees,
-            List<BoundDocument> documents, NpmValueProjection? valueProjection,
+            List<BoundDocument> documents, NpmValueProjection? valueProjection, NpmValueLowering? npmValues,
             IReadOnlyList<Diagnostic> baseDiagnostics, bool canUpdateSource)
         {
             _compilation = compilation;
             _authorTrees = authorTrees;
             _documents = documents;
             _valueProjection = valueProjection;
+            NpmValues = npmValues;
             _baseDiagnostics = baseDiagnostics;
             _canUpdateSource = canUpdateSource;
         }
@@ -71,7 +80,7 @@ public static partial class JoltProjectCompiler
                 cancellationToken.ThrowIfCancellationRequested();
                 if (_diagnosticPaths.SetEquals(diagnosticPaths))
                     return (_analysis, this);
-                var selected = new AnalysisState(_compilation, _authorTrees, _documents, _valueProjection, _baseDiagnostics, _canUpdateSource);
+                var selected = new AnalysisState(_compilation, _authorTrees, _documents, _valueProjection, NpmValues, _baseDiagnostics, _canUpdateSource);
                 var selectedDiagnostics = selected.CollectDiagnostics(options, diagnosticPaths, cancellationToken, this);
                 // Opening a file changes its diagnostics. All symbols, origins and completion
                 // contracts still belong to the same compilation and can be shared verbatim.
@@ -136,16 +145,16 @@ public static partial class JoltProjectCompiler
             var authorTrees = new Dictionary<Projection, SyntaxTree>(_authorTrees);
             authorTrees.Remove(previous);
             authorTrees.Add(projection, authorTree);
-            var next = new AnalysisState(compilation, authorTrees, documents, _valueProjection, diagnostics.ToArray(), canUpdateSource: true);
-            diagnostics = next.CollectDiagnostics(options, diagnosticPaths, cancellationToken, this, after.Path);
-            var analysis = CreateAnalysis(new(documents, diagnostics, _valueProjection?.Bind(compilation), null), options,
+            var next = new AnalysisState(compilation, authorTrees, documents, _valueProjection, _valueProjection?.Bind(compilation), diagnostics.ToArray(), canUpdateSource: true);
+            diagnostics = next.CollectDiagnostics(options, diagnosticPaths, cancellationToken, this, _documents[index]);
+            var analysis = CreateAnalysis(new(documents, diagnostics, next.NpmValues, null), options,
                 _analysis.LocalComponents, index);
             next.Remember(sources, options, diagnosticPaths, analysis);
             return (analysis, next);
         }
 
         internal List<Diagnostic> CollectDiagnostics(JoltCompileOptions options, IReadOnlySet<string> paths,
-            CancellationToken cancellationToken, AnalysisState? previous = null, string? changedPath = null)
+            CancellationToken cancellationToken, AnalysisState? previous = null, BoundDocument? changed = null)
         {
             // Source and projection diagnostics belong to the binding. Semantic
             // validation depends on the documents selected by the editor.
@@ -153,10 +162,11 @@ public static partial class JoltProjectCompiler
             // Carry closed-document entries forward only while their binding is identical.
             if (previous is not null)
                 foreach (var (path, entry) in previous._documentDiagnostics)
-                    if (changedPath is null || path != changedPath && paths.Contains(path))
+                    if (changed is null || path != changed.Projection.Document.Path && paths.Contains(path) &&
+                        !entry.Dependencies.Contains(changed.Model.SyntaxTree))
                         _documentDiagnostics.Add(path, entry);
 
-            var selected = new List<(List<Diagnostic> Compiler, List<Diagnostic> Validation)>();
+            var selected = new List<DocumentDiagnostics>();
             foreach (var document in _documents.Where(document => paths.Contains(document.Projection.Document.Path)))
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -164,10 +174,21 @@ public static partial class JoltProjectCompiler
                 if (!_documentDiagnostics.TryGetValue(path, out var entry))
                 {
                     var model = document.Model;
-                    entry = ([], []);
+                    entry = new();
                     AddCompilerDiagnostics(model.GetDiagnostics(cancellationToken: cancellationToken), [model],
                         new() { [model.SyntaxTree] = document.Projection }, entry.Compiler, cancellationToken);
-                    ValidateBoundDocument(document, options, _valueProjection, entry.Validation, cancellationToken, prepareLowering: false);
+                    var validated = ValidateBoundDocument(document, options, _valueProjection, entry.Validation, cancellationToken);
+                    // Only bound author code can yield a meaningful lowering diagnostic. The editor
+                    // reuses the build's host and converter, stopping before JS and source-map output.
+                    if (!entry.Compiler.Any(d => d.Severity == DiagnosticSeverity.Error) &&
+                        !entry.Validation.Any(d => d.Severity == DiagnosticSeverity.Error) && !_baseDiagnostics.Any(diagnostic =>
+                        diagnostic.Severity == DiagnosticSeverity.Error && diagnostic.Location.GetMappedLineSpan().Path == path))
+                    {
+                        var (_, error) = LowerDocumentAsync(validated, options, NpmValues, cancellationToken, _documents, entry.Dependencies)
+                            .GetAwaiter().GetResult();
+                        if (error is not null)
+                            entry.Validation.Add(error);
+                    }
                     _documentDiagnostics.Add(path, entry);
                 }
                 selected.Add(entry);

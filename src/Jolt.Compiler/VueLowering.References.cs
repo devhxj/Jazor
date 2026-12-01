@@ -12,7 +12,7 @@ internal sealed partial class VueLowering
         // for the private storage. The accessor itself still writes reactive state.
         var state = Call(Id("$joltToRaw"), arguments[0]);
         var storage = Member(state, "$joltRef" + index);
-        var target = projection.ReferenceTargets[int.Parse(index, System.Globalization.CultureInfo.InvariantCulture)];
+        var target = referenceTargets[int.Parse(index, System.Globalization.CultureInfo.InvariantCulture)];
         var owner = Member(state, "$joltRefOwner$" + target);
         var value = Id("$joltValue");
         var site = String(index);

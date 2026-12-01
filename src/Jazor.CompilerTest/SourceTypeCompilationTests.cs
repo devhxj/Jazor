@@ -13,6 +13,85 @@ namespace Jazor.CompilerTest;
 public sealed class SourceTypeCompilationTests
 {
     [TestMethod]
+    public async Task Convert_AwaitMetadataOnlyCustomAwaitable_ReportsAwaitExpression()
+    {
+        const string librarySource = """
+            using System;
+            using System.Runtime.CompilerServices;
+
+            public sealed class CustomAwaitable
+            {
+                public Awaiter GetAwaiter() => new();
+
+                public sealed class Awaiter : INotifyCompletion
+                {
+                    public bool IsCompleted => true;
+                    public int GetResult() => 7;
+                    public void OnCompleted(Action continuation) => continuation();
+                }
+            }
+            """;
+        var library = CSharpCompilation.Create(
+            "ExternalAwaitable", [CSharpSyntaxTree.ParseText(librarySource)],
+            TestMetadataReferences.Net11, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var emission = library.Emit(image);
+        Assert.IsTrue(emission.Success, string.Join(Environment.NewLine, emission.Diagnostics));
+        var reference = MetadataReference.CreateFromImage(image.ToArray());
+
+        var error = await Assert.ThrowsExactlyAsync<OperationTransformationException>(() => Convert("""
+            using System.Threading.Tasks;
+            public static class TestModule
+            {
+                public static async Task<int> Run(CustomAwaitable value) => await value;
+            }
+            """, additionalReference: reference));
+
+        Assert.AreEqual("await value", error.SourceLocation.SourceTree!.GetText().ToString(error.SourceLocation.SourceSpan));
+        StringAssert.Contains(error.Message, "Custom C# awaiters");
+        StringAssert.Contains(error.Message, "Task<T>");
+        StringAssert.Contains(error.Message, "host Promise");
+    }
+
+    [TestMethod]
+    public async Task Convert_AwaitProjectedAndRuntimeAwaitables_UsesJavaScriptAwait()
+    {
+        var script = await Convert("""
+            using ECMAScript;
+            using System.Runtime.CompilerServices;
+            using System.Threading.Tasks;
+
+            [ECMAScript]
+            public class HostPromise
+            {
+                public extern TaskAwaiter<int> GetAwaiter();
+            }
+
+            public static class TestModule
+            {
+                public static async Task<int> Run(
+                    Task task, Task<int> result, ValueTask value, ValueTask<int> valueResult, HostPromise promise)
+                {
+                    await task;
+                    await value;
+                    await Task.Yield();
+                    await task.ConfigureAwait(false);
+                    await value.ConfigureAwait(false);
+                    return await result.ConfigureAwait(false) + await valueResult + await promise;
+                }
+            }
+            """);
+        StringAssert.Contains(script, "await task;");
+        StringAssert.Contains(script, "await value;");
+        StringAssert.Contains(script, "await Promise.resolve();");
+        StringAssert.Contains(script, "await Promise.resolve(task);");
+        StringAssert.Contains(script, "await Promise.resolve(value);");
+        StringAssert.Contains(script, "await Promise.resolve(result)");
+        StringAssert.Contains(script, "await valueResult");
+        StringAssert.Contains(script, "await promise");
+    }
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public async Task Convert_HostQualificationStopsAtExplicitBoundary(bool useMetadata)
