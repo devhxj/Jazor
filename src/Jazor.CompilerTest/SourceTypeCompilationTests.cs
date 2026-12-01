@@ -390,6 +390,7 @@ public sealed class SourceTypeCompilationTests
     [DataRow("row => row.Variants[0].Generic[1].Label", "\"Variants[0].Generic[1].Label\"", true, false)]
     [DataRow("row => row.GenericBranches[0].Variants[1].Label", "\"GenericBranches[0].Variants[1].Label\"", true, false)]
     [DataRow("row => row.Variants[0].Nullable[1].Label", "\"Variants[0].Nullable[1].Label\"", true, false)]
+    [DataRow("row => row.ComputedBranches[0].Next[1].Label", "\"ComputedBranches[0].children[1].Label\"", true, false)]
     [DataRow("row => row.Items[0]", "\"items[0]\"")]
     [DataRow("row => row.Items[-1].Alias", "requires a nonnegative integral constant")]
     [DataRow("row => row.Items[uint.MaxValue].Alias", "requires a nonnegative integral constant")]
@@ -435,6 +436,13 @@ public sealed class SourceTypeCompilationTests
                     [property: Description("@#children")] Stem[] Next, string Label);
                 public sealed record Stem(
                     [property: Description("@#children")] Branch[] Children, string Label);
+                public sealed record ComputedBranch(
+                    [property: Description("@#children")] ComputedStem[] Next, string Label);
+                public sealed record ComputedStem(
+                    [property: Description("@#children")] ComputedBranch[] Children, string Label)
+                {
+                    public string Computed => Label;
+                }
                 public record Labeled(string Label) : Vue.VueProps;
                 public sealed record DerivedBranch(
                     string Label, [property: Description("@#children")] DerivedStem[] Next) : Labeled(Label);
@@ -470,6 +478,7 @@ public sealed class SourceTypeCompilationTests
                     [property: Description("@#items")] Data[] Items,
                     [property: Description("@#leaves")] Leaf[] Leaves,
                     Branch[] Branches,
+                    ComputedBranch[] ComputedBranches,
                     DerivedBranch[] DerivedBranches,
                     WritableBranch[] WritableBranches,
                     Variant[] Variants,

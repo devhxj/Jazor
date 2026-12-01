@@ -109,7 +109,7 @@ public sealed class AstConverterInterpolatedHandlerTests
             public static string RunNamed()
             {
                 trace = "";
-                GetSink(6).Write(end: Mark(9), mode: Mark(3), handler: $"a{Mark(4),5:X}");
+                GetSink(6).Write(end: Mark(9), mode: Mark(3), handler: $"a{Mark(4),-5:X}{Mark(5),0}{Mark(6):D}");
                 return trace;
             }
 
@@ -300,6 +300,31 @@ public sealed class AstConverterInterpolatedHandlerTests
         var location = failure.SourceLocation;
         Assert.AreEqual("interpolated-handler.cs", location.SourceTree!.FilePath);
         Assert.AreEqual("this = default", location.SourceTree.GetText().ToString(location.SourceSpan));
+    }
+
+    [TestMethod]
+    public async Task Convert_ConditionalReceiverDependency_ReportsAuthoredInterpolation()
+    {
+        var compilation = Compile("""
+            public sealed class Sink
+            {
+                public void Write([InterpolatedStringHandlerArgument("")] Handler handler) { }
+            }
+
+            [InterpolatedStringHandler]
+            public sealed class Handler
+            {
+                public Handler(int literalLength, int formattedCount, Sink sink) { }
+                public void AppendFormatted(int value) { }
+            }
+
+            public static void Run(Sink? sink, int value) => sink?.Write($"{value}");
+            """);
+        var failure = await Assert.ThrowsExactlyAsync<OperationTransformationException>(() => Convert(compilation));
+        Assert.Contains("This invocation cannot supply a handler receiver dependency", failure.Message);
+        var location = failure.SourceLocation;
+        Assert.AreEqual("interpolated-handler.cs", location.SourceTree!.FilePath);
+        Assert.AreEqual("$\"{value}\"", location.SourceTree.GetText().ToString(location.SourceSpan));
     }
 
     private static CSharpCompilation Compile(string body, string additionalTypes = "")

@@ -210,6 +210,62 @@ public sealed class AstConverterEventProtocolTests
     }
 
     [TestMethod]
+    public async Task Convert_InheritedEventInterfaceDispatch_UsesReimplementationOnlyWhenDeclared()
+    {
+        const string source = """
+            using System;
+            public static class Owner
+            {
+                public interface IEvent { event Action? Changed; }
+                public class Base : IEvent
+                {
+                    public event Action? Changed;
+                    public void RaiseBase() => Changed?.Invoke();
+                }
+
+                public sealed class Inherited : Base
+                {
+                    public new event Action? Changed;
+                    public void RaiseLocal() => Changed?.Invoke();
+                }
+
+                public sealed class Reimplemented : Base, IEvent
+                {
+                    public new event Action? Changed;
+                    public void RaiseLocal() => Changed?.Invoke();
+                }
+
+                public static void Add(IEvent source, Action handler) => source.Changed += handler;
+                public static void Remove(IEvent source, Action handler) => source.Changed -= handler;
+            }
+            """;
+        await RunScenarioAsync(source, """
+            import assert from "node:assert/strict";
+            import { Inherited, Reimplemented, Add, Remove } from "./owner.mjs";
+            globalThis.__jazorTest("interface dispatch follows inherited and redeclared bindings", () => {
+                const inherited = new Inherited();
+                const reimplemented = new Reimplemented();
+                const trace = [];
+                const inheritedHandler = () => trace.push("base");
+                const reimplementedHandler = () => trace.push("local");
+                Add(inherited, inheritedHandler);
+                Add(reimplemented, reimplementedHandler);
+                inherited.RaiseLocal();
+                reimplemented.RaiseBase();
+                assert.deepEqual(trace, []);
+                inherited.RaiseBase();
+                reimplemented.RaiseLocal();
+                assert.deepEqual(trace, ["base", "local"]);
+                Remove(inherited, inheritedHandler);
+                Remove(reimplemented, reimplementedHandler);
+                inherited.RaiseBase();
+                reimplemented.RaiseLocal();
+                assert.deepEqual(trace, ["base", "local"]);
+            });
+            """, ("Owner", "owner.mjs"));
+    }
+
+    [TestMethod]
     public async Task Convert_VirtualAndAbstractEvents_DispatchAccessorsWithoutSharingDeclaredStorage()
     {
         const string source = """

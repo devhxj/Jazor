@@ -119,6 +119,38 @@ public sealed class AstConverterSwitchTransferTests
     }
 
     [TestMethod]
+    public async Task Convert_LabelTransfersInsideCatchAndFinally_MatchClrCleanupOrder()
+    {
+        var compilation = Compile("""
+            public static int Run(int input)
+            {
+                int trace = 1;
+                try
+                {
+                    if (input >= 0) throw new System.Exception();
+                }
+                catch
+                {
+                    if (input == 0) goto caught;
+                    trace = 2;
+                    caught: trace = trace * 10 + 3;
+                    if (input == 1) goto done;
+                }
+                finally
+                {
+                    if (input == 2) goto cleanup;
+                    trace = trace * 10 + 4;
+                    cleanup: trace = trace * 10 + 5;
+                }
+                trace = trace * 10 + 6;
+                done: return trace;
+            }
+            """);
+
+        await AssertMatchesClr(compilation, [-1, 0, 1, 2], "Run");
+    }
+
+    [TestMethod]
     public async Task Convert_NestedDispatchers_PreserveEnclosingLoopBranchesAndCleanup()
     {
         var compilation = Compile("""

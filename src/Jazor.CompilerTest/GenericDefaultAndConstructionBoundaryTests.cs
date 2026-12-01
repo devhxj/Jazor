@@ -78,6 +78,25 @@ public sealed class GenericDefaultAndConstructionBoundaryTests
     }
 
     [TestMethod]
+    public async Task RuntimeWitnesses_OpenArrayTypeReportsClosedCallRequirement()
+    {
+        await AssertBoundaryFailure("""
+            private static T Create<T>() => default(T);
+            public static T[] Run<T>() => Create<T[]>();
+            """, "Create<T[]>()", "require a closed type argument", OperationKind.Invocation);
+    }
+
+    [TestMethod]
+    public async Task RuntimeWitnesses_ClosedFloatingPointAdditionsUseTheirDeclaredPrecision()
+    {
+        await VerifyRuntimeDefaults("""
+            private static T Add<T>(T left, T right) where T : IAdditionOperators<T, T, T> => left + right;
+            public static int Run() => Add(16777216f, 1f) == 16777216f &&
+                Add(16777216d, 1d) == 16777217d ? 1 : 0;
+            """, 1);
+    }
+
+    [TestMethod]
     public async Task PrivateGenericDefault_OptionalValueSupportsClosedAndForwardedCalls()
     {
         await VerifyRuntimeDefaults("""

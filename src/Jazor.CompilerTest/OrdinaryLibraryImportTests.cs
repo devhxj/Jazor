@@ -11,7 +11,7 @@ using System.Collections.Immutable;
 namespace Jazor.CompilerTest;
 
 [TestClass]
-public sealed class OrdinaryLibraryImportTests
+public sealed partial class OrdinaryLibraryImportTests
 {
     [TestMethod]
     public async Task Import_BoundOperators_RecoverExactMethodsAndStaticOwner()

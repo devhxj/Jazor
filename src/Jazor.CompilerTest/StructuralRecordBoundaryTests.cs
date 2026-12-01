@@ -72,6 +72,32 @@ public sealed class StructuralRecordBoundaryTests
     }
 
     [TestMethod]
+    public async Task Convert_RecordEquality_RecursivelyComparesEnumValuesAcrossSharedMemberTypes()
+    {
+        var converter = CreateConverter("""
+            public enum Mode { Quiet = 1, Loud = 2 }
+            public sealed record Channel(Mode Mode);
+            public sealed record Pair(Channel Left, Channel Right);
+
+            public static bool Run()
+            {
+                var original = new Pair(new Channel(Mode.Quiet), new Channel(Mode.Loud));
+                var equal = new Pair(new Channel(Mode.Quiet), new Channel(Mode.Loud));
+                var different = new Pair(new Channel(Mode.Quiet), new Channel(Mode.Quiet));
+                return original == equal && original.Equals(equal) && original != different;
+            }
+            """);
+
+        var module = await converter.Convert();
+        Assert.IsNotNull(module);
+        await RunScriptAsync(module.ToKnRECMAScript(), """
+            import { Run } from './app.mjs';
+            import assert from 'node:assert/strict';
+            globalThis.__jazorTest('nested enum equality', () => assert.equal(Run(), true));
+            """);
+    }
+
+    [TestMethod]
     public async Task Convert_RecordEquality_ObservesExportedProjectionOrder()
     {
         var converter = CreateConverter("""

@@ -91,6 +91,43 @@ public sealed class ESGeneratorDiagnosticLocationTests
         Assert.DoesNotContain("unsupported.mjs", catalog);
     }
 
+    [TestMethod]
+    public void SharedSourceClass_ReportsBothModuleDeclarations()
+    {
+        var first = Parse("""
+            using ECMAScript;
+            [ECMAScriptModule("first.mjs")]
+            public static class First { public static int Read() => new Shared().Value; }
+            """, "First.cs");
+        var second = Parse("""
+            using ECMAScript;
+            [ECMAScriptModule("second.mjs")]
+            public static class Second { public static int Read() => new Shared().Value; }
+            """, "Second.cs");
+        var shared = Parse("public sealed class Shared { public int Value = 42; }", "Shared.cs");
+        var references = TestMetadataReferences.Net11.Add(
+            MetadataReference.CreateFromFile(typeof(ECMAScript.ECMAScriptModuleAttribute).Assembly.Location));
+        var compilation = CSharpCompilation.Create("SharedSource", [first, second, shared], references,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.IsEmpty(compilation.GetDiagnostics().Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+
+        var result = CSharpGeneratorDriver.Create([new ESGenerator().AsSourceGenerator()],
+                parseOptions: TestMetadataReferences.PreviewParseOptions)
+            .RunGenerators(compilation).GetRunResult();
+
+        Assert.IsEmpty(result.GeneratedTrees);
+        Assert.HasCount(2, result.Diagnostics);
+        foreach (var tree in new[] { first, second })
+        {
+            var diagnostic = result.Diagnostics.Single(diagnostic => diagnostic.Location.SourceTree == tree);
+            Assert.AreEqual("JAZORG001", diagnostic.Id);
+            Assert.AreEqual(tree.GetRoot().DescendantNodes()
+                .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax>().Single().Span,
+                diagnostic.Location.SourceSpan);
+            StringAssert.Contains(diagnostic.GetMessage(), "Source class 'Shared' is shared by generated modules");
+        }
+    }
+
     private static SyntaxTree Parse(string source, string path) =>
         CSharpSyntaxTree.ParseText(source, TestMetadataReferences.PreviewParseOptions, path);
 

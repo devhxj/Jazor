@@ -94,7 +94,7 @@ public sealed class SemanticWalkerInlineEvaluationProtocolTests
         var script = new SemanticWalker(true).Visit(validBlock, new SenseArgument())?.ToKnRECMAScript();
 
         Assert.IsNotNull(script, validCase.Id);
-        StringAssert.Contains(script, "__argValue + __arg0value + value", validCase.Id);
+        StringAssert.Contains(script, "__argValue + __arg0value + __arg1$ + __arg0$ + value", validCase.Id);
 
         var invalidCase = InlineEvaluationProtocolCatalog.FailureCases.Single(static testCase =>
             testCase.Id == "inline-evaluation.custom.placeholder-index-overflow");
@@ -251,7 +251,7 @@ internal static class InlineEvaluationProtocolCatalog
 
             public static class InlineHost
             {
-                [ECMAScriptInline("__argValue + __arg0value + __arg1")]
+                [ECMAScriptInline("__argValue + __arg0value + __arg1$ + __arg0$ + __arg1")]
                 public static extern int Read(int value);
             }
 
@@ -263,7 +263,7 @@ internal static class InlineEvaluationProtocolCatalog
                 }
             }
             """,
-            ["__argValue + __arg0value + value"],
+            ["__argValue + __arg0value + __arg1$ + __arg0$ + value"],
             [],
             []),
         Case(
