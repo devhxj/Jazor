@@ -12,8 +12,8 @@
 
 ```xml
 <ItemGroup>
-  <PackageReference Include="Jazor" Version="2.7.6" />
-  <PackageReference Include="ECMAScript.Style" Version="2.7.6" />
+  <PackageReference Include="Jazor" Version="2.7.5" />
+  <PackageReference Include="ECMAScript.Style" Version="2.7.5" />
 </ItemGroup>
 ```
 

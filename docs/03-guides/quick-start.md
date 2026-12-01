@@ -8,10 +8,10 @@
 
 ```sh
 dotnet new classlib -n Sample.Modules
-dotnet add Sample.Modules package Jazor --version 2.7.6
+dotnet add Sample.Modules package Jazor --version 2.7.5
 dotnet new web -n Sample.Host
 dotnet add Sample.Host reference Sample.Modules
-dotnet add Sample.Host package Jazor --version 2.7.6
+dotnet add Sample.Host package Jazor --version 2.7.5
 ```
 
 ## 用 C# 写函数

@@ -48,11 +48,11 @@ dotnet watch --project samples/Jero/src/Jero.Web/Jero.Web.csproj --launch-profil
 
 ```sh
 dotnet new tool-manifest
-dotnet tool install Jazor.Jolt --version 2.7.6
+dotnet tool install Jazor.Jolt --version 2.7.5
 dotnet tool run jolt -- --help
 ```
 
-其他开发者检出项目后在清单作用域内运行 `dotnet tool restore`。需要全局命令的独立工作区可以运行 `dotnet tool install --global Jazor.Jolt --version 2.7.6`。
+其他开发者检出项目后在清单作用域内运行 `dotnet tool restore`。需要全局命令的独立工作区可以运行 `dotnet tool install --global Jazor.Jolt --version 2.7.5`。
 
 下表供宿主、构建系统和编辑器接入 Vue 工具时查阅。纯前端目录的独立调用示例见[无宿主计数器](../../samples/Jolt.Counter/README.md)。
 
@@ -69,7 +69,7 @@ dotnet tool run jolt -- --help
 
 ## 配置编辑器
 
-打开应用运行配置和安装编辑器语言服务是两个步骤。发布版 2.7.6 的扩展从同版本的 .NET 工具启动语言服务，按所用编辑器的配置说明安装后，打开 `Jero.Web/Pages` 中的任意组件。[2.7.6 下载](https://github.com/devhxj/Jazor/releases/tag/v2.7.6)
+打开应用运行配置和安装编辑器语言服务是两个步骤。发布版 2.7.5 的扩展从同版本的 .NET 工具启动语言服务，按所用编辑器的配置说明安装后，打开 `Jero.Web/Pages` 中的任意组件。[2.7.5 下载](https://github.com/devhxj/Jazor/releases/tag/v2.7.5)
 
 | 编辑器 | 安装 |
 | --- | --- |
