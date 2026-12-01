@@ -186,9 +186,9 @@ public sealed class ESGenerator : IIncrementalGenerator
                 generatedModulePaths.Add(imported.RelativePath);
                 var artifact = imported.Artifact;
                 generatedModules.Add(new GeneratedModuleInfo(assemblyName, imported.RelativePath, imported.RelativePath,
-                    imported.RelativePath, artifact.Content, ComputeSha256Hex(artifact.Content), imported.PackageImports,
+                    imported.RelativePath, artifact.Content, artifact.JsHash, imported.PackageImports,
                     imported.Dependencies, imported.RelativePath + ".map", artifact.SourceMapContent,
-                    artifact.SourceMapContent is null ? null : ComputeSha256Hex(artifact.SourceMapContent)));
+                    artifact.MapHash));
             }
         }
 

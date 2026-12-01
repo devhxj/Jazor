@@ -394,6 +394,8 @@ public sealed class ReadonlySourceStructTests
     [DataRow("var alias = factory; var copy = alias; return copy;")]
     [DataRow("const int unrelated = 1; var alias = factory; return alias;")]
     [DataRow("factory = () => value; return factory;")]
+    [DataRow("var alias = factory; const int unrelated = 1; return alias;")]
+    [DataRow("var first = factory; System.Func<object> second = () => new object(); first = second; return chooseBox ? factory : first;")]
     [DataRow("return chooseBox ? () => value : () => new object();")]
     [DataRow("System.Func<object> result = () => new object(); if (chooseBox) result = factory; return result;")]
     public async Task ConvertModule_GenericStructBoxing_ReportsReturnedDelegateThroughLocalBindings(string statements)

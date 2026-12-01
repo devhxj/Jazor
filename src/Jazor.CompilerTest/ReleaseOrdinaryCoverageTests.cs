@@ -1,3 +1,8 @@
+using Jazor.Compiler;
+using Jazor.ComplierTest;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+
 namespace Jazor.CompilerTest;
 
 public sealed partial class SyntaxAuditRegressionTests
@@ -72,4 +77,27 @@ public sealed partial class SyntaxAuditRegressionTests
             }
             """, null, Arguments: "[{ Current: { value: 7, Add(value) { return this.value + value; } } }]",
             Expected: "true"));
+    [TestMethod]
+    public async Task ImplicitFieldDefault_RejectsExternalValueStorageAtTheDeclaration()
+    {
+        const string source = """
+            public static class Fixture
+            {
+                public sealed class Holder
+                {
+                    public System.Text.Rune Value;
+                }
+            }
+            """;
+        var tree = CSharpSyntaxTree.ParseText(source);
+        var compilation = CSharpCompilation.Create("ImplicitExternalDefault", [tree],
+            TestMetadataReferences.Net11,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var converter = new AstConverter(compilation.GetTypeByMetadataName("Fixture")!, compilation.GetSemanticModel(tree));
+
+        var failure = await Assert.ThrowsExactlyAsync<SyntaxNodeTransformationException>(converter.Convert);
+
+        Assert.Contains("cannot be used for default value", failure.Message);
+        Assert.AreEqual("Value", failure.SourceLocation.SourceTree!.GetText().ToString(failure.SourceLocation.SourceSpan));
+    }
 }

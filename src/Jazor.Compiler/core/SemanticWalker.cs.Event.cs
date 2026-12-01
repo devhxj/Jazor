@@ -35,7 +35,7 @@ public sealed partial class SemanticWalker
         if (Host?.RewriteEventReference(operation, argument) is Expression hostExpression)
             return WithOriginIfMissing(hostExpression, operation);
 
-        if (!TryValidateEventProtocol(operation, operation.Event, out var failure))
+        if (!TryValidateEventProtocol(operation.Event, out var failure))
             return HandleTransformationFailure<Node>(operation, failure);
 
         if (!EventLowering.HasFieldLikeStorage(operation.Event))
@@ -58,7 +58,7 @@ public sealed partial class SemanticWalker
         // assignments always bind that child as IEventReferenceOperation.
         var eventReference = (IEventReferenceOperation)operation.EventReference;
 
-        if (!TryValidateEventProtocol(operation, eventReference.Event, out var failure))
+        if (!TryValidateEventProtocol(eventReference.Event, out var failure))
             return HandleTransformationFailure<Node>(operation, failure);
 
         var handler = BuildEventHandlerBinding(operation.HandlerValue, argument);
@@ -218,7 +218,7 @@ public sealed partial class SemanticWalker
         }
     }
 
-    private bool TryValidateEventProtocol(IOperation operation, IEventSymbol eventSymbol, out string failure)
+    private bool TryValidateEventProtocol(IEventSymbol eventSymbol, out string failure)
     {
         if (!EventLowering.IsSupportedEvent(eventSymbol, out var reason))
         {

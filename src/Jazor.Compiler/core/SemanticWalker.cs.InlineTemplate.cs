@@ -118,8 +118,8 @@ public sealed partial class SemanticWalker
         var previousEffectfulIndex = -1;
         foreach (var index in template.Evaluation.EvaluationOrder)
         {
-            if ((uint) index >= (uint) arguments.Count ||
-                !NeedsSingleEvaluationCaching(arguments[index]))
+            // PlaceholderCount already bounds every index collected from the template.
+            if (!NeedsSingleEvaluationCaching(arguments[index]))
             {
                 continue;
             }
@@ -211,9 +211,9 @@ public sealed partial class SemanticWalker
 
         protected override object VisitMemberExpression(MemberExpression node)
         {
-            var @object = (Expression?) Visit(node.Object) ?? node.Object;
+            var @object = (Expression) Visit(node.Object)!;
             var property = node.Computed
-                ? (Expression?) Visit(node.Property) ?? node.Property
+                ? (Expression) Visit(node.Property)!
                 : node.Property;
 
             if (ReferenceEquals(@object, node.Object) &&

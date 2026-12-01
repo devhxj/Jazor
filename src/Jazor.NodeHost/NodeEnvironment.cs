@@ -14,6 +14,9 @@ internal sealed class NodeEnvironment : IDisposable
             ? new NodeEmbeddingPlatformSettings
             {
                 LibNodePath = LinuxLibNodeLoader.Load(),
+                // Keep CoreCLR's SIGSEGV handler active for managed implicit null checks.
+                // V8 uses explicit Wasm bounds checks with its trap handler disabled.
+                Args = ["node", "--disable-wasm-trap-handler"],
                 // Preserve the host's standard descriptor inheritance for child processes.
                 PlatformFlags = NodejsRuntime.NodeEmbeddingPlatformFlags.EnableStdioInheritance
             }

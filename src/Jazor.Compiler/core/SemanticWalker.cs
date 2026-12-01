@@ -1589,12 +1589,9 @@ public sealed partial class SemanticWalker : OperationVisitor<SenseArgument, Nod
     private static List<Statement> MaterializeScopedStatements(SenseArgument context, IEnumerable<Statement> pendingStatements)
     {
         var statements = new List<Statement>();
-        if (context.HasVarDeclarator)
-        {
-            var declarators = context.FlushVarDeclarator();
-            if (declarators.Count > 0)
-                statements.Add(new VariableDeclaration(VariableDeclarationKind.Let, declarators));
-        }
+        var declarators = context.FlushVarDeclarator();
+        if (declarators.Count > 0)
+            statements.Add(new VariableDeclaration(VariableDeclarationKind.Let, declarators));
 
         statements.AddRange(pendingStatements);
         return statements;

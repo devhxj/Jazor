@@ -605,12 +605,16 @@ public partial class SemanticWalker
 			var operandType = GetMapperType(operation.Operand.Type);
 			var targetIsChar = operation.Type.SpecialType == SpecialType.System_Char;
 			var operandIsChar = operation.Operand.Type.SpecialType == SpecialType.System_Char;
+			var isCheckedCharacterConversion = targetIsChar &&
+				(operation.Operand.Type.TypeKind == TypeKind.Enum
+					? IsCheckedConversionContext(operation)
+					: operation.IsChecked);
 
 			if (operation.Conversion.IsNullable &&
 				UnwrapNullableValueType(operation.Type).SpecialType == SpecialType.System_Char)
 				return ConvertNullableCharacter(operation, expr);
 
-			if (targetIsChar && operation.IsChecked &&
+			if (isCheckedCharacterConversion &&
 				(operation.Conversion.IsNumeric || operation.Operand.Type.TypeKind == TypeKind.Enum ||
 				 operandType.Mapper is TypeMapper.Number or TypeMapper.BigInt))
 			{
@@ -635,7 +639,7 @@ public partial class SemanticWalker
 			}
 
 			if (targetIsChar && operandType.Mapper is TypeMapper.Number or TypeMapper.BigInt)
-				return ConvertNumericCharacter(expr, operation.Operand.Type, operandType.Mapper, operation.IsChecked);
+				return ConvertNumericCharacter(expr, operation.Operand.Type, operandType.Mapper, isCheckedCharacterConversion);
 
 			// Number → BigInt: (long)1 → BigInt(1)
 			if (operandType.Mapper == TypeMapper.Number && targetType.Mapper == TypeMapper.BigInt)
@@ -665,22 +669,27 @@ public partial class SemanticWalker
 			return HandleTransformationFailure<Expression>(operation,
 				$"Nullable conversion from '{operation.Operand.Type!.ToDisplayString()}' to '{operation.Type!.ToDisplayString()}' requires a fixed-width integral, float, or double operand.");
 
-		// Roslyn's lifted conversion omits IsChecked. Use the innermost lexical context,
-		// including an explicit unchecked nested within a checked block.
-		var context = operation.Syntax.AncestorsAndSelf()
-			.FirstOrDefault(node => node is CheckedExpressionSyntax or CheckedStatementSyntax);
-		var isChecked = context switch
-		{
-			CheckedExpressionSyntax expression => expression.Keyword.IsKind(SyntaxKind.CheckedKeyword),
-			CheckedStatementSyntax statement => statement.Keyword.IsKind(SyntaxKind.CheckedKeyword),
-			_ => operation.IsChecked || operation.SemanticModel!.Compilation.Options.CheckOverflow
-		};
+		var isChecked = IsCheckedConversionContext(operation);
 		if (sourceIsNullable && targetIsNullable)
 			return JavaScriptAstFactory.CreateSingleEvaluationArrowInvocation([("$codeUnit", value)], args =>
 				new ConditionalExpression(new NonLogicalBinaryExpression(Operator.Equality, args[0], Null),
 					Null, ConvertNumericCharacter(args[0], source, mapper, isChecked)));
 
 		return ConvertNumericCharacter(sourceIsNullable ? RequireNullableValue(value) : value, source, mapper, isChecked);
+	}
+
+	private static bool IsCheckedConversionContext(IConversionOperation operation)
+	{
+		// Roslyn can omit IsChecked for lifted and enum conversions. Preserve the
+		// innermost context, including unchecked inside a checked block.
+		var context = operation.Syntax.AncestorsAndSelf()
+			.FirstOrDefault(node => node is CheckedExpressionSyntax or CheckedStatementSyntax);
+		return context switch
+		{
+			CheckedExpressionSyntax expression => expression.Keyword.IsKind(SyntaxKind.CheckedKeyword),
+			CheckedStatementSyntax statement => statement.Keyword.IsKind(SyntaxKind.CheckedKeyword),
+			_ => operation.IsChecked || operation.SemanticModel!.Compilation.Options.CheckOverflow
+		};
 	}
 
 	private static Expression ConvertNumericCharacter(Expression value, ITypeSymbol source, TypeMapper mapper, bool isChecked)

@@ -762,7 +762,7 @@ public static class Util
         {
             // An interface cast preserves the record object. Only inspect this receiver
             // expression: a local or a user conversion may supply a different implementation.
-            while (receiver is not null && receiver.Type is not { IsRecord: true })
+            while (receiver is not null && GetBoxedRecordType(receiver.Type) is null)
             {
                 receiver = receiver switch
                 {
@@ -773,7 +773,7 @@ public static class Util
                     _ => null
                 };
             }
-            if (receiver?.Type is not INamedTypeSymbol record ||
+            if (GetBoxedRecordType(receiver?.Type) is not { } record ||
                 record.FindImplementationForInterfaceMember(method.ConstructedFrom) is not IMethodSymbol implementation)
                 return null;
             method = implementation;
@@ -788,6 +788,15 @@ public static class Util
         return method.ContainingType.IsRecord && !method.IsImplicitlyDeclared &&
             !IsECMAScriptRecordProxyMember(method, host) ? method : null;
     }
+
+    private static INamedTypeSymbol? GetBoxedRecordType(ITypeSymbol? type)
+        => type switch
+        {
+            INamedTypeSymbol { IsRecord: true } record => record,
+            INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable =>
+                nullable.TypeArguments[0] as INamedTypeSymbol is { IsRecord: true } record ? record : null,
+            _ => null
+        };
 
     public static bool IsECMAScriptRecordProxyMember(ISymbol? symbol, ITypeSymbol? hostType = null)
     {

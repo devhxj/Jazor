@@ -67,15 +67,16 @@ public static class PropertyPathSelector
         };
         var originalDelegate = parameter.OriginalDefinition.Type as INamedTypeSymbol;
         var slot = originalDelegate?.DelegateInvokeMethod?.ReturnType as ITypeParameterSymbol;
-        if (singleKey && selectedProperty is not null)
+        // Indexed segments are disabled in single-key mode.
+        if (singleKey)
         {
             var refResult = HasFlag(options, "IndirectRead");
             if ((refResult || invocation is not null &&
                     SymbolEqualityComparer.Default.Equals(invocation.TargetMethod.OriginalDefinition.ReturnType, slot)) &&
-                Util.HasRequiredRead(selectedProperty))
-                return $"Read '{selectedProperty.Name}' directly so the JavaScript property can be checked for presence.";
-            if (refResult && Util.HasOptionalRead(selectedProperty))
-                return $"Read optional property '{selectedProperty.Name}' directly so an undefined value can be projected as null.";
+                Util.HasRequiredRead(selectedProperty!))
+                return $"Read '{selectedProperty!.Name}' directly so the JavaScript property can be checked for presence.";
+            if (refResult && Util.HasOptionalRead(selectedProperty!))
+                return $"Read optional property '{selectedProperty!.Name}' directly so an undefined value can be projected as null.";
         }
         if (!SymbolEqualityComparer.IncludeNullability.Equals(selectedType, returnType))
             return $"The property selector returns '{selectedType.ToDisplayString()}', but the call expects '{returnType.ToDisplayString()}'.";
@@ -205,10 +206,12 @@ public static class PropertyPathSelector
                         continue;
                     if (member is not IPropertySymbol property || property.DeclaredAccessibility != Accessibility.Public ||
                         !Common.StructuralRecordSupport.IsStructuralRecordMember(property) ||
-                        Util.HasOptionalRead(property) || Util.HasRequiredRead(property) ||
-                        properties.ContainsKey(Util.GetConfigOrSymbolName(property)))
+                        Util.HasOptionalRead(property) || Util.HasRequiredRead(property))
                         return null;
-                    properties.Add(Util.GetConfigOrSymbolName(property), property);
+                    var name = Util.GetConfigOrSymbolName(property);
+                    if (properties.ContainsKey(name))
+                        return null;
+                    properties.Add(name, property);
                 }
             }
             return properties;

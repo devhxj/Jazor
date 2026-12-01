@@ -561,7 +561,7 @@ public partial class SemanticWalker
 		Expression? TranslateWriteOperand(IOperation? operand, string slot)
 		{
 			var expression = Translate<Expression>(operand, argument, null);
-			return (resultSlots is not null || callsExtension || callsReadonlyStruct) && operand is not null
+			return operand is not null
 				? MaterializePropertyMutationOperand(expression, operand, argument, targetEvaluations, slot, snapshotLocals: true)
 				: expression;
 		}
@@ -592,8 +592,16 @@ public partial class SemanticWalker
 			return new Identifier(fieldName);
 		}
 
-		void AppendDeconstructionWrite(IOperation target, Expression right, List<Expression> exprs, bool declareTarget = false)
+		void AppendDeconstructionWrite(IOperation target, Expression right, ITypeSymbol sourceType, List<Expression> exprs, bool declareTarget = false)
 		{
+			// Bound tuple slots can widen independently of the tuple as a whole.
+			// Widen fixed-width Number carriers before either storing or capturing the slot.
+			if (target.Type is { } targetType && IntegralWidth(targetType).Bits == 64 &&
+				IntegralWidth(sourceType).Bits is > 0 and < 64 &&
+				GetMapperType(sourceType).Mapper == TypeMapper.Number)
+			{
+				right = new CallExpression(new Identifier("BigInt"), NodeList.From(right), optional: false);
+			}
 			if (resultSlots is not null)
 			{
 				// The value of an assignment expression is the complete tuple, including
@@ -645,7 +653,7 @@ public partial class SemanticWalker
 					return;
 				}
 
-				case IArrayElementReferenceOperation arrayReference when callsExtension:
+				case IArrayElementReferenceOperation arrayReference:
 				{
 					var left = BuildArrayElementMutationTarget(arrayReference, argument, targetEvaluations,
 						cacheForRepeatedReadWrite: true, snapshotLocals: true);
@@ -762,7 +770,7 @@ public partial class SemanticWalker
 							ComposeTupleSlot(tupleSlot, index));
 					}
 					else
-						AppendDeconstructionWrite(element, right, writes, declareTargets || element is IDeclarationExpressionOperation);
+						AppendDeconstructionWrite(element, right, field.Type, writes, declareTargets || element is IDeclarationExpressionOperation);
 				}
 			}
 			else if (valueType is INamedTypeSymbol recordType &&
@@ -825,7 +833,7 @@ public partial class SemanticWalker
 							declareStructuralTargets || element is IDeclarationExpressionOperation,
 							ComposeTupleSlot(tupleSlot, index));
 					else
-						AppendDeconstructionWrite(element, right, writes, declareStructuralTargets || element is IDeclarationExpressionOperation);
+						AppendDeconstructionWrite(element, right, sourceMemberType, writes, declareStructuralTargets || element is IDeclarationExpressionOperation);
 				}
 			}
 			else if (bindingInfo?.Method is IMethodSymbol method)
@@ -947,7 +955,7 @@ public partial class SemanticWalker
 					}
 
 					if (assignmentTargets[i] is { } assignmentTarget)
-						AppendDeconstructionWrite(assignmentTarget, member, writes);
+						AppendDeconstructionWrite(assignmentTarget, member, GetDeconstructOutputType(method, i), writes);
 				}
 			}
 			else

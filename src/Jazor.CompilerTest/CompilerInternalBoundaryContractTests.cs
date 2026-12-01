@@ -1358,7 +1358,7 @@ public sealed class CompilerInternalBoundaryContractTests
         var script = new SemanticWalker(true).Visit(block, new SenseArgument())?.ToKnRECMAScript();
 
         Assert.IsNotNull(script);
-        StringAssert.Contains(script, "holder.Value = 1");
+        StringAssert.Matches(script, new System.Text.RegularExpressions.Regex(@"(?<receiver>[\w$]+) = holder[;,][\s\S]*\k<receiver>\.Value = 1"));
         StringAssert.Contains(script, "Holder.Shared = 2");
         _ = new Parser().ParseScript(script);
     }

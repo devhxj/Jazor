@@ -137,8 +137,10 @@ public partial class SemanticWalker
     {
         var target = operation.Type!;
         var width = IntegralWidth(target);
+        // Distinct enum types share SpecialType.None. Their underlying widths
+        // still govern explicit conversions, including Number/BigInt changes.
         if (width.Bits == 0 || operation.OperatorMethod is not null || operation.IsImplicit ||
-            operation.Operand.Type?.SpecialType == target.SpecialType)
+            operation.Conversion.IsIdentity)
             return null;
         var source = operation.Operand.Type!;
         var sourceWidth = IntegralWidth(source);
@@ -148,7 +150,10 @@ public partial class SemanticWalker
             return BuildValueLiteral(target, operation.ConstantValue.Value);
         if (sourceWidth.Bits == 0 && source.SpecialType is not (SpecialType.System_Single or SpecialType.System_Double))
             return null;
-        return ConvertIntegralValue(value, source, width, operation.IsChecked);
+        var isChecked = source.TypeKind == TypeKind.Enum || target.TypeKind == TypeKind.Enum
+            ? IsCheckedConversionContext(operation)
+            : operation.IsChecked;
+        return ConvertIntegralValue(value, source, width, isChecked);
     }
 
     private static Expression ConvertIntegralValue(

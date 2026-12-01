@@ -980,7 +980,7 @@ public sealed class SemanticWalkerLanguageProtocolScenarioTests
         StringAssert.Contains(script, "state.Revision", StringComparison.OrdinalIgnoreCase);
         StringAssert.Contains(script, "state.RetryCount", StringComparison.OrdinalIgnoreCase);
         StringAssert.Contains(script, "v$0 = right, v$1 = left, left = v$0, right = v$1", StringComparison.Ordinal);
-        StringAssert.Contains(script, "state.Revision = v$2, state.RetryCount = v$3", StringComparison.OrdinalIgnoreCase);
+        StringAssert.Matches(script, new System.Text.RegularExpressions.Regex(@"(?<field>[\w$]+) = state, (?<property>[\w$]+) = state, (?<retry>[\w$]+) = state\.RetryCount, (?<revision>[\w$]+) = state\.Revision, \k<field>\.Revision = \k<retry>, \k<property>\.RetryCount = \k<revision>"));
         _ = new Parser().ParseScript("function verify(state, left, right) " + script);
     }
 

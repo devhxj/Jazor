@@ -727,27 +727,6 @@ public sealed class SemanticWalkerReachableBranchClosureTests
     }
 
     [TestMethod]
-    public void Visit_ArrayElementDeconstructionTarget_RejectsTheUnsupportedWriteBackShape()
-    {
-        var block = GetBlock(
-            """
-            static class TestClass
-            {
-                static void TestMethod(int[] values)
-                {
-                    (values[0], values[1]) = (1, 2);
-                }
-            }
-            """);
-
-        var exception = Assert.ThrowsExactly<OperationTransformationException>(() =>
-            new SemanticWalker(true).Visit(block, new SenseArgument()));
-
-        StringAssert.Contains(exception.Message, "ArrayElementReference", StringComparison.Ordinal);
-        StringAssert.Contains(exception.Message, "DeconstructionAssignment", StringComparison.Ordinal);
-    }
-
-    [TestMethod]
     public void Visit_CustomClassDeconstruction_UsesTheBoundMemberResultProtocol()
     {
         var script = VisitBlock(

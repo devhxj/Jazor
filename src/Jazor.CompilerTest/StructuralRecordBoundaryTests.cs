@@ -468,6 +468,26 @@ public sealed class StructuralRecordBoundaryTests
     }
 
     [TestMethod]
+    [DataRow("() => ((IReader)row).Read()", "((IReader)row).Read()")]
+    [DataRow("() => ((IReader)row)?.Read() ?? 0", ".Read()")]
+    [DataRow("((IReader)row).Read", "((IReader)row).Read")]
+    public async Task Convert_NullableBoxedRecordMethod_ReportsBoundUse(string expression, string expectedSource)
+    {
+        var converter = CreateConverter($$"""
+            public interface IReader { int Read(); }
+            public readonly record struct Reader(int Value) : IReader
+            {
+                public int Read() => Value;
+            }
+            public static System.Func<int> Run(Reader? row) => {{expression}};
+            """);
+        var failure = await Assert.ThrowsExactlyAsync<OperationTransformationException>(converter.Convert);
+        Assert.Contains("Structural record instance method 'Fixture.Reader.Read()'", failure.Message);
+        var location = failure.SourceLocation;
+        Assert.AreEqual(expectedSource, location.SourceTree!.GetText().ToString(location.SourceSpan));
+    }
+
+    [TestMethod]
     public async Task Convert_BoxedRecordMethod_ReportsExplicitGenericImplementation()
     {
         var converter = CreateConverter("""

@@ -48,4 +48,39 @@ public sealed class RecordEqualityAnalyzerTests
         Assert.AreEqual("left == right", tree.GetText().ToString(diagnostic.Location.SourceSpan));
         Assert.AreEqual(source.LastIndexOf("left == right", StringComparison.Ordinal), diagnostic.Location.SourceSpan.Start);
     }
+
+    [TestMethod]
+    public async Task Analyze_NullableBoxedRecordMethod_ReportsBoundInterfaceCalls()
+    {
+        const string source = """
+            using ECMAScript;
+
+            [ECMAScriptModule("records.mjs")]
+            public static class Records
+            {
+                public interface IReader { int Read(); }
+                public readonly record struct Reader(int Value) : IReader
+                {
+                    public int Read() => Value;
+                }
+
+                public static int Direct(Reader? row) => ((IReader)row).Read();
+                public static int Conditional(Reader? row) => ((IReader)row)?.Read() ?? 0;
+            }
+            """;
+        var tree = CSharpSyntaxTree.ParseText(source, path: "records.cs");
+        var compilation = CSharpCompilation.Create("Records", [tree],
+            Net110.References.All.Cast<MetadataReference>().Append(
+                MetadataReference.CreateFromFile(typeof(ECMAScriptModuleAttribute).Assembly.Location)),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var errors = compilation.GetDiagnostics().Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ToArray();
+        Assert.IsEmpty(errors, string.Join(Environment.NewLine, errors.AsEnumerable()));
+
+        var diagnostics = await compilation.WithAnalyzers([new Jazor.Analyzer.Analyzer()]).GetAnalyzerDiagnosticsAsync();
+        var useSiteDiagnostics = diagnostics.Where(diagnostic => diagnostic.Id == "JAZOR001" &&
+            diagnostic.GetMessage().Contains("Reader.Read()", StringComparison.Ordinal)).ToArray();
+
+        CollectionAssert.AreEquivalent(new[] { "((IReader)row).Read()", ".Read()" },
+            useSiteDiagnostics.Select(diagnostic => tree.GetText().ToString(diagnostic.Location.SourceSpan)).ToArray());
+    }
 }

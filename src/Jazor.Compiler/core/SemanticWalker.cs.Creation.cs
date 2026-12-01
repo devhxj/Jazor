@@ -411,6 +411,7 @@ public partial class SemanticWalker
 							$"Structural record construction cannot discard the initializer of '{property.ToDisplayString()}'. Use an auto-property for data or a class for accessor behavior.");
 
 					var name = Util.GetConfigOrSymbolName(property);
+				// Nested member initializers also own their emitted key.
 					if (overriddenNames.Contains(name))
 						continue;
 
@@ -422,15 +423,6 @@ public partial class SemanticWalker
 					}
 
 					if (ShouldOmitStaticNullObjectLiteralMember(initializer.Value, property, current))
-						continue;
-
-					// A nested member initializer mutates the instance created by the property's
-					// default initializer (`Child = { ... }`). Emitting that default as a second
-					// top-level object key would produce `{ child: {}, child: { ... } }` and change
-					// the structural record contract. The nested initializer owns the key; its
-					// members are emitted below as one object literal.
-					// 嵌套成员初始化器是在属性默认实例上继续赋值；顶层不能再输出同名空 key。
-					if (HasNestedMemberInitializer(ownerOperation.Initializer, property))
 						continue;
 
 					if (TryGetSpreadAttribute(property, out _))
@@ -458,14 +450,6 @@ public partial class SemanticWalker
 			}
 		}
 	}
-
-	private static bool HasNestedMemberInitializer(
-		IObjectOrCollectionInitializerOperation? initializer,
-		IPropertySymbol property)
-		=> initializer?.Initializers
-			.OfType<IMemberInitializerOperation>()
-			.Any(current => current.InitializedMember is IMemberReferenceOperation memberReference &&
-				SymbolEqualityComparer.Default.Equals(memberReference.Member, property)) == true;
 
 	private static string GetStructuralMemberSourceOrder(ISymbol symbol)
 	{
@@ -542,10 +526,8 @@ public partial class SemanticWalker
 		return GetRecordStructuralMemberOrder(memberOrder, Util.GetConfigOrSymbolName(memberSymbol));
 	}
 
-	private static bool IsStaticallyKnownNull(IOperation? operation)
-		=> operation is not null &&
-		   operation.ConstantValue.HasValue &&
-		   operation.ConstantValue.Value is null;
+	private static bool IsStaticallyKnownNull(IOperation operation)
+		=> operation.ConstantValue is { HasValue: true, Value: null };
 
 	private bool ShouldOmitStaticNullObjectLiteralMember(
 		IOperation initializer,

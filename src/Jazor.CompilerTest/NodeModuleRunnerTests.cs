@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Jazor.NodeHost;
 
 namespace Jazor.CompilerTest;
@@ -5,6 +6,18 @@ namespace Jazor.CompilerTest;
 [TestClass]
 public sealed class NodeModuleRunnerTests
 {
+    [TestMethod]
+    public void EmbeddedNode_PreservesManagedImplicitNullChecks()
+    {
+        using var environment = new NodeEnvironment(AppContext.BaseDirectory);
+
+        // Keep the dereference in JIT-generated code while LibNode is live.
+        Assert.ThrowsExactly<NullReferenceException>(() => ReadLength(null));
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int ReadLength(string? value) => value!.Length;
+
     [TestMethod]
     public async Task RunAsync_EmbeddedModulesResolveProjectImportsWithoutStagingFiles()
     {

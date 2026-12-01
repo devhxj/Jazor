@@ -34,9 +34,10 @@ public sealed class SemanticWalkerLongTailProtocolScenarioTests
             }
             """);
 
-        StringAssert.Contains(script, "slots.Left", StringComparison.Ordinal);
-        StringAssert.Contains(script, "slots.Right", StringComparison.Ordinal);
-        Assert.DoesNotContain("slots.left = slots.right, slots.right = slots.left", script, StringComparison.Ordinal);
+        StringAssert.Matches(script, new System.Text.RegularExpressions.Regex(
+            @"(?<leftTarget>[\w$]+) = slots, (?<rightTarget>[\w$]+) = slots, " +
+            @"(?<rightValue>[\w$]+) = slots\.Right, (?<leftValue>[\w$]+) = slots\.Left, " +
+            @"\k<leftTarget>\.Left = \k<rightValue>, \k<rightTarget>\.Right = \k<leftValue>"));
         _ = new Parser().ParseScript("function verify(slots) " + script);
     }
 
@@ -63,11 +64,10 @@ public sealed class SemanticWalkerLongTailProtocolScenarioTests
             }
             """);
 
-        StringAssert.Contains(
-            script,
-            "v$0 = slots.Right, v$1 = slots.Left, slots.Left = v$0, slots.Right = v$1",
-            StringComparison.Ordinal);
-        Assert.DoesNotContain("slots.left = slots.right, slots.right = slots.left", script, StringComparison.Ordinal);
+        StringAssert.Matches(script, new System.Text.RegularExpressions.Regex(
+            @"(?<leftTarget>[\w$]+) = slots, (?<rightTarget>[\w$]+) = slots, " +
+            @"(?<rightValue>[\w$]+) = slots\.Right, (?<leftValue>[\w$]+) = slots\.Left, " +
+            @"\k<leftTarget>\.Left = \k<rightValue>, \k<rightTarget>\.Right = \k<leftValue>"));
         _ = new Parser().ParseScript("function verify(slots) " + script);
     }
 
