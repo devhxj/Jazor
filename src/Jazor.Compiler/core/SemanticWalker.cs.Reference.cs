@@ -2590,20 +2590,27 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 		// is inserted only into the static call; mutating args would incorrectly expose it as a
 		// caller-supplied delegate parameter.
 		var explicitArgs = operation.Method.IsStatic ? [.. args] : args.Skip(1).ToList();
-		var boundExtensionInitializations = new List<Expression>();
-		Expression? boundExtensionReceiver = null;
+		Identifier? boundExtensionReceiver = null;
+		Expression? extensionReceiverValue = null;
 		if (hasBoundExtensionReceiver)
 		{
-			// A reduced extension method group evaluates its receiver when the delegate is created,
-			// not when the delegate is invoked. Preserve that timing and pass it through the same
-			// static CLR/host dispatch shape as an ordinary extension invocation.
-			boundExtensionReceiver = MaterializeMethodReferenceReceiver(
-				Translate<Expression>(boundExtensionReceiverOperation!, argument),
-				operation,
-				argument,
-				boundExtensionInitializations);
+			// Each delegate creation gets its own receiver binding. A mutable local or
+			// a method-scoped temp can change before an earlier delegate is called.
+			boundExtensionReceiver = new Identifier(AllocateUniqueName(operation, argument, LoweringSite.MethodReferenceReceiver()));
+			extensionReceiverValue = Translate<Expression>(boundExtensionReceiverOperation!, argument);
 			explicitArgs.Insert(0, boundExtensionReceiver);
 		}
+
+		Expression CaptureExtensionReceiver(Expression reference)
+		{
+			if (boundExtensionReceiver is null)
+				return reference;
+
+			var capture = new ArrowFunctionExpression(NodeList.From<Node>(boundExtensionReceiver),
+				reference, expression: true, async: false);
+			return new CallExpression(capture, NodeList.From(extensionReceiverValue!), optional: false);
+		}
+
 		var valueExpr = GetWhiteListExpression(operation.Method, argument, explicitArgs, proxyInstance, out var alias, operation);
 		if (valueExpr is not null)
 		{
@@ -2615,12 +2622,7 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 				async: false
 			);
 
-			// 方法内不含this访问，直接返回箭头函数；否则需要绑定this
-			if (boundExtensionInitializations.Count == 0)
-				return func;
-
-			boundExtensionInitializations.Add(func);
-			return new SequenceExpression(NodeList.From(boundExtensionInitializations));
+			return WithOriginIfMissing(CaptureExtensionReceiver(func), operation);
 		}
 
 		if (string.IsNullOrEmpty(alias) && operation.Method.IsStatic &&
@@ -2629,11 +2631,7 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 		{
 			// A shorter projected method group replays the direct invocation's slot layout.
 			var forward = new ArrowFunctionExpression(NodeList.From<Node>(args), inline!, expression: true, async: false);
-			if (boundExtensionInitializations.Count == 0)
-				return WithOriginIfMissing(forward, operation);
-
-			boundExtensionInitializations.Add(forward);
-			return WithOriginIfMissing(new SequenceExpression(NodeList.From(boundExtensionInitializations)), operation);
+			return WithOriginIfMissing(CaptureExtensionReceiver(forward), operation);
 		}
 
 		if (string.IsNullOrEmpty(alias) && TryBuildSourceExtensionCallee(operation.Method) is { } sourceExtension)
@@ -2643,7 +2641,7 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 
 			// The reduced extension's receiver is an explicit helper argument. Binding it
 			// here preserves its value across local reassignments and repeated conversions.
-			var receiver = Translate<Expression>(operation.Instance, argument);
+			var receiver = extensionReceiverValue ?? Translate<Expression>(operation.Instance, argument);
 			var bind = new MemberExpression(sourceExtension, new Identifier("bind"), computed: false, optional: false);
 			return WithOriginIfMissing(new CallExpression(bind, NodeList.From<Expression>(Null, receiver), optional: false), operation);
 		}
@@ -2655,13 +2653,7 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 			? boundExtensionReceiver
 			: Translate<Expression>(operation.Instance, argument, null);
 		if (Host?.RewriteMethodReference(operation, argument, instance) is Expression hostExpression)
-		{
-			if (boundExtensionInitializations.Count == 0)
-				return WithOriginIfMissing(hostExpression, operation);
-
-			boundExtensionInitializations.Add(hostExpression);
-			return WithOriginIfMissing(new SequenceExpression(NodeList.From(boundExtensionInitializations)), operation);
-		}
+			return WithOriginIfMissing(CaptureExtensionReceiver(hostExpression), operation);
 		var methodName = string.IsNullOrEmpty(alias) ? GetCurrentModuleDeclaredOrConfigName(operation.Method) : alias;
 		if (hasBoundExtensionReceiver)
 		{
@@ -2674,12 +2666,9 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 					? new Identifier(localExtension)
 					: BuildStaticMethodReferenceCallee(operation, methodName!, argument, originalMethod.ContainingType);
 				var bind = new MemberExpression(extensionCallee, new Identifier("bind"), computed: false, optional: false);
-				var bound = new CallExpression(bind, NodeList.From<Expression>(Null, boundExtensionReceiver!), optional: false);
-				if (boundExtensionInitializations.Count == 0)
-					return WithOriginIfMissing(bound, operation);
-
-				boundExtensionInitializations.Add(bound);
-				return WithOriginIfMissing(new SequenceExpression(NodeList.From(boundExtensionInitializations)), operation);
+				return WithOriginIfMissing(
+					new CallExpression(bind, NodeList.From<Expression>(Null, extensionReceiverValue!), optional: false),
+					operation);
 			}
 
 			var call = new CallExpression(
@@ -2691,11 +2680,7 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 				call,
 				expression: true,
 				async: false);
-			if (boundExtensionInitializations.Count == 0)
-				return WithOriginIfMissing(func, operation);
-
-			boundExtensionInitializations.Add(func);
-			return WithOriginIfMissing(new SequenceExpression(NodeList.From(boundExtensionInitializations)), operation);
+			return WithOriginIfMissing(CaptureExtensionReceiver(func), operation);
 		}
 
 		var initializations = new List<Expression>();

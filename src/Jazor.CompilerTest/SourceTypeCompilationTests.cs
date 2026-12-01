@@ -234,7 +234,7 @@ public sealed class SourceTypeCompilationTests
 
             public static class TestModule
             {
-                public static int Use(Host host)
+                public static int Use(Host host, Host other)
                 {
                     int calls = 0;
                     Host Evaluate()
@@ -244,8 +244,23 @@ public sealed class SourceTypeCompilationTests
                     }
 
                     Func<int, int> captured = Evaluate().Sum;
+                    Func<int, int> capturedLocal = host.Sum;
+                    Func<Host, int, int> explicitReference = HostExtensions.Sum;
                     int created = calls;
-                    int result = captured(7) + captured(8);
+                    Func<int, int> first = captured;
+                    Func<int, int> second = captured;
+                    for (int index = 0; index < 2; index++)
+                    {
+                        Func<int, int> current = Evaluate().Sum;
+                        if (index == 0)
+                            first = current;
+                        else
+                            second = current;
+                        host = other;
+                    }
+                    host = other;
+                    int result = captured(7) + captured(8) + capturedLocal(6) + explicitReference(other, 9)
+                        + first(1) + second(1);
                     return created * 1000 + calls * 100 + result;
                 }
             }
@@ -255,9 +270,9 @@ public sealed class SourceTypeCompilationTests
 
             export function Run() {
               const host = {value: 4};
-              return Use(host);
+              return Use(host, {value: 20});
             }
-            """, 1123, ("host.mjs", """
+            """, 1388, ("host.mjs", """
             export default function (receiver, middle, last) {
               if (arguments.length !== 3 || middle !== undefined)
                 throw new Error('incorrect forwarded arguments');
@@ -1345,7 +1360,7 @@ public sealed class SourceTypeCompilationTests
             {
                 private static int ClrDefault(int first = 7, int second = 8) => first + second;
 
-                public static int Run(Host host, ECMAScript.Array<int> values)
+                public static int Call(Host host, ECMAScript.Array<int> values)
                 {
                     host.Slots();
                     host.Slots(second: 0);
@@ -1365,6 +1380,25 @@ public sealed class SourceTypeCompilationTests
         StringAssert.Contains(script, "return ClrDefault((");
         Assert.AreEqual(2, script.Split(" = 7, __arg$").Length - 1);
         StringAssert.Contains(script, "ClrDefault(7, 8)");
+
+        await AssertRun(script + """
+
+            export function Run() {
+              const slots = [];
+              const host = {
+                Slots(...args) { slots.push(args); },
+                HostDefault(first, second) {
+                  if (first !== 7 || second !== 0) throw new Error('incorrect explicit default');
+                }
+              };
+              const result = Call(host, []);
+              if (slots.length !== 3 || slots[0].length !== 0 ||
+                  slots[1].length !== 2 || slots[1][0] !== undefined || slots[1][1] !== 0 ||
+                  slots[2].length !== 2 || slots[2][0] !== null || slots[2][1] !== 0)
+                throw new Error('incorrect host argument slots');
+              return result;
+            }
+            """, 22);
     }
 
     [TestMethod]
