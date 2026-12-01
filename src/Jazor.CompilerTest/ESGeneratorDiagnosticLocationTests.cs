@@ -47,6 +47,50 @@ public sealed class ESGeneratorDiagnosticLocationTests
         StringAssert.Contains(diagnostic.GetMessage(), expectedMessage, StringComparison.Ordinal);
     }
 
+    [TestMethod]
+    public void ModuleGenerationFailure_KeepsIndependentCatalogModuleAndPointsToConstrainedCall()
+    {
+        var ready = Parse("""
+            using ECMAScript;
+            [ECMAScriptModule("ready.mjs")]
+            public static class Ready
+            {
+                public static int Read() => 41 + 1;
+            }
+            """, "Ready.cs");
+        var entry = Parse("""
+            using ECMAScript;
+            [ECMAScriptModule("unsupported.mjs")]
+            public static partial class Unsupported { }
+            """, "Unsupported.cs");
+        var body = Parse("""
+            using System.Numerics;
+            public static partial class Unsupported
+            {
+                public static T Run<T>(T left, T right)
+                    where T : IAdditionOperators<T, T, T> => left + right;
+            }
+            """, "Unsupported.Body.cs");
+        var references = TestMetadataReferences.Net11.Add(
+            MetadataReference.CreateFromFile(typeof(ECMAScript.ECMAScriptModuleAttribute).Assembly.Location));
+        var compilation = CSharpCompilation.Create("IndependentModules", [ready, entry, body], references,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.IsEmpty(compilation.GetDiagnostics().Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+
+        var result = CSharpGeneratorDriver.Create([new ESGenerator().AsSourceGenerator()],
+                parseOptions: TestMetadataReferences.PreviewParseOptions)
+            .RunGenerators(compilation).GetRunResult();
+
+        var diagnostic = result.Diagnostics.Single();
+        Assert.AreEqual("JAZORG001", diagnostic.Id);
+        Assert.AreSame(body, diagnostic.Location.SourceTree);
+        Assert.AreEqual("left + right", body.GetText().ToString(diagnostic.Location.SourceSpan));
+        StringAssert.Contains(diagnostic.GetMessage(), "requires a concrete generic runtime implementation", StringComparison.Ordinal);
+        var catalog = result.GeneratedTrees.Single().GetText().ToString();
+        StringAssert.Contains(catalog, "ready.mjs", StringComparison.Ordinal);
+        Assert.DoesNotContain("unsupported.mjs", catalog);
+    }
+
     private static SyntaxTree Parse(string source, string path) =>
         CSharpSyntaxTree.ParseText(source, TestMetadataReferences.PreviewParseOptions, path);
 
