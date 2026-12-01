@@ -206,7 +206,9 @@ jobs:
           $packages = Get-ChildItem (Join-Path $env:JAZOR_PACKAGE_OUTPUT '*.nupkg') -Exclude '*.snupkg' | Sort-Object Name
           if (-not $packages) { throw "No packages found in $env:JAZOR_PACKAGE_OUTPUT." }
           foreach ($pkg in $packages) {
-            dotnet nuget push $pkg.FullName --api-key '${{ steps.nuget_login.outputs.NUGET_API_KEY }}' --source 'https://api.nuget.org/v3/index.json' --skip-duplicate
+            # The platform tool packages can take longer than NuGet's default five-minute upload timeout.
+            dotnet nuget push $pkg.FullName --api-key '${{ steps.nuget_login.outputs.NUGET_API_KEY }}' --source 'https://api.nuget.org/v3/index.json' --timeout 1800 --skip-duplicate
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 
       - name: Push to GitHub Packages
