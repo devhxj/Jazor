@@ -402,6 +402,7 @@ public partial class SemanticWalker
 		// whose constructor could act as a public token.
 		if (IsLoweredReadonlyStruct(typeSymbol) || typeSymbol.IsTupleType || typeSymbol.IsAnonymousType ||
 			typeSymbol.TypeKind is TypeKind.Interface or TypeKind.Enum ||
+			typeSymbol.SpecialType == SpecialType.System_Void ||
 			typeSymbol.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T ||
 			typeSymbol is INamedTypeSymbol erasedUnion && Util.IsHostErasedUnionType(erasedUnion) ||
 			typeSymbol is INamedTypeSymbol { IsStatic: true } &&
@@ -470,9 +471,7 @@ public partial class SemanticWalker
 		// Generated bindings may put each export on its own ESM entry point. Resolve the
 		// declaration-level path first, then retain the historical containing-type fallback.
 		// 组件级入口优先，类型级入口作为兼容回退。
-		var modulePath = member is not null
-			? Util.GetECMAScriptModuleImportPath(member) ?? GetModuleImportPath(containingType)
-			: GetModuleImportPath(containingType);
+		var modulePath = Util.GetECMAScriptModuleImportPath(member) ?? GetModuleImportPath(containingType);
 		if (string.IsNullOrWhiteSpace(modulePath))
 			return false;
 
@@ -519,18 +518,15 @@ public partial class SemanticWalker
 	/// 3. 只有当调用点宿主与声明宿主在继承/接口/泛型原型定义上兼容时，才允许覆盖。
 	/// 4. 语义宿主无法恢复时不猜测源码标识符，交给后续 symbol-based 路径处理。
 	/// </summary>
-	private bool TryBuildPreferredRuntimeStaticMemberAccess(
+	private Expression? TryBuildPreferredRuntimeStaticMemberAccess(
 		ISymbol symbol,
 		SyntaxNode syntax,
 		SemanticModel semanticModel,
 		string memberName,
-		SenseArgument? context,
-		out Expression? expression)
+		SenseArgument? context)
 	{
-		expression = null;
-		var isRuntime = Util.IsECMAScriptRuntimeSymbol(symbol);
-		if (!isRuntime)
-			return false;
+		if (!Util.IsECMAScriptRuntimeSymbol(symbol))
+			return null;
 
 		var hostType = symbol switch
 		{
@@ -540,7 +536,7 @@ public partial class SemanticWalker
 
 		var runtimeHost = TryBuildRuntimeHostExpression(hostType, context);
 		if (runtimeHost is null)
-			return false;
+			return null;
 
 		// 优先用语义模型恢复调用点宿主，而不是只信语法文本。
 		// 这样 using Bytes = Uint8Array 这类别名最终仍会落到 Uint8Array，而不是 Bytes。
@@ -550,15 +546,12 @@ public partial class SemanticWalker
 		{
 			var sourceRuntimeHost = TryBuildRuntimeHostExpression(sourceHostType, context);
 			if (sourceRuntimeHost is not null)
-			{
-				expression = BuildAliasedPropertyAccess(sourceRuntimeHost, memberName, optional: false);
-				return true;
-			}
+				return BuildAliasedPropertyAccess(sourceRuntimeHost, memberName, optional: false);
 		}
 
 		// The normal runtime-host path immediately following this preference probe already
 		// resolves self-typed generic hosts. This method only claims a source-host override.
-		return false;
+		return null;
 	}
 
 	/// <summary>
@@ -2465,8 +2458,7 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 				importedProperty is not null)
 				return WithOriginIfMissing(NormalizeOptionalRead(operation.Property, importedProperty), operation);
 
-			if (TryBuildPreferredRuntimeStaticMemberAccess(operation.Property, operation.Syntax, operation.SemanticModel!, propertyName!, argument, out var preferredStaticProperty) &&
-				preferredStaticProperty is not null)
+			if (TryBuildPreferredRuntimeStaticMemberAccess(operation.Property, operation.Syntax, operation.SemanticModel!, propertyName!, argument) is { } preferredStaticProperty)
 				return WithOriginIfMissing(preferredStaticProperty, operation);
 
 			var runtimeHost = TryBuildRuntimeHostExpression(runtimeHostType, argument);
@@ -2822,8 +2814,7 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 			return importedMethod;
 		}
 
-		if (TryBuildPreferredRuntimeStaticMemberAccess(operation.Method, operation.Syntax, operation.SemanticModel!, methodName, argument, out var preferredStaticCallee) &&
-			preferredStaticCallee is not null)
+		if (TryBuildPreferredRuntimeStaticMemberAccess(operation.Method, operation.Syntax, operation.SemanticModel!, methodName, argument) is { } preferredStaticCallee)
 		{
 			return preferredStaticCallee;
 		}
@@ -3281,8 +3272,7 @@ private static bool HasPreserveAttribute(IParameterSymbol parameter)
 					TryBuildImportedModuleMember(namedRuntimeHost, methodName!, argument, out var importedMethod, targetMethod) &&
 					importedMethod is not null)
 					callee = importedMethod;
-				else if (TryBuildPreferredRuntimeStaticMemberAccess(targetMethod, syntax, semanticModel!, methodName!, argument, out var preferredStaticCallee) &&
-					preferredStaticCallee is not null)
+				else if (TryBuildPreferredRuntimeStaticMemberAccess(targetMethod, syntax, semanticModel!, methodName!, argument) is { } preferredStaticCallee)
 					callee = preferredStaticCallee;
 				else
 				{

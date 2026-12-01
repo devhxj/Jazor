@@ -330,6 +330,26 @@ public sealed partial class OrdinaryLibraryImportTests
     }
 
     [TestMethod]
+    public async Task Import_DerivedConstructorPassesValueToSingleSelectedBaseOverload()
+    {
+        using var fixture = new Fixture("""
+            namespace Ordinary;
+            public class Base
+            {
+                public int Number;
+                public Base(int value) { Number = value; }
+                public Base(string value) { Number = value.Length; }
+            }
+            public sealed class Value : Base
+            {
+                public Value(int value) : base(value) { }
+            }
+            """);
+        await fixture.Compile("public static int Run() => new Ordinary.Value(42).Number;");
+        await fixture.AssertRun(42);
+    }
+
+    [TestMethod]
     public async Task Import_MultipleSelectedConstructors_UsesBoundSelectorForSameArity()
     {
         using var fixture = new Fixture("""

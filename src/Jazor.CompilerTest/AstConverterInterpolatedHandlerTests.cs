@@ -97,6 +97,29 @@ public sealed class AstConverterInterpolatedHandlerTests
                 return trace;
             }
 
+            private static void WriteRepeated(int mode, [InterpolatedStringHandlerArgument(nameof(mode), nameof(mode))] RepeatedHandler handler, int end = 9)
+            {
+                trace += $"W{mode}{end}";
+            }
+
+            [InterpolatedStringHandler]
+            public sealed class RepeatedHandler
+            {
+                public RepeatedHandler(int literalLength, int formattedCount, int first, int second, out bool enabled)
+                {
+                    trace += $"C{first}{second}";
+                    enabled = first != 0;
+                }
+                public void AppendFormatted(int value) => trace += $"F{value}";
+            }
+
+            public static string RunRepeated(int mode)
+            {
+                trace = "";
+                WriteRepeated(mode: Mark(mode), handler: $"{Mark(4)}");
+                return trace;
+            }
+
             private static void WriteVoid(VoidHandler handler) { trace += "W"; }
 
             public static string Run(int mode)
@@ -198,7 +221,7 @@ public sealed class AstConverterInterpolatedHandlerTests
         {
             var type = context.LoadFromStream(image).GetType("Fixture")!;
             var cases = new[] { ("Run", (int?)0), ("Run", 1), ("Run", 2), ("Run", 3), ("RunNamed", null), ("RunVoid", null), ("RunOrdinary", 55),
-                ("RunConverted", null), ("RunTopLevel", 6), ("RunNested", 9), ("RunStateless", 0), ("RunStateless", 1), ("RunStateless", 2) };
+                ("RunConverted", null), ("RunRepeated", 0), ("RunRepeated", 2), ("RunTopLevel", 6), ("RunNested", 9), ("RunStateless", 0), ("RunStateless", 1), ("RunStateless", 2) };
             var assertions = new List<string>();
             foreach (var (name, value) in cases)
             {
@@ -218,7 +241,7 @@ public sealed class AstConverterInterpolatedHandlerTests
                 await File.WriteAllTextAsync(Path.Combine(root, "app.mjs"), script);
                 var testPath = Path.Combine(root, "test.mjs");
                 await File.WriteAllTextAsync(testPath, """
-                    import { Run, RunNamed, RunVoid, RunOrdinary, RunConverted, RunTopLevel, RunNested, RunStateless } from './app.mjs';
+                    import { Run, RunNamed, RunVoid, RunOrdinary, RunConverted, RunRepeated, RunTopLevel, RunNested, RunStateless } from './app.mjs';
                     import assert from 'node:assert/strict';
                     globalThis.__jazorTest('CLR interpolated string handlers', () => {
                     """ + Environment.NewLine + string.Join(Environment.NewLine, assertions) + Environment.NewLine + "});");
@@ -325,6 +348,56 @@ public sealed class AstConverterInterpolatedHandlerTests
         var location = failure.SourceLocation;
         Assert.AreEqual("interpolated-handler.cs", location.SourceTree!.FilePath);
         Assert.AreEqual("$\"{value}\"", location.SourceTree.GetText().ToString(location.SourceSpan));
+    }
+
+    [TestMethod]
+    [DataRow("""new Sink(value, $"{value}")""", "$\"{value}\"", DisplayName = "Constructor interpolation dependency")]
+    [DataRow("""Write(value, $"{new Sink(value, $"inner {value}")}")""",
+        "$\"inner {value}\"", DisplayName = "Nested constructor must not use outer invocation captures")]
+    public async Task Convert_ConstructorHandlerArgumentDependency_ReportsAuthoredInterpolation(string expression, string expected)
+    {
+        var compilation = Compile($$"""
+            public sealed class Sink
+            {
+                public Sink(int mode, [InterpolatedStringHandlerArgument(nameof(mode))] Handler handler) { }
+            }
+
+            [InterpolatedStringHandler]
+            public sealed class Handler
+            {
+                public Handler(int literalLength, int formattedCount, int mode) { }
+                public void AppendLiteral(string value) { }
+                public void AppendFormatted<T>(T value) { }
+            }
+
+            private static Sink Write(int mode, [InterpolatedStringHandlerArgument(nameof(mode))] Handler handler)
+                => new Sink(mode, handler);
+            public static Sink Run(int value) => {{expression}};
+            """);
+
+        var failure = await Assert.ThrowsExactlyAsync<OperationTransformationException>(() => Convert(compilation));
+        Assert.Contains("Receiver and argument dependencies require an ordinary method invocation", failure.Message);
+        Assert.AreEqual(expected, failure.SourceLocation.SourceTree!.GetText().ToString(failure.SourceLocation.SourceSpan));
+    }
+
+    [TestMethod]
+    public async Task Convert_ByRefHandlerArgumentDependency_ReportsAuthoredInterpolation()
+    {
+        var compilation = Compile("""
+            [InterpolatedStringHandler]
+            public sealed class Handler
+            {
+                public Handler(int literalLength, int formattedCount, ref int mode) { }
+                public void AppendFormatted(int value) { }
+            }
+
+            private static void Write(ref int mode, [InterpolatedStringHandlerArgument(nameof(mode))] Handler handler) { }
+            public static void Run(int value) => Write(ref value, $"{value}");
+            """);
+
+        var failure = await Assert.ThrowsExactlyAsync<OperationTransformationException>(() => Convert(compilation));
+        Assert.Contains("Handler argument dependencies must be passed by value", failure.Message);
+        Assert.AreEqual("$\"{value}\"", failure.SourceLocation.SourceTree!.GetText().ToString(failure.SourceLocation.SourceSpan));
     }
 
     private static CSharpCompilation Compile(string body, string additionalTypes = "")

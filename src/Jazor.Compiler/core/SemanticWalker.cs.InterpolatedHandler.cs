@@ -88,23 +88,25 @@ public partial class SemanticWalker
     public override Node? VisitInterpolatedStringHandlerArgumentPlaceholder(
         IInterpolatedStringHandlerArgumentPlaceholderOperation operation, SenseArgument argument)
     {
-        if (_handlerBody is { } handler && BelongsToHandler(operation, handler.Operation) &&
-            _handlerDependencies is { } dependencies &&
-            handler.Operation.Parent is IArgumentOperation callArgument &&
-            ReferenceEquals(callArgument.Parent, dependencies.Invocation))
-        {
-            if (operation.PlaceholderKind == InterpolatedStringArgumentPlaceholderKind.CallsiteReceiver &&
-                dependencies.Receiver is { } receiver)
-                return receiver;
+        if (_handlerBody is not { } handler || !BelongsToHandler(operation, handler.Operation))
+            return HandleTransformationFailure<Node>(operation, "Interpolated string handler argument placeholder operations are not supported outside their bound handler conversion.");
 
-            if (operation.PlaceholderKind == InterpolatedStringArgumentPlaceholderKind.CallsiteArgument &&
-                dependencies.Arguments.TryGetValue(operation.ArgumentIndex, out var value))
-                return value;
+        // An outer invocation's captures may still be live while lowering a nested
+        // constructor or indexer argument. Only use the captures for this handler's call.
+        if (_handlerDependencies is { } dependencies &&
+            ReferenceEquals(handler.Operation.Parent?.Parent, dependencies.Invocation))
+        {
+            // CreateHandlerDependencies validates and reserves each bound capture.
+            switch (operation.PlaceholderKind)
+            {
+                case InterpolatedStringArgumentPlaceholderKind.CallsiteReceiver:
+                    return dependencies.Receiver!;
+                case InterpolatedStringArgumentPlaceholderKind.CallsiteArgument:
+                    return dependencies.Arguments[operation.ArgumentIndex];
+            }
         }
 
-        return _handlerBody is { } active && BelongsToHandler(operation, active.Operation)
-            ? RejectHandler(active.Operation, "Receiver and argument dependencies require an ordinary method invocation.")
-            : HandleTransformationFailure<Node>(operation, "Interpolated string handler argument placeholder operations are not supported outside their bound handler conversion.");
+        return RejectHandler(handler.Operation, "Receiver and argument dependencies require an ordinary method invocation.");
     }
 
     private HandlerDependencies? CreateHandlerDependencies(IInvocationOperation operation, SenseArgument argument)

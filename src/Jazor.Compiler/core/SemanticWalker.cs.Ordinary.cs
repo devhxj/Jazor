@@ -2485,8 +2485,7 @@ public partial class SemanticWalker
 
 		if (propertyReference.Property.IsStatic)
 		{
-			if (TryBuildPreferredRuntimeStaticMemberAccess(propertyReference.Property, propertyReference.Syntax, propertyReference.SemanticModel!, propertyName!, argument, out var preferredStaticProperty) &&
-				preferredStaticProperty is not null)
+			if (TryBuildPreferredRuntimeStaticMemberAccess(propertyReference.Property, propertyReference.Syntax, propertyReference.SemanticModel!, propertyName!, argument) is { } preferredStaticProperty)
 				return preferredStaticProperty;
 
 			var containing = BuildFullTypeName(propertyReference.Property.ContainingType!, argument);

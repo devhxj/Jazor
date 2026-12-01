@@ -591,8 +591,11 @@ public static class Util
     /// fine-grained import seam used by generated binding surfaces; callers may fall back to
     /// the containing type when the member has no explicit path.
     /// </summary>
-    internal static string? GetECMAScriptModuleImportPath(ISymbol symbol)
+    internal static string? GetECMAScriptModuleImportPath(ISymbol? symbol)
     {
+        if (symbol is null)
+            return null;
+
         foreach (var attribute in symbol.GetAttributes())
         {
             var metadataName = attribute.AttributeClass?.ToDisplayString();
@@ -692,7 +695,7 @@ public static class Util
 
         for (ISymbol? candidate = symbol.OriginalDefinition; candidate is not null; candidate = WhiteListLookup.GetFallbackSymbol(candidate))
         {
-            for (ISymbol? current = candidate; current is not null; current = GetSupportContainingSymbol(current))
+            for (ISymbol? current = candidate; current is not null; current = current.ContainingType)
             {
                 if (current.GetAttributes().Any(static attribute =>
                     IsECMAScriptSupportMarkerAttributeData(attribute)))
@@ -704,9 +707,6 @@ public static class Util
 
         return false;
     }
-
-    private static ISymbol? GetSupportContainingSymbol(ISymbol symbol)
-        => symbol is ITypeSymbol typeSymbol ? typeSymbol.ContainingType : symbol.ContainingType;
 
     public static bool HasECMAScriptSupportMarkerBaseType(INamedTypeSymbol typeSymbol)
     {

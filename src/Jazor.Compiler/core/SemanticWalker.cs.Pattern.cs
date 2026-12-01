@@ -904,7 +904,7 @@ public partial class SemanticWalker
 		Expression targetExpr,
 		SenseArgument argument,
 		bool isIntrinsicArrayCarrier,
-		ITypeSymbol? hostType)
+		ITypeSymbol hostType)
 	{
 		if (isIntrinsicArrayCarrier)
 			return new MemberExpression(targetExpr, new Identifier("length"), computed: false, optional: false);
@@ -916,7 +916,7 @@ public partial class SemanticWalker
 			[],
 			argument,
 			"list pattern length access",
-			hostType ?? operation.LengthSymbol!.ContainingType);
+			hostType);
 	}
 
 	private Expression BuildListPatternIndexerAccess(
@@ -925,7 +925,7 @@ public partial class SemanticWalker
 		Expression indexExpr,
 		SenseArgument argument,
 		bool isIntrinsicArrayCarrier,
-		ITypeSymbol? hostType)
+		ITypeSymbol hostType)
 	{
 		if (isIntrinsicArrayCarrier)
 			return new MemberExpression(targetExpr, indexExpr, computed: true, optional: false);
@@ -937,7 +937,7 @@ public partial class SemanticWalker
 			[indexExpr],
 			argument,
 			"list pattern index access",
-			hostType ?? operation.IndexerSymbol!.ContainingType);
+			hostType);
 	}
 
 	private Expression BuildListPatternSliceAccess(
@@ -948,7 +948,7 @@ public partial class SemanticWalker
 		int sliceIndex,
 		SenseArgument argument,
 		bool isIntrinsicArrayCarrier,
-		ITypeSymbol? hostType)
+		ITypeSymbol hostType)
 	{
 		var startExpr = new NumericLiteral(sliceIndex, sliceIndex.ToString());
 		var elementsAfterSlice = listPattern.Patterns.Length - sliceIndex - 1;
@@ -983,7 +983,7 @@ public partial class SemanticWalker
 				[range],
 				argument,
 				"list pattern Range slice access",
-				hostType ?? sliceProperty.ContainingType);
+				hostType);
 			return WithOriginIfMissing(getter, slicePattern);
 		}
 
@@ -1004,7 +1004,7 @@ public partial class SemanticWalker
 			targetExpr,
 			sliceArguments,
 			argument,
-			hostType ?? sliceMethod.ContainingType);
+			hostType);
 	}
 
 	private static Expression BuildIntrinsicArraySliceAccess(Expression targetExpr, Expression startExpr, int elementsAfterSlice)

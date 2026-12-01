@@ -242,6 +242,8 @@ public sealed partial class SyntaxAuditRegressionTests
     [DataRow("public static System.Type Run() => typeof(int?);", "typeof(int?)", "stable runtime type token")]
     [DataRow("public static System.Type Run() => typeof(Choice); public enum Choice { A }", "typeof(Choice)", "stable runtime type token")]
     [DataRow("public static System.Type Run() => typeof(M);", "typeof(M)", "stable runtime type token")]
+    [DataRow("public static System.Type Run() => typeof(object);", "typeof(object)", "stable runtime type token")]
+    [DataRow("public static System.Type Run() => typeof(void);", "typeof(void)", "stable runtime type token")]
     public async Task TypeOfErasedTarget_ReportsAuthoredExpression(string members, string expression, string message)
     {
         var error = await Assert.ThrowsExactlyAsync<OperationTransformationException>(
@@ -249,6 +251,25 @@ public sealed partial class SyntaxAuditRegressionTests
         Assert.AreEqual(OperationKind.TypeOf, error.Kind);
         StringAssert.Contains(error.Message, message, StringComparison.Ordinal);
         Assert.AreEqual(expression, error.SourceLocation.SourceTree!.GetText().ToString(error.SourceLocation.SourceSpan));
+    }
+
+    [TestMethod]
+    [DataRow("string", "String")]
+    [DataRow("decimal", "Number")]
+    [DataRow("long", "BigInt")]
+    [DataRow("bool", "Boolean")]
+    [DataRow("System.Collections.Generic.Dictionary<string, int>", "Map")]
+    [DataRow("System.Collections.Generic.HashSet<int>", "Set")]
+    public async Task ConcreteTypeTokens_EmitTheMappedConstructor(string type, string constructor)
+    {
+        var script = await Compile($$"""
+            public static class M
+            {
+                public static System.Type Run() => typeof({{type}});
+            }
+            """);
+
+        StringAssert.Contains(script, $"return {constructor};", StringComparison.Ordinal);
     }
 
     [TestMethod]

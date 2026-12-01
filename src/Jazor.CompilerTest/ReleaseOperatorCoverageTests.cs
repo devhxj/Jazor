@@ -5,6 +5,115 @@ namespace Jazor.CompilerTest;
 public sealed partial class SyntaxAuditRegressionTests
 {
     [TestMethod]
+    public Task SourceCompoundAssignment_WidensIntegralOperandsAndRoundsSingleResults()
+        => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(64, """
+            public static class M
+            {
+                public sealed class Delta
+                {
+                    public static short operator +(long value, Delta delta) => (short)(value + 250);
+                    public static int operator +(float value, Delta delta) => 16777217;
+                }
+                public static bool Run()
+                {
+                    int integral = 10;
+                    float single = 0;
+                    integral += new Delta();
+                    single += new Delta();
+                    return integral == 260 && (double)single == 16777216d;
+                }
+            }
+            """, null, Expected: "true"));
+
+    [TestMethod]
+    public Task SourceCompoundAssignment_RoundsSingleInputBeforeOperatorCall()
+        => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(64, """
+            public static class M
+            {
+                public sealed class Delta
+                {
+                    public static long operator +(float left, Delta right)
+                        => (double)left == 16777216d ? 3L : 1L;
+                }
+                public static bool Run()
+                {
+                    long value = 16777217L;
+                    value += new Delta();
+                    return value == 3L;
+                }
+            }
+            """, null, Expected: "true"));
+
+    [TestMethod]
+    public Task SourceCompoundAssignment_RunsUserConversionsBeforeWriteback()
+        => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(64, """
+            public static class M
+            {
+                private static int trace;
+                public sealed class Counter
+                {
+                    public int Value;
+                    public static implicit operator int(Counter counter)
+                    {
+                        trace = trace * 10 + 1;
+                        return counter.Value;
+                    }
+                    public static implicit operator Counter(int value)
+                    {
+                        trace = trace * 10 + 4;
+                        return new Counter { Value = value };
+                    }
+                }
+                public sealed class Delta
+                {
+                    public static int operator +(int left, Delta right)
+                    {
+                        trace = trace * 10 + 3;
+                        return left + 2;
+                    }
+                }
+                private static Delta ReadDelta()
+                {
+                    trace = trace * 10 + 2;
+                    return new Delta();
+                }
+                public static bool Run()
+                {
+                    var counter = new Counter { Value = 5 };
+                    counter += ReadDelta();
+                    return trace == 1234 && counter.Value == 7;
+                }
+            }
+            """, null, Expected: "true"));
+
+    [TestMethod]
+    public Task SourceCompoundAssignment_UsesReferenceConversionsWithoutChangingIdentity()
+        => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(64, """
+            public static class M
+            {
+                public class Counter
+                {
+                    public int Value;
+                }
+                public sealed class NewCounter : Counter
+                {
+                    public static NewCounter operator +(Counter left, NewCounter right)
+                    {
+                        right.Value += left.Value;
+                        return right;
+                    }
+                }
+                public static bool Run()
+                {
+                    Counter left = new Counter { Value = 2 };
+                    NewCounter right = new NewCounter { Value = 3 };
+                    left += right;
+                    return left == right && left.Value == 5;
+                }
+            }
+            """, null, Expected: "true"));
+
+    [TestMethod]
     public Task StringEnumConversion_UsesDeclaredWireValue()
         => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(33, """
             using ECMAScript;

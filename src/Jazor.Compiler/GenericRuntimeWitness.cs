@@ -155,74 +155,61 @@ internal sealed class GenericRuntimeWitness(Compilation compilation, INamedTypeS
             SymbolEqualityComparer.Default.Equals(conversion.Operand.Type, parameter) &&
             conversion.GetConversion().IsBoxing;
 
-    private static bool ReturnedDelegateBoxesParameter(IOperation? value, IBlockOperation? block, int index, ITypeParameterSymbol parameter, IOperation functionBody)
+    private static bool ReturnedDelegateBoxesParameter(
+        IReturnOperation returned, ITypeParameterSymbol parameter,
+        System.Lazy<ILookup<ISymbol, IOperation>> bindings)
     {
-        while (true)
-        {
-            switch (value)
-            {
-                case IDelegateCreationOperation { Target: IAnonymousFunctionOperation lambda }:
-                    return OperationTree.EnumerateInFunction(lambda.Body).Any(item => BoxesParameter(item, parameter));
-                case IConversionOperation { IsImplicit: true, Operand: IConditionalOperation conditional }:
-                    value = conditional;
-                    break;
-                case IConditionalOperation conditional:
-                    if (conditional.Condition.ConstantValue is { HasValue: true, Value: bool condition })
-                        return ReturnedDelegateBoxesParameter(condition ? conditional.WhenTrue : conditional.WhenFalse, null, 0, parameter, functionBody);
-                    return ReturnedDelegateBoxesParameter(conditional.WhenTrue, null, 0, parameter, functionBody) ||
-                        ReturnedDelegateBoxesParameter(conditional.WhenFalse, null, 0, parameter, functionBody);
-                case ILocalReferenceOperation { Local.RefKind: RefKind.None, Type.TypeKind: TypeKind.Delegate } local:
-                    value = block is not null && index > 0 ? FindDelegateValue(block, ref index, local.Local) : null;
-                    if (value is null)
-                        return MayReturnBoxingDelegate(local.Local, parameter, functionBody);
-                    break;
-                default:
-                    return false;
-            }
-        }
-    }
-
-    private static bool MayReturnBoxingDelegate(ILocalSymbol local, ITypeParameterSymbol parameter, IOperation functionBody)
-    {
-        // A join can supply several bindings. Follow only locals relevant to the
-        // returned delegate, without approximating unrelated nested function bodies.
-        var bindings = OperationTree.EnumerateInFunction(functionBody).Select<IOperation, (ILocalSymbol? Local, IOperation? Value)>(static operation => operation switch
-        {
-            IVariableDeclaratorOperation { Initializer.Value: { } value } declaration => (declaration.Symbol, (IOperation?)value),
-            ISimpleAssignmentOperation { IsRef: false, Target: ILocalReferenceOperation target } assignment => (target.Local, assignment.Value),
-            _ => (null, null)
-        }).Where(static binding => binding.Local is not null).ToLookup(static binding => binding.Local!, SymbolEqualityComparer.Default);
-
-        var seen = new HashSet<ILocalSymbol>(SymbolEqualityComparer.Default) { local };
-        var pending = new Queue<IOperation>();
-        EnqueueBindings(local);
+        var block = returned.Parent as IBlockOperation;
+        var seen = new HashSet<ILocalSymbol>(SymbolEqualityComparer.Default);
+        var pending = new Stack<(IOperation? Value, IBlockOperation? Block, int Index)>();
+        pending.Push((returned.ReturnedValue, block, block?.Operations.IndexOf(returned) ?? 0));
         while (pending.Count > 0)
         {
-            switch (pending.Dequeue())
+            var (value, currentBlock, index) = pending.Pop();
+            switch (value)
             {
                 case IDelegateCreationOperation { Target: IAnonymousFunctionOperation lambda }:
                     if (OperationTree.EnumerateInFunction(lambda.Body).Any(item => BoxesParameter(item, parameter)))
                         return true;
                     break;
-                case ILocalReferenceOperation alias when seen.Add(alias.Local):
-                    EnqueueBindings(alias.Local);
-                    break;
                 case IConversionOperation { IsImplicit: true, Operand: IConditionalOperation conditional }:
-                    pending.Enqueue(conditional);
+                    pending.Push((conditional, currentBlock, index));
                     break;
-                case IConditionalOperation { WhenFalse: { } whenFalse } conditional:
-                    pending.Enqueue(conditional.WhenTrue);
-                    pending.Enqueue(whenFalse);
+                case IConditionalOperation conditional:
+                    // The condition may modify a local before either arm reads it.
+                    var constant = conditional.Condition.ConstantValue;
+                    var condition = constant.HasValue ? constant.Value as bool? : null;
+                    if (condition != false)
+                        pending.Push((conditional.WhenTrue, null, 0));
+                    if (condition != true)
+                        pending.Push((conditional.WhenFalse, null, 0));
+                    break;
+                case ILocalReferenceOperation { Local.RefKind: RefKind.None, Type.TypeKind: TypeKind.Delegate } local:
+                    if (currentBlock is not null && FindDelegateValue(currentBlock, ref index, local.Local) is { } binding)
+                        pending.Push((binding, currentBlock, index));
+                    else if (seen.Add(local.Local))
+                        foreach (var candidate in bindings.Value[local.Local])
+                            pending.Push((candidate, null, 0));
                     break;
             }
         }
-        return false;
 
-        void EnqueueBindings(ILocalSymbol symbol)
-        {
-            foreach (var (_, value) in bindings[symbol])
-                pending.Enqueue(value!);
-        }
+        return false;
+    }
+
+    private static ILookup<ISymbol, IOperation> CollectDelegateBindings(IOperation functionBody)
+    {
+        // The same lookup serves all returns in the method. Only bindings reached
+        // from a returned delegate are considered, including alternatives at joins.
+        return OperationTree.EnumerateInFunction(functionBody)
+            .Select<IOperation, (ILocalSymbol? Local, IOperation? Value)>(static operation => operation switch
+            {
+                IVariableDeclaratorOperation { Initializer.Value: { } value } declaration => (declaration.Symbol, value),
+                ISimpleAssignmentOperation { IsRef: false, Target: ILocalReferenceOperation target } assignment => (target.Local, assignment.Value),
+                _ => (null, null)
+            })
+            .Where(static binding => binding.Local is { RefKind: RefKind.None, Type.TypeKind: TypeKind.Delegate })
+            .ToLookup(static binding => (ISymbol)binding.Local!, static binding => binding.Value!, SymbolEqualityComparer.Default);
     }
 
     private static IOperation? FindDelegateValue(IBlockOperation block, ref int index, ILocalSymbol local)
@@ -274,6 +261,7 @@ internal sealed class GenericRuntimeWitness(Compilation compilation, INamedTypeS
                 compilation.GetSemanticModel(body.SyntaxTree).GetOperation(body) is not { } operation)
                 continue;
 
+            var delegateBindings = new System.Lazy<ILookup<ISymbol, IOperation>>(() => CollectDelegateBindings(operation));
             foreach (var candidate in OperationTree.EnumerateInFunction(operation))
             {
                 // Roslyn binds an omitted default(T) argument as an implicit default in the caller.
@@ -285,8 +273,7 @@ internal sealed class GenericRuntimeWitness(Compilation compilation, INamedTypeS
                 // A returned delegate exposes its body at the closed call site.
                 // Other nested functions may be unused and remain outside this scan.
                 if (BoxesParameter(candidate, parameter) ||
-                    candidate is IReturnOperation returned && ReturnedDelegateBoxesParameter(returned.ReturnedValue,
-                        returned.Parent as IBlockOperation, (returned.Parent as IBlockOperation)?.Operations.IndexOf(returned) ?? 0, parameter, operation))
+                    candidate is IReturnOperation returned && ReturnedDelegateBoxesParameter(returned, parameter, delegateBindings))
                     boxesTypeParameter = true;
 
                 if (candidate is IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, OperatorMethod: { } contract } binary &&

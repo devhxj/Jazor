@@ -462,7 +462,8 @@ public sealed class ReadonlySourceStructTests
                     if (condition)
                     {
                         unused = () => value;
-                        result = () => new object();
+                        var prior = result;
+                        result = prior;
                     }
                     return result;
                 }
@@ -487,7 +488,7 @@ public sealed class ReadonlySourceStructTests
                 private static System.Func<object> Make<T>(T value)
                 {
                     System.Func<object> result = () => value;
-                    result = () => new object();
+                    result = false ? () => value : () => new object();
                     var alias = result;
                     return alias;
                 }

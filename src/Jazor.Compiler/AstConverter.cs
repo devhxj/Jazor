@@ -1392,12 +1392,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             initializer.IsKind(SyntaxKind.ThisConstructorInitializer))
             throw new OperationTransformationException(lowering.Initializer, "The chained constructor is excluded from the runtime class.");
 
-        var parameters = new List<Node>();
-        if (lowering.Symbol.Parameters.Length > 0)
-        {
-            foreach (var parameterSymbol in lowering.Symbol.Parameters)
-                parameters.Add(ConvertParameter(parameterSymbol));
-        }
+        var parameters = lowering.Symbol.Parameters.Select(parameter => ConvertParameter(parameter)).ToList<Node>();
 
         var body = lowering.Body;
         var writableParameters = lowering.Symbol.Parameters
@@ -1718,7 +1713,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                 case IMethodSymbol accessor when accessor.AssociatedSymbol is IPropertySymbol:
                     break;
                 case IMethodSymbol ctor when ctor.MethodKind == MethodKind.Constructor:
-                    if (!ctor.IsImplicitlyDeclared && !constructorsEmitted)
+                    if (!ctor.IsImplicitlyDeclared && !constructorsEmitted && hasExplicitConstructor)
                     {
                         foreach (var parameterStorage in constructorLowerings
                                      .SelectMany(static lowering => lowering.PrimaryParameterStorage)
@@ -1738,7 +1733,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                             nodes.Add(ConvertMemberConstructor(constructorLowerings[0], baseType,
                                 hasPrimaryConstructor ? [] : instanceInitializers, cancellationToken));
                         }
-                        else if (constructorLowerings.Count > 1)
+                        else
                         {
                             nodes.Add(ConvertMemberConstructorDispatcher(symbol, constructorLowerings, baseType,
                                 hasPrimaryConstructor ? ImmutableArray<InstanceConstructorInitializer>.Empty : instanceInitializers,
@@ -2781,8 +2776,8 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
 
     private static string GetMemberFieldDeclaredName(IFieldSymbol symbol)
     {
-        if (symbol.AssociatedSymbol is IPropertySymbol && symbol.IsImplicitlyDeclared)
-            return Format.HashName(symbol.AssociatedSymbol!.OriginalDefinition.ToDisplayString(Format.NameFormat));
+        if (symbol.AssociatedSymbol is IPropertySymbol property && symbol.IsImplicitlyDeclared)
+            return Format.HashName(property.OriginalDefinition.ToDisplayString(Format.NameFormat));
 
         return Util.GetRuntimeClassFieldName(symbol);
     }
@@ -2863,8 +2858,8 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
 
     private INamedTypeSymbol? GetSupportedBaseType(INamedTypeSymbol symbol, string classKind)
     {
-        if (ReadonlySourceStruct.CanLower(symbol) || symbol.BaseType is not INamedTypeSymbol baseType ||
-            baseType.SpecialType == SpecialType.System_Object)
+        if (ReadonlySourceStruct.CanLower(symbol) ||
+            symbol.BaseType is not { SpecialType: not SpecialType.System_Object } baseType)
             return null;
 
         var walker = CreateSemanticWalker(CancellationToken.None);
@@ -2965,7 +2960,10 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         MergeImports(context);
         // A native host constructor receives its own arguments directly. Selectors
         // belong only to Jazor-generated overload dispatchers.
-        var usesSelector = !isHostBase && HasMultipleExplicitConstructors(baseType);
+        // Library projection can retain only one overload. Match the constructor
+        // emitted for the selected members so super() uses the same protocol.
+        var usesSelector = !isHostBase && baseType.InstanceConstructors.Count(candidate =>
+            !candidate.IsImplicitlyDeclared && (_options.RuntimeMemberFilter?.Invoke(candidate) ?? true)) > 1;
         if (baseInvocation is null && (constructor is not null || usesSelector || baseType.InstanceConstructors.Any(
                 static candidate => candidate.Parameters.Any(static parameter => parameter.IsParams))))
         {
@@ -2990,9 +2988,6 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         statements.Add(new NonSpecialExpressionStatement(super));
         return statements;
     }
-
-    private static bool HasMultipleExplicitConstructors(INamedTypeSymbol typeSymbol)
-        => typeSymbol.InstanceConstructors.Count(static ctor => !ctor.IsImplicitlyDeclared) > 1;
 
     private IMethodSymbol ResolveImplicitBaseConstructor(INamedTypeSymbol derivedType)
     {

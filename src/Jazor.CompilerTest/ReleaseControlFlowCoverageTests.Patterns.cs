@@ -21,6 +21,44 @@ public sealed partial class ReleaseControlFlowCoverageTests
     }
 
     [TestMethod]
+    public async Task GenericPattern_NestedMemberUsesItsOwnInputAndPreservesEvaluationCount()
+    {
+        await AssertJavaScriptAsync("""
+            private static int reads;
+            public sealed class Box<T> where T : class
+            {
+                private readonly T value;
+                public Box(T value) => this.value = value;
+                public T Value { get { reads++; return value; } }
+            }
+            private static bool Match<T>(Box<T> box) where T : class => box is { Value: T };
+            public static int Run(int kind)
+            {
+                reads = 0;
+                Box<string> box = kind == 0 ? null : new Box<string>(kind == 1 ? null : "value");
+                return (Match(box) ? 10 : 0) + reads;
+            }
+            """, """
+            assert.equal(Run(0), 0);
+            assert.equal(Run(1), 1);
+            assert.equal(Run(2), 11);
+            """);
+    }
+
+    [TestMethod]
+    public async Task GenericRuntimeCast_NestedOpaqueMemberHasNoStaticWitness()
+    {
+        var converter = CreateConverter("""
+            public sealed class Box { public object Value => "value"; }
+            private static bool Match<T>(Box box) where T : class => box is { Value: T };
+            public static bool Run() => Match<string>(new Box());
+            """, out var model);
+        var diagnostic = await Assert.ThrowsExactlyAsync<OperationTransformationException>(converter.Convert);
+        Assert.Contains("Use a value statically assignable", diagnostic.Message);
+        Assert.AreEqual("T", model.SyntaxTree.GetText().ToString(diagnostic.SourceLocation.SourceSpan));
+    }
+
+    [TestMethod]
     public async Task NominalPattern_ReferenceCastPreservesOnlyCompatibleObjects()
     {
         await AssertJavaScriptAsync("""

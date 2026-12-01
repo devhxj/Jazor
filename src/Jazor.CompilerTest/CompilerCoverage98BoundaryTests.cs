@@ -1936,10 +1936,6 @@ public sealed class CompilerCoverage98BoundaryTests
         Assert.IsNull(runtimeBase.Invoke(converter, [plainType]));
         Assert.AreSame(baseType, runtimeBase.Invoke(converter, [derivedType]));
 
-        var hasMultiple = GetPrivateStatic(typeof(AstConverter), "HasMultipleExplicitConstructors", typeof(INamedTypeSymbol));
-        Assert.IsTrue((bool)hasMultiple.Invoke(null, [baseType])!);
-        Assert.IsFalse((bool)hasMultiple.Invoke(null, [plainType])!);
-
         var prepareConstructor = GetPrivateInstance(
             typeof(AstConverter),
             "PrepareMemberConstructorLowering",

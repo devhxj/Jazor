@@ -200,9 +200,36 @@ public partial class SemanticWalker
             TryBuildBoundOperatorCall(method, operation, argument, [value]) is { } converted)
             return converted;
 
-        if (conversion.IsNumeric && IntegralWidth(target) is { Bits: > 0 } width &&
-            (IntegralWidth(source).Bits > 0 || source.SpecialType is SpecialType.System_Single or SpecialType.System_Double))
-            return ConvertIntegralValue(value, source, width, operation.IsChecked);
+        if (conversion is { IsImplicit: true, IsNumeric: true })
+        {
+            var sourceMapper = GetMapperType(source).Mapper;
+            var targetMapper = GetMapperType(target).Mapper;
+            if (targetMapper is TypeMapper.Number or TypeMapper.BigInt &&
+                (sourceMapper is TypeMapper.Number or TypeMapper.BigInt || source.SpecialType == SpecialType.System_Char))
+            {
+                // Roslyn binds an implicit conversion on each side of a source
+                // operator. Only carrier changes and single-precision rounding
+                // need runtime work for numeric widening.
+                if (source.SpecialType == SpecialType.System_Char)
+                {
+                    value = new CallExpression(
+                        new MemberExpression(value, new Identifier("charCodeAt"), computed: false, optional: false),
+                        NodeList.From<Expression>(new NumericLiteral(0, "0")), optional: false);
+                }
+
+                if (targetMapper == TypeMapper.BigInt)
+                    return sourceMapper == TypeMapper.BigInt ? value :
+                        new CallExpression(new Identifier("BigInt"), NodeList.From(value), optional: false);
+
+                if (sourceMapper == TypeMapper.BigInt)
+                    value = new CallExpression(new Identifier("Number"), NodeList.From(value), optional: false);
+
+                return target.SpecialType == SpecialType.System_Single
+                    ? new CallExpression(new MemberExpression(new Identifier("Math"), new Identifier("fround"),
+                        computed: false, optional: false), NodeList.From(value), optional: false)
+                    : value;
+            }
+        }
 
         return HandleTransformationFailure<Expression>(operation,
             $"Compound assignment conversion from '{source}' to '{target}' requires an implemented conversion protocol.");

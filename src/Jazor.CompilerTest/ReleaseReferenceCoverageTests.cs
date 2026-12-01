@@ -197,4 +197,30 @@ public sealed partial class SyntaxAuditRegressionTests
             """, null,
             Arguments: "[value => Object.hasOwn(value, '__proto__') && value.__proto__ === null && Object.getPrototypeOf(value) === Object.prototype]",
             Expected: "true"));
+    [TestMethod]
+    public Task NestedArrayInitializer_EvaluatesComputedIndexOnceAndMutatesTheExistingElement()
+        => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(113, """
+            public static class M
+            {
+                public sealed class Entry
+                {
+                    public int Value { get; set; }
+                    public int Original { get; } = 13;
+                }
+
+                public sealed class Container
+                {
+                    public Entry[] Entries { get; } = [new Entry(), new Entry()];
+                }
+
+                public static bool Run()
+                {
+                    int calls = 0;
+                    int Select() => ++calls;
+                    var container = new Container { Entries = { [Select()] = { Value = 7 } } };
+                    return calls == 1 && container.Entries[0].Value == 0 &&
+                        container.Entries[1].Value == 7 && container.Entries[1].Original == 13;
+                }
+            }
+            """, null, Expected: "true"));
 }

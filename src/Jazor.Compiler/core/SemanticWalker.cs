@@ -745,28 +745,13 @@ public sealed partial class SemanticWalker : OperationVisitor<SenseArgument, Nod
     }
 
     private static bool HasEcmascriptSupportMarker(ISymbol symbol)
-    {
-        foreach (var candidate in EnumerateSupportMarkerCandidates(symbol))
-        {
-            for (ISymbol? current = candidate; current is not null; current = GetSupportContainingSymbol(current))
-            {
-                if (current.GetAttributes().Any(static attribute =>
-                    Util.IsECMAScriptSupportMarkerAttributeData(attribute)))
-                    return true;
-            }
-        }
-
-        return false;
-    }
+        => Util.HasECMAScriptSupportMarker(symbol);
 
     private static IEnumerable<ISymbol> EnumerateSupportMarkerCandidates(ISymbol symbol)
     {
         for (ISymbol? current = symbol.OriginalDefinition; current is not null; current = WhiteListLookup.GetFallbackSymbol(current))
             yield return current;
     }
-
-    private static ISymbol? GetSupportContainingSymbol(ISymbol symbol)
-        => symbol is ITypeSymbol typeSymbol ? typeSymbol.ContainingType : symbol.ContainingType;
 
     private bool IsSymbolDeclaredInCurrentSourceBoundary(IOperation operation, ISymbol symbol)
     {
