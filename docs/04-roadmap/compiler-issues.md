@@ -1,6 +1,6 @@
 # 编译器议题与支持边界
 
-本页按语言能力索引当前跟踪的议题。每行记录可用用法与仍需单独实现的边界。议题讨论与状态以 GitHub 为准，编译器契约以[实现原则](../../src/Jazor.Compiler/ImplementationPrinciples.md)和[编译器回归说明](../../src/Jazor.CompilerTest/README.md)为准。
+本页按语言能力索引当前跟踪的议题。每行记录可用用法和已知限制。后续扩展依据实际使用场景取舍。议题讨论与状态以 GitHub 为准，编译器契约以[实现原则](../../src/Jazor.Compiler/ImplementationPrinciples.md)和[编译器回归说明](../../src/Jazor.CompilerTest/README.md)为准。
 
 ## 控制流与插值
 
