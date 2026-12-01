@@ -14,16 +14,17 @@ internal sealed class NodeEnvironment : IDisposable
             ? new NodeEmbeddingPlatformSettings
             {
                 LibNodePath = LinuxLibNodeLoader.Load(),
-                // Keep CoreCLR's SIGSEGV handler active for managed implicit null checks.
-                // V8 uses explicit Wasm bounds checks with its trap handler disabled.
-                Args = ["node", "--disable-wasm-trap-handler"],
-                // Preserve the host's standard descriptor inheritance for child processes.
-                PlatformFlags = NodejsRuntime.NodeEmbeddingPlatformFlags.EnableStdioInheritance
+                // Preserve the host's descriptors and CoreCLR's signal handling,
+                // including SIGSEGV for managed implicit null checks.
+                PlatformFlags = NodejsRuntime.NodeEmbeddingPlatformFlags.EnableStdioInheritance |
+                    NodejsRuntime.NodeEmbeddingPlatformFlags.NoDefaultSignalHandling
             }
             : null);
         AppDomain.CurrentDomain.ProcessExit += (_, _) => platform.Dispose();
         return platform;
     });
+
+    private static string _linuxProcessTitle = AppDomain.CurrentDomain.FriendlyName;
 
     private readonly Thread _thread;
     private readonly TaskCompletionSource _ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -53,6 +54,25 @@ internal sealed class NodeEnvironment : IDisposable
                     MainScript = "globalThis.require = require('node:module').createRequire(\"" + requireBase + "\");"
                 });
                 using var scope = new NodeEmbeddingNodeApiScope(runtime);
+                if (OperatingSystem.IsLinux())
+                {
+                    // libuv's title accessor retains the original argv storage after NodeApi
+                    // releases it. Keep a process-wide JS title backed by the managed host.
+                    var descriptor = new JSObject();
+                    descriptor["configurable"] = true;
+                    descriptor["enumerable"] = true;
+                    descriptor["get"] = JSValue.CreateFunction("get title", _ => Volatile.Read(ref _linuxProcessTitle));
+                    descriptor["set"] = JSValue.CreateFunction("set title", args =>
+                    {
+                        Volatile.Write(ref _linuxProcessTitle, (string)args[0].CoerceToString());
+                        return JSValue.Undefined;
+                    });
+                    var process = JSValue.Global["process"];
+                    // Remove the native accessor first. Redefining it in place reads its value.
+                    JSValue.Global["Reflect"].CallMethod("deleteProperty", process, "title");
+                    JSValue.Global["Object"].CallMethod("defineProperty", process, "title", descriptor);
+                }
+
                 var context = JSValueScope.Current.RuntimeContext;
                 context.RequireFunction = (JSFunction)JSValue.Global["require"];
                 if (progress is not null)

@@ -19,6 +19,37 @@ public sealed class NodeModuleRunnerTests
     private static int ReadLength(string? value) => value!.Length;
 
     [TestMethod]
+    public async Task EmbeddedNode_LinuxProcessTitleIsSharedAcrossEnvironments()
+    {
+        if (!OperatingSystem.IsLinux())
+            return;
+
+        const string source = """
+            exports.read = async () => require('node:process').title;
+            exports.write = async title => process.title = title;
+            """;
+        var directory = AppContext.BaseDirectory;
+        var modulePath = Path.Combine(directory, "process-title-test.cjs");
+        using var first = new NodeEnvironment(directory);
+        using var second = new NodeEnvironment(directory);
+        async Task<string> Invoke(NodeEnvironment environment, string method, params string[] arguments) =>
+            await environment.InvokeSourceAsync(source, modulePath, method, CancellationToken.None, arguments);
+
+        var originalTitle = await Invoke(first, "read");
+        Assert.AreEqual(AppDomain.CurrentDomain.FriendlyName, originalTitle);
+        const string updatedTitle = "Jazor embedded title test";
+        try
+        {
+            await Invoke(first, "write", updatedTitle);
+            Assert.AreEqual(updatedTitle, await Invoke(second, "read"));
+        }
+        finally
+        {
+            await Invoke(first, "write", originalTitle);
+        }
+    }
+
+    [TestMethod]
     public async Task RunAsync_EmbeddedModulesResolveProjectImportsWithoutStagingFiles()
     {
         var root = Path.Combine(RepositoryTemp.Root, "nodeapi-embedded", Guid.NewGuid().ToString("N"));
