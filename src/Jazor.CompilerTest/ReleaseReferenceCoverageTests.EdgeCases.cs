@@ -3,6 +3,44 @@ namespace Jazor.CompilerTest;
 public sealed partial class SyntaxAuditRegressionTests
 {
     [TestMethod]
+    public Task ConstructorInArguments_SnapshotValueReturningInvocationBeforeLaterMutation()
+        => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(113, """
+            public static class M
+            {
+                private static int slot;
+                private static int Read() => slot;
+                public sealed class Reader
+                {
+                    public int Value;
+                    public Reader(in int value, int ignored) => Value = value;
+                    public Reader(string unused) => Value = -1;
+                }
+                public static int Run()
+                {
+                    slot = 5;
+                    return new Reader(Read(), slot = 8).Value;
+                }
+            }
+            """, null, Expected: "5"));
+
+    [TestMethod]
+    [DataRow("System.Runtime.CompilerServices.Unsafe.AsRef<int>(in slot)")]
+    [DataRow("span[0]")]
+    public Task ConstructorInArguments_RejectUnsupportedLiveLocation(string expression)
+        => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(113, $$"""
+            public static class M
+            {
+                public sealed class Reader
+                {
+                    public int Value;
+                    public Reader(in int value, int ignored) => Value = value;
+                    public Reader(string unused) => Value = -1;
+                }
+                public static int Run(int slot, System.ReadOnlySpan<int> span) => new Reader({{expression}}, 0).Value;
+            }
+            """, "This constructor reference argument requires a supported live location"));
+
+    [TestMethod]
     public Task ConstructorInArguments_ReadThroughParameterFieldAndIndexedLocations()
         => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(113, """
             public static class M

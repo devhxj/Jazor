@@ -290,7 +290,8 @@ public sealed class SourceMapLayoutScenarioTests
 
     private static void AssertInvalidAbsoluteSourcePathIsPreserved(string scenarioId)
     {
-        const string sourcePath = "C:\\invalid\0source.cs";
+        var sourceRoot = Path.GetFullPath("source");
+        var sourcePath = Path.Combine(Path.GetPathRoot(sourceRoot)!, "invalid\0source.cs");
         var expression = new Identifier("value")
         {
             UserData = new SourceOrigin(sourcePath, 1, 0, 1, 5)
@@ -299,10 +300,10 @@ public sealed class SourceMapLayoutScenarioTests
         var artifact = expression.ToKnRECMAScriptWithSourceMap(
             generatedFileName: "invalid-path.mjs",
             includeSourcesContent: false,
-            sourceRootPath: "C:\\source");
+            sourceRootPath: sourceRoot);
 
         using var parsed = JsonDocument.Parse(artifact.SourceMapContent!);
-        Assert.AreEqual("C:/invalid\0source.cs", parsed.RootElement.GetProperty("sources")[0].GetString(), scenarioId);
+        Assert.AreEqual(sourcePath.Replace('\\', '/'), parsed.RootElement.GetProperty("sources")[0].GetString(), scenarioId);
         Assert.IsNotEmpty(DecodeSegments(parsed.RootElement), scenarioId);
     }
 

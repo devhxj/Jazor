@@ -5,6 +5,24 @@ namespace Jazor.CompilerTest;
 public sealed partial class SyntaxAuditRegressionTests
 {
     [TestMethod]
+    public Task SourceCompoundAssignment_WidensCharacterBeforeOperatorCall()
+        => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(64, """
+            public static class M
+            {
+                public sealed class Delta
+                {
+                    public static char operator +(long left, Delta right) => (char)(left + 1L);
+                }
+                public static bool Run()
+                {
+                    char value = 'A';
+                    value += new Delta();
+                    return value == 'B';
+                }
+            }
+            """, null, Expected: "true"));
+
+    [TestMethod]
     public Task SourceCompoundAssignment_WidensIntegralOperandsAndRoundsSingleResults()
         => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(64, """
             public static class M
@@ -339,6 +357,19 @@ public sealed partial class SyntaxAuditRegressionTests
                 public static implicit operator Number(Other value) => default;
             }
             public readonly struct Other { }
+            """, "Lifted compound assignment requires an implemented nullable conversion protocol"));
+
+    [TestMethod]
+    public Task LiftedOperators_RejectNumericWideningBeforeNullableWriteback()
+        => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(64, """
+            public static class M
+            {
+                public static int? Run(int? value, Delta? delta) => value += delta;
+            }
+            public readonly struct Delta
+            {
+                public static short operator +(int left, Delta right) => (short)(left + 1);
+            }
             """, "Lifted compound assignment requires an implemented nullable conversion protocol"));
 
     [TestMethod]

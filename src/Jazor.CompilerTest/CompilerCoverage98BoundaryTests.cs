@@ -772,7 +772,6 @@ public sealed class CompilerCoverage98BoundaryTests
         var stringEnum = compilation.GetTypeByMetadataName("StringState")!;
         var plainEnum = compilation.GetTypeByMetadataName("PlainState")!;
         var host = compilation.GetTypeByMetadataName("RuntimeHost")!;
-        var staticValue = host.GetMembers("Value").OfType<IPropertySymbol>().Single();
         var runtimeField = host.GetMembers("Field").OfType<IFieldSymbol>().Single();
         var literal = GetPrivateStatic(
             typeof(SemanticWalker),
@@ -820,26 +819,6 @@ public sealed class CompilerCoverage98BoundaryTests
             typeof(IMethodSymbol),
             typeof(Nullable<SenseArgument>));
         Assert.IsNotNull(extensionTarget.Invoke(new SemanticWalker(true), [method, null]));
-
-        var preferredRuntimeStatic = GetPrivateInstance(
-            typeof(SemanticWalker),
-            "TryBuildPreferredRuntimeStaticMemberAccess",
-            typeof(ISymbol),
-            typeof(SyntaxNode),
-            typeof(SemanticModel),
-            typeof(string),
-            typeof(Nullable<SenseArgument>),
-            typeof(Expression).MakeByRefType());
-        var preferredArguments = new object?[]
-        {
-            staticValue,
-            staticValue.DeclaringSyntaxReferences.Single().GetSyntax(),
-            compilation.GetSemanticModel(staticValue.DeclaringSyntaxReferences.Single().SyntaxTree),
-            "Value",
-            new SenseArgument(),
-            null
-        };
-        _ = preferredRuntimeStatic.Invoke(new SemanticWalker(true), preferredArguments);
     }
 
     [TestMethod]
@@ -922,23 +901,17 @@ public sealed class CompilerCoverage98BoundaryTests
             {
                 void TestMethod()
                 {
-                    var value = 1;
+                    var value = typeof(void);
                 }
             }
             """);
-        var block = CreateBlockFromCompilation(compilation, "TestClass", "TestMethod");
-        var operation = block.Operations[0];
+        var tree = compilation.SyntaxTrees.Single();
+        var syntax = tree.GetRoot().DescendantNodes().OfType<TypeOfExpressionSyntax>().Single();
+        var operation = Assert.IsInstanceOfType<ITypeOfOperation>(compilation.GetSemanticModel(tree).GetOperation(syntax));
         var walker = new SemanticWalker(true);
-
-        var runtimeToken = GetPrivateInstance(
-            typeof(SemanticWalker),
-            "BuildRuntimeTypeTokenExpression",
-            typeof(IOperation),
-            typeof(ITypeSymbol),
-            typeof(SenseArgument));
-        Assert.IsNotNull(runtimeToken.Invoke(
-            walker,
-            [operation, compilation.GetSpecialType(SpecialType.System_Void), new SenseArgument()]));
+        var failure = Assert.ThrowsExactly<OperationTransformationException>(
+            () => walker.Visit(operation, new SenseArgument()));
+        StringAssert.Contains(failure.Message, "Type 'void' does not expose a stable runtime type token");
 
         var choice = compilation.GetTypeByMetadataName("Choice")!;
         var projection = choice.GetMembers("AsText").OfType<IPropertySymbol>().Single();
@@ -2137,26 +2110,11 @@ public sealed class CompilerCoverage98BoundaryTests
         var model = compilation.GetSemanticModel(tree);
         var invocation = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Single();
         var invocationOperation = Assert.IsInstanceOfType<IInvocationOperation>(model.GetOperation(invocation));
-        var preferred = GetPrivateInstance(
-            typeof(SemanticWalker),
-            "TryBuildPreferredRuntimeStaticMemberAccess",
-            typeof(ISymbol),
-            typeof(SyntaxNode),
-            typeof(SemanticModel),
-            typeof(string),
-            typeof(Nullable<SenseArgument>),
-            typeof(Expression).MakeByRefType());
-        var preferredArguments = new object?[]
-        {
-            invocationOperation.TargetMethod,
-            invocation,
-            model,
-            "Read",
-            new SenseArgument(),
-            null
-        };
-        Assert.IsTrue((bool)preferred.Invoke(new SemanticWalker(true), preferredArguments)!);
-        Assert.IsNotNull(preferredArguments[5]);
+        var walker = new SemanticWalker(true);
+        var call = Assert.IsInstanceOfType<CallExpression>(walker.Visit(invocationOperation, new SenseArgument()));
+        var callee = Assert.IsInstanceOfType<MemberExpression>(call.Callee);
+        Assert.AreEqual("RuntimeHost", Assert.IsInstanceOfType<Identifier>(callee.Object).Name);
+        Assert.AreEqual("Read", Assert.IsInstanceOfType<Identifier>(callee.Property).Name);
 
         var compatibilityCompilation = CreateCompilation(
             """
@@ -2383,19 +2341,10 @@ public sealed class CompilerCoverage98BoundaryTests
         Assert.IsNull(resolvePatternSource.Invoke(null, [patternOperation]));
         Assert.IsNotNull(resolvePatternSource.Invoke(null, [patternOperation.Pattern]));
 
-        var resolveLocal = GetPrivateStatic(
-            typeof(SemanticWalker),
-            "TryResolveSingleAssignmentLocalInitializer",
-            typeof(ILocalReferenceOperation),
-            typeof(IOperation),
-            typeof(IOperation).MakeByRefType(),
-            typeof(bool));
-        var localReference = body.DescendantsAndSelf().OfType<ILocalReferenceOperation>()
-            .Single(reference => reference.Local.Name == "local");
-        var useSite = body.DescendantsAndSelf().OfType<IReturnOperation>().Single();
-        var localArguments = new object?[] { localReference, useSite, null, false };
-        Assert.IsTrue((bool)resolveLocal.Invoke(null, localArguments)!);
-        Assert.IsNotNull(localArguments[2]);
+        var script = new SemanticWalker(true).Visit(body, new SenseArgument())?.ToKnRECMAScript();
+        Assert.IsNotNull(script);
+        StringAssert.Contains(script, "let local = value");
+        StringAssert.Contains(script, "return local > 0");
     }
 
     [TestMethod]
@@ -3285,19 +3234,14 @@ public sealed class CompilerCoverage98BoundaryTests
             .Single(static operation => operation.MatchedType?.Name == "IContract" && operation.Parent is not IIsPatternOperation);
         Assert.IsNotNull(resolveSource.Invoke(null, [switchPattern]));
 
-        var resolveInitializer = GetPrivateStatic(
-            typeof(SemanticWalker),
-            "TryResolveSingleAssignmentLocalInitializer",
-            typeof(ILocalReferenceOperation),
-            typeof(IOperation),
-            typeof(IOperation).MakeByRefType(),
-            typeof(bool));
         foreach (var typeCheck in typeChecks)
         {
             var local = Assert.IsInstanceOfType<ILocalReferenceOperation>(typeCheck.ValueOperand);
-            var arguments = new object?[] { local, typeCheck, null, false };
-            var resolved = (bool)resolveInitializer.Invoke(null, arguments)!;
-            Assert.AreEqual(local.Local.Name == "stable", resolved);
+            var check = Assert.IsInstanceOfType<NonLogicalBinaryExpression>(
+                walker.Visit(typeCheck, new SenseArgument()));
+            Assert.AreEqual(Operator.StrictInequality, check.Operator);
+            Assert.AreEqual(local.Local.Name, Assert.IsInstanceOfType<Identifier>(check.Left).Name);
+            Assert.IsInstanceOfType<NullLiteral>(check.Right);
         }
 
         var pureChain = GetPrivateStatic(typeof(SemanticWalker), "IsPurePropertyAccessChain", typeof(Expression));

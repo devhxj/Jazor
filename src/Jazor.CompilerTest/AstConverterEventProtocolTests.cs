@@ -9,6 +9,41 @@ namespace Jazor.ComplierTest;
 public sealed class AstConverterEventProtocolTests
 {
     [TestMethod]
+    public async Task Convert_ModuleEvent_InitializesOwnerBeforeExternalSubscription()
+    {
+        await RunScenarioAsync("""
+            using System;
+
+            [ECMAScript.ECMAScriptModule("./owner.mjs")]
+            public static class Owner
+            {
+                private static int trace;
+                public static event Action? Changed;
+                static Owner() => Changed += () => trace = trace * 10 + 1;
+                public static void Mark() => trace = trace * 10 + 2;
+                public static int Raise()
+                {
+                    Changed?.Invoke();
+                    return trace;
+                }
+            }
+
+            [ECMAScript.ECMAScriptModule("./consumer.mjs")]
+            public static class Consumer
+            {
+                public static void Subscribe() => Owner.Changed += Owner.Mark;
+            }
+            """, """
+            import assert from "node:assert/strict";
+            import { Raise } from "./owner.mjs";
+            import { Subscribe } from "./consumer.mjs";
+
+            Subscribe();
+            assert.equal(Raise(), 12);
+            """, ("Owner", "owner.mjs"), ("Consumer", "consumer.mjs"));
+    }
+
+    [TestMethod]
     public async Task Convert_StaticEvents_ShareOwnerStorageAcrossModules()
     {
         const string source = """
@@ -562,6 +597,90 @@ public sealed class AstConverterEventProtocolTests
         var error = await Assert.ThrowsExactlyAsync<SymbolTransformationException>(async () => await converter.Convert());
         StringAssert.Contains(error.Message, "separate runtime state for each closed type");
         Assert.AreEqual("Changed", tree.GetText().ToString(error.SourceLocation.SourceSpan));
+    }
+
+    [TestMethod]
+    public Task Convert_HostEventHandlers_PreserveStaticAndInstanceOwnersOnRemoval()
+        => RunScenarioAsync("""
+            using System;
+            using ECMAScript;
+
+            [ECMAScript]
+            public class Recorder
+            {
+                [ECMAScriptName("write")]
+                public extern void Record(int value);
+                [ECMAScriptName("writeStatic")]
+                public static extern void RecordStatic(int value);
+            }
+
+            public static class Owner
+            {
+                private static event Action<int> Changed;
+                public static void Add(Recorder recorder)
+                {
+                    Changed += recorder.Record;
+                    Changed += Recorder.RecordStatic;
+                }
+                public static void Remove(Recorder recorder)
+                {
+                    Changed -= recorder.Record;
+                    Changed -= Recorder.RecordStatic;
+                }
+                public static void Raise(int value) => Changed?.Invoke(value);
+            }
+            """, """
+            import assert from "node:assert/strict";
+            import { Add, Remove, Raise } from "./owner.mjs";
+            globalThis.__jazorTest("native host method owners participate in handler identity", () => {
+                const trace = [];
+                globalThis.Recorder = {
+                    writeStatic(value) { assert.equal(this, Recorder); trace.push(value * 10); }
+                };
+                const recorder = {
+                    write(value) { assert.equal(this, recorder); trace.push(value); }
+                };
+                Add(recorder);
+                Raise(2);
+                Remove(recorder);
+                Raise(3);
+                assert.deepEqual(trace, [2, 20]);
+            });
+            """, ("Owner", "owner.mjs"));
+
+    [TestMethod]
+    public async Task Convert_ImportedEventHandler_UsesTheSameExportForSubscriptionAndRemoval()
+    {
+        var compilation = CompileSource("""
+            using System;
+            using ECMAScript;
+
+            [ECMAScript]
+            public static class Recorder
+            {
+                [ECMAScript("./recorder.mjs")]
+                [ECMAScriptName("record")]
+                public static extern void Record(int value);
+            }
+
+            public static class Owner
+            {
+                private static event Action<int> Changed;
+                public static void Add() => Changed += Recorder.Record;
+                public static void Remove() => Changed -= Recorder.Record;
+            }
+            """, out var tree);
+        var owner = compilation.GetTypeByMetadataName("Owner")!;
+        var converter = new AstConverter(owner, compilation.GetSemanticModel(tree));
+
+        var module = (await converter.Convert())!;
+        var script = module.ToKnRECMAScript();
+        var import = module.Body.OfType<Acornima.Ast.ImportDeclaration>().Single();
+        Assert.AreEqual("./recorder.mjs", import.Source.Value);
+        var specifier = (Acornima.Ast.ImportSpecifier)import.Specifiers.Single();
+        Assert.AreEqual("record", ((Acornima.Ast.Identifier)specifier.Imported).Name);
+        var callback = System.Text.RegularExpressions.Regex.Escape(specifier.Local.Name);
+        Assert.HasCount(2, System.Text.RegularExpressions.Regex.Matches(script, $@"\({callback}, void 0\)"));
     }
 
     private static async Task RunScenarioAsync(string source, string script, params (string Type, string OutputPath)[] modules)

@@ -239,10 +239,8 @@ public sealed class OrdinaryLibraryImportPlan
                 case IMethodReferenceOperation method: Add(method.Method); break;
                 case IPropertyReferenceOperation property:
                     Add(property.Property);
-                    var isWrite = property.Parent is ISimpleAssignmentOperation assignment && ReferenceEquals(assignment.Target, property);
-                    var isReadWrite = property.Parent is ICompoundAssignmentOperation or IIncrementOrDecrementOperation;
-                    if (!isWrite || isReadWrite) Add(property.Property.GetMethod);
-                    if (isWrite || isReadWrite) Add(property.Property.SetMethod);
+                    foreach (var accessor in GetPropertyAccessors(property))
+                        Add(accessor);
                     break;
                 case IListPatternOperation list:
                     // Roslyn puts the selected members on the pattern operations rather
@@ -266,6 +264,21 @@ public sealed class OrdinaryLibraryImportPlan
 
         static bool IsMetadata(SyntaxNode node) => node is AttributeSyntax or
             InvocationExpressionSyntax { Expression: IdentifierNameSyntax { Identifier.ValueText: "nameof" } };
+    }
+
+    private static IEnumerable<IMethodSymbol?> GetPropertyAccessors(IPropertyReferenceOperation property)
+    {
+        var isWrite = property.Parent is ISimpleAssignmentOperation assignment && ReferenceEquals(assignment.Target, property);
+        var isReadWrite = property.Parent switch
+        {
+            ICompoundAssignmentOperation compound => ReferenceEquals(compound.Target, property),
+            IIncrementOrDecrementOperation update => ReferenceEquals(update.Target, property),
+            _ => false
+        };
+        if (!isWrite)
+            yield return property.Property.GetMethod;
+        if (isWrite || isReadWrite)
+            yield return property.Property.SetMethod;
     }
 
     private void AddDeconstructionMethods(DeconstructionInfo deconstruction)
@@ -331,23 +344,36 @@ public sealed class OrdinaryLibraryImportPlan
                 var model = library.Compilation.GetSemanticModel(body.SyntaxTree);
                 foreach (var node in body.DescendantNodesAndSelf())
                 {
-                    var target = model.GetOperation(node, _cancellationToken) switch
+                    var operation = model.GetOperation(node, _cancellationToken);
+                    // An initializer can reach a setter through assignment or read-modify-write.
+                    // Follow the same accessors as member collection so both bodies are checked.
+                    if (operation is IPropertyReferenceOperation property)
                     {
-                        IInvocationOperation invocation => (ISymbol)invocation.TargetMethod,
+                        foreach (var accessor in GetPropertyAccessors(property))
+                            EnqueueDependency(accessor);
+                        continue;
+                    }
+
+                    EnqueueDependency(operation switch
+                    {
+                        IInvocationOperation invocation => invocation.TargetMethod,
                         IObjectCreationOperation creation => creation.Constructor,
                         IFieldReferenceOperation field when !field.Field.HasConstantValue => field.Field,
-                        IPropertyReferenceOperation property => property.Property.GetMethod,
                         _ => null
-                    };
-                    if (target?.ContainingAssembly is null || !_inputs.Contains(target.ContainingAssembly.Name) ||
-                        HasExistingImplementation(target)) continue;
-                    if (!target.ContainingAssembly.Identity.Equals(member.ContainingAssembly.Identity) ||
-                        LibrarySymbolIdentity.TypeName(target.ContainingType) != LibrarySymbolIdentity.TypeName(member.ContainingType))
-                        throw new NotSupportedException($"Imported static initializer '{member}' depends on another library type '{target.ContainingType}'. Cross-type initialization requires a lazy type-initialization protocol and is not supported by this import slice.");
-                    if (!visited.Add(target.OriginalDefinition)) continue;
-                    foreach (var declaration in target.DeclaringSyntaxReferences)
-                        pending.Enqueue(declaration.GetSyntax(_cancellationToken));
+                    });
                 }
+            }
+
+            void EnqueueDependency(ISymbol? target)
+            {
+                if (target?.ContainingAssembly is null || !_inputs.Contains(target.ContainingAssembly.Name) ||
+                    HasExistingImplementation(target)) return;
+                if (!target.ContainingAssembly.Identity.Equals(member.ContainingAssembly.Identity) ||
+                    LibrarySymbolIdentity.TypeName(target.ContainingType) != LibrarySymbolIdentity.TypeName(member.ContainingType))
+                    throw new NotSupportedException($"Imported static initializer '{member}' depends on another library type '{target.ContainingType}'. Cross-type initialization requires a lazy type-initialization protocol and is not supported by this import slice.");
+                if (!visited.Add(target.OriginalDefinition)) return;
+                foreach (var declaration in target.DeclaringSyntaxReferences)
+                    pending.Enqueue(declaration.GetSyntax(_cancellationToken));
             }
         }
     }

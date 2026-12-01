@@ -843,10 +843,12 @@ public partial class SemanticWalker
 	}
 
 	private static bool IsStaticallyCompatibleStructuralPattern(IRecursivePatternOperation operation)
+		=> IsStaticallyCompatibleStructuralType(operation, operation.InputType, operation.MatchedType);
+
+	private static bool IsStaticallyCompatibleStructuralType(IOperation operation, ITypeSymbol inputType, ITypeSymbol targetType)
 	{
-		var inputType = UnwrapNullableValueType(operation.InputType);
 		var compilation = (CSharpCompilation)operation.SemanticModel!.Compilation;
-		var conversion = compilation.ClassifyConversion(inputType, operation.MatchedType);
+		var conversion = compilation.ClassifyConversion(UnwrapNullableValueType(inputType), targetType);
 		return conversion.IsImplicit && (conversion.IsIdentity || conversion.IsReference);
 	}
 
@@ -1267,6 +1269,18 @@ public partial class SemanticWalker
 			return PrependEvaluation(initialization,
 				BuildErasedTypeParameterMatch(operation, source, sourceStaticType, typeParameter, value));
 
+		// Typed record inputs already carry the CLR contract. Testing an erased
+		// object for the same record still requires unavailable nominal identity.
+		var structuralInput = (operation as IPatternOperation)?.InputType ?? sourceStaticType;
+		if (typeSymbol is INamedTypeSymbol structuralType && IsStructuralType(structuralType) &&
+			structuralInput is not null && IsStaticallyCompatibleStructuralType(operation, structuralInput, structuralType))
+		{
+			var matches = structuralInput.IsValueType && !IsNullableType(structuralInput)
+				? (Expression)new BooleanLiteral(true, "true")
+				: new NonLogicalBinaryExpression(Operator.StrictInequality, value, Null);
+			return PrependEvaluation(initialization, matches);
+		}
+
 		// Explicit host scalars describe JS value domains, not CLR boxing identities.
 		// In particular, erased host unions must still project Number/BigInt by typeof.
 		if (!Util.HasECMAScriptSupportMarker(typeSymbol) &&
@@ -1403,7 +1417,7 @@ public partial class SemanticWalker
 			// Valid C# local initializers without reassignment form an acyclic graph
 			// under definite assignment; avoid a speculative provenance/dataflow walk.
 			if (current is ILocalReferenceOperation local &&
-				TryResolveSingleAssignmentLocalInitializer(local, useSite, out var initializer, requireImmutable: true))
+				TryResolveSingleAssignmentLocalInitializer(local, useSite, out var initializer))
 			{
 				current = initializer;
 				continue;
@@ -1532,7 +1546,7 @@ public partial class SemanticWalker
 				}
 			}
 			if (source is ILocalReferenceOperation local &&
-				TryResolveSingleAssignmentLocalInitializer(local, useSite, out var initializer, requireImmutable: true))
+				TryResolveSingleAssignmentLocalInitializer(local, useSite, out var initializer))
 			{
 				source = initializer;
 				continue;
@@ -1803,8 +1817,7 @@ public partial class SemanticWalker
 	private static bool TryResolveSingleAssignmentLocalInitializer(
 		ILocalReferenceOperation localReference,
 		IOperation useSiteOperation,
-		out IOperation initializerValue,
-		bool requireImmutable = false)
+		out IOperation initializerValue)
 	{
 		initializerValue = null!;
 
@@ -1812,7 +1825,7 @@ public partial class SemanticWalker
 		if (local.DeclaringSyntaxReferences.Length != 1)
 			return false;
 
-		if (HasLocalWrite(local, useSiteOperation, requireImmutable))
+		if (HasLocalWrite(local, useSiteOperation))
 			return false;
 
 		var declarationSyntax = local.DeclaringSyntaxReferences[0].GetSyntax();
@@ -1824,20 +1837,16 @@ public partial class SemanticWalker
 		return true;
 	}
 
-	private static bool HasLocalWrite(ILocalSymbol local, IOperation useSiteOperation, bool requireImmutable)
+	private static bool HasLocalWrite(ILocalSymbol local, IOperation useSiteOperation)
 	{
 		var root = useSiteOperation;
 		while (root.Parent is not null)
 			root = root.Parent;
 
-		var usePosition = useSiteOperation.Syntax.SpanStart;
+		// A lexically later write can reach this check on a subsequent loop iteration.
+		// All initializer-based type proofs therefore require an immutable local.
 		foreach (var operation in root.Descendants())
 		{
-			// A lexically later write can run before this check on a subsequent
-			// loop iteration. Provenance-based type proofs require an immutable local.
-			if (!requireImmutable && operation.Syntax.SpanStart >= usePosition)
-				continue;
-
 			if (WritesToLocal(operation, local))
 				return true;
 		}

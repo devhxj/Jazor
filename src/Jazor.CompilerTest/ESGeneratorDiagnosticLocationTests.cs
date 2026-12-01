@@ -9,6 +9,35 @@ namespace Jazor.CompilerTest;
 public sealed class ESGeneratorDiagnosticLocationTests
 {
     [TestMethod]
+    public void ModuleGeneration_InvalidOutputPathReportsItsDeclarationAndKeepsOtherModules()
+    {
+        var invalid = Parse("""
+            using ECMAScript;
+            [ECMAScriptModule("../invalid.mjs")]
+            public static class InvalidPath { public static int Run() => 1; }
+            """, "InvalidPath.cs");
+        var valid = Parse("""
+            using ECMAScript;
+            [ECMAScriptModule("valid.mjs")]
+            public static class ValidPath { public static int Run() => 2; }
+            """, "ValidPath.cs");
+        var compilation = CSharpCompilation.Create("ModulePaths", [invalid, valid],
+            TestMetadataReferences.Net11.Add(MetadataReference.CreateFromFile(typeof(ECMAScript.ECMAScriptModuleAttribute).Assembly.Location)),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var result = CSharpGeneratorDriver.Create(new ESGenerator().AsSourceGenerator())
+            .RunGenerators(compilation).GetRunResult();
+
+        var diagnostic = result.Diagnostics.Single();
+        Assert.AreEqual("JAZORG001", diagnostic.Id);
+        Assert.AreSame(invalid, diagnostic.Location.SourceTree);
+        Assert.Contains("cannot escape the output directory", diagnostic.GetMessage());
+        Assert.Contains("../invalid.mjs", invalid.GetText().ToString(diagnostic.Location.SourceSpan));
+        var generated = result.GeneratedTrees.Single().GetText().ToString();
+        Assert.Contains("valid.mjs", generated);
+        Assert.DoesNotContain("InvalidPath", generated);
+    }
+
+    [TestMethod]
     [DataRow("public static object Run(dynamic x) => x.Value;", "x.Value", "Dynamic member references")]
     [DataRow("private static int value; public static ref int Run() => ref value;", "Run", "Source ref returns")]
     public void ModuleGenerationFailure_PointsToAuthoredSourceInAnotherPart(

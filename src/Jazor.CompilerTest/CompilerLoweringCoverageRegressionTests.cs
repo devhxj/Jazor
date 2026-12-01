@@ -2785,6 +2785,8 @@ public sealed class CompilerLoweringCoverageRegressionTests
 
             public sealed class Holder
             {
+                public static int Forward(Holder holder) => holder.Read(7);
+
                 public int Property { get; set; }
 
                 public int Read(int value)
@@ -2862,22 +2864,15 @@ public sealed class CompilerLoweringCoverageRegressionTests
         Assert.IsFalse((bool)enumerableIntrinsic.Invoke(walker, enumerableArguments)!);
         Assert.IsNull(enumerableArguments[4]);
 
-        var preferredStatic = typeof(SemanticWalker).GetMethod(
-            "TryBuildPreferredRuntimeStaticMemberAccess",
-            BindingFlags.Instance | BindingFlags.NonPublic)!;
-        var syntax = readMethod.DeclaringSyntaxReferences.Single().GetSyntax();
-        var semanticModel = compilation.GetSemanticModel(compilation.SyntaxTrees.Single());
-        var preferredArguments = new object?[]
-        {
-            readMethod,
-            syntax,
-            semanticModel,
-            "Read",
-            null,
-            null
-        };
-        Assert.IsFalse((bool)preferredStatic.Invoke(walker, preferredArguments)!);
-        Assert.IsNull(preferredArguments[5]);
+        var tree = compilation.SyntaxTrees.Single();
+        var model = compilation.GetSemanticModel(tree);
+        var invocation = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Single();
+        var operation = Assert.IsInstanceOfType<IInvocationOperation>(model.GetOperation(invocation));
+        var call = Assert.IsInstanceOfType<Acornima.Ast.CallExpression>(walker.Visit(operation, new SenseArgument()));
+        var callee = Assert.IsInstanceOfType<Acornima.Ast.MemberExpression>(call.Callee);
+        Assert.AreEqual("holder", Assert.IsInstanceOfType<Acornima.Ast.Identifier>(callee.Object).Name);
+        Assert.AreEqual(Util.GetConfigOrSymbolName(readMethod),
+            Assert.IsInstanceOfType<Acornima.Ast.Identifier>(callee.Property).Name);
 
         var runtimeStatics = compilation.GetTypeByMetadataName("RuntimeStatics")!;
         var runtimeStaticMethod = runtimeStatics.GetMembers("Read").OfType<IMethodSymbol>().Single();

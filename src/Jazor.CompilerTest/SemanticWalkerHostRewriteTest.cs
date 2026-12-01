@@ -621,6 +621,90 @@ public sealed class SemanticWalkerHostRewriteTest
         Assert.AreEqual(1, host.CreationCount);
     }
 
+    [TestMethod]
+    public void CompositeHost_EventOverridesAndCompilerOwnedEventsCanCoexist()
+    {
+        var block = GetBlockOperation("""
+            static class TestClass
+            {
+                static event Action Projected;
+                static event Action Native;
+                static Action TestMethod(Action listener)
+                {
+                    Projected += listener;
+                    Projected -= listener;
+                    Native += listener;
+                    Native -= listener;
+                    var current = Native;
+                    return Projected;
+                }
+            }
+            """);
+        var module = block.SemanticModel!.GetEnclosingSymbol(block.Syntax.SpanStart)!.ContainingType;
+        var walker = new SemanticWalker(module)
+        {
+            Host = new CompositeSemanticWalkerHost(new PassiveSemanticWalkerHost(), new EventProjectionHost())
+        };
+
+        var script = walker.Visit(block, new SenseArgument())!.ToKnRECMAScript();
+
+        _ = new Acornima.Parser().ParseModule($"function test(listener) {script}");
+        StringAssert.Contains(script, "subscribe(listener);", StringComparison.Ordinal);
+        StringAssert.Contains(script, "unsubscribe(listener);", StringComparison.Ordinal);
+        StringAssert.Contains(script, "$event_add_", StringComparison.Ordinal);
+        StringAssert.Contains(script, "$event_remove_", StringComparison.Ordinal);
+        StringAssert.Contains(script, "let current = $event_snapshot_", StringComparison.Ordinal);
+        StringAssert.Contains(script, "return projectedSnapshot;", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public void RewriteCatchClauseParameterIdentifier_BindsReferencesAndBareRethrowToHostName()
+    {
+        var block = GetBlockOperation("""
+            class TestClass
+            {
+                void TestMethod()
+                {
+                    try { Console.WriteLine("start"); }
+                    catch (Exception error) { Console.WriteLine(error.Message); throw; }
+                }
+            }
+            """);
+        var walker = new SemanticWalker(true)
+        {
+            Host = new CompositeSemanticWalkerHost(new PassiveSemanticWalkerHost(), new CatchAliasHost())
+        };
+
+        var script = walker.Visit(block, new SenseArgument())!.ToKnRECMAScript();
+
+        _ = new Acornima.Parser().ParseModule($"function test() {script}");
+        StringAssert.Contains(script, "catch (caught)", StringComparison.Ordinal);
+        StringAssert.Contains(script, "console.log(caught.message);", StringComparison.Ordinal);
+        StringAssert.Contains(script, "throw caught;", StringComparison.Ordinal);
+    }
+
+    private sealed class EventProjectionHost : SemanticWalkerHost
+    {
+        public override Expression? RewriteEventAssignment(IEventAssignmentOperation operation, SenseArgument argument)
+            => operation.EventReference is IEventReferenceOperation { Event.Name: "Projected" } &&
+               operation.HandlerValue is IParameterReferenceOperation handler
+                ? new CallExpression(new Identifier(operation.Adds ? "subscribe" : "unsubscribe"),
+                    Acornima.Ast.NodeList.From<Expression>(new Identifier(handler.Parameter.Name)), optional: false)
+                : null;
+
+        public override Expression? RewriteEventReference(IEventReferenceOperation operation, SenseArgument argument)
+            => operation.Event.Name == "Projected" ? new Identifier("projectedSnapshot") : null;
+    }
+
+    private sealed class CatchAliasHost : SemanticWalkerHost
+    {
+        public override Identifier? RewriteCatchClauseParameterIdentifier(ICatchClauseOperation operation, ILocalSymbol local, SenseArgument argument)
+            => local.Name == "error" ? new Identifier("caught") : null;
+
+        public override Expression? RewriteLocalReference(ILocalReferenceOperation operation, SenseArgument argument)
+            => operation.Local.Name == "error" ? new Identifier("caught") : null;
+    }
+
     private static IBlockOperation GetBlockOperation(string code)
     {
         var usings =

@@ -69,6 +69,8 @@ public sealed class ReleasePreBaseInitializerCoverageTests
     [TestMethod]
     [DataRow("Observed = Read();", "", DisplayName = "Derived private helper")]
     [DataRow("var self = this; Observed = self.Read();", "", DisplayName = "Stable this alias")]
+    [DataRow("var first = this; var second = first; Observed = second.Read();", "",
+        DisplayName = "Transitive stable receiver aliases")]
     [DataRow("Observed = ReadThroughHelper();", "protected int ReadThroughHelper() => Read();", DisplayName = "Fixed protected helpers")]
     public async Task Convert_BaseConstructorInvokesOverrideHelper_ReportsDerivedStorageRead(
         string body, string helper)

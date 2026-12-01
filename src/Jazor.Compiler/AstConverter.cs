@@ -1284,7 +1284,12 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
 
             var method = (MethodDefinition)node;
             var name = (Identifier)method.Key;
-            statements.Add(new FunctionDeclaration(name, method.Value.Params, (FunctionBody)method.Value.Body,
+            var body = (FunctionBody)method.Value.Body;
+            // Custom accessors already go through ConvertMemberMethod. Synthesized
+            // accessors need the same guard before touching the module's event storage.
+            if (EventLowering.HasFieldLikeStorage(symbol) && GetExplicitStaticConstructor(symbol.ContainingType) is not null)
+                body = PrependStaticInitialization(body, symbol.ContainingType);
+            statements.Add(new FunctionDeclaration(name, method.Value.Params, body,
                 generator: false, async: false) { UserData = method.UserData });
             if (exportAccessors && name.Name != EventLowering.GetSnapshotMethodName(symbol))
                 statements.Add(CreateNamedExport(name.Name, name.Name));
@@ -2584,20 +2589,22 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             while (root.Parent is { } parent)
                 root = parent;
 
-            // Only follow a direct alias whose uses are instance receivers. Assignments,
-            // ref arguments and escapes make the alias uncertain for the entire body.
-            return root.Descendants().OfType<IVariableDeclaratorOperation>().Any(declaration =>
-                    SymbolEqualityComparer.Default.Equals(declaration.Symbol, local.Local) &&
-                    declaration.Initializer?.Value is IInstanceReferenceOperation
-                        { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }) &&
-                root.Descendants().OfType<ILocalReferenceOperation>()
+            // Follow chains of local declarations whose uses only receive calls or
+            // initialize another value alias. Reassignments, ref arguments and escapes
+            // make the alias uncertain for the entire body.
+            var initializer = root.Descendants().OfType<IVariableDeclaratorOperation>()
+                .FirstOrDefault(declaration => SymbolEqualityComparer.Default.Equals(declaration.Symbol, local.Local))
+                ?.Initializer?.Value;
+            return root.Descendants().OfType<ILocalReferenceOperation>()
                     .Where(reference => SymbolEqualityComparer.Default.Equals(reference.Local, local.Local))
                     .All(reference => reference.Parent switch
                     {
                         IInvocationOperation invocation => invocation.Instance == reference,
                         IMemberReferenceOperation member => member.Instance == reference,
+                        IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol.RefKind: RefKind.None } } => true,
                         _ => false
-                    });
+                    }) && initializer is not null && initializer.Syntax.SpanStart < local.Syntax.SpanStart &&
+                IsConstructionReceiver(initializer);
         }
 
         static IEnumerable<IOperation> EnumeratePotentiallyInvokedOperations(IOperation body)
