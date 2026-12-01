@@ -19,7 +19,7 @@ internal sealed class GenericRuntimeWitness(Compilation compilation, INamedTypeS
 
     private sealed record Usage(HashSet<IMethodSymbol> Contracts, HashSet<IMethodSymbol> ForwardedMethods, bool UsesDefault, bool BoxesTypeParameter);
 
-    internal readonly record struct Slot(IMethodSymbol? Contract, BinaryOperatorKind Kind, string Name);
+    internal readonly record struct Slot(IMethodSymbol? Contract, string Name);
 
     internal const string DefaultSlotName = "$jazorWitness_default";
 
@@ -40,7 +40,7 @@ internal sealed class GenericRuntimeWitness(Compilation compilation, INamedTypeS
         {
             foreach (var slot in GetSlots(method))
             {
-                if (slot.Kind == operation.OperatorKind && SymbolEqualityComparer.Default.Equals(slot.Contract, contract.OriginalDefinition))
+                if (SymbolEqualityComparer.Default.Equals(slot.Contract, contract.OriginalDefinition))
                 {
                     witness = slot;
                     return true;
@@ -130,10 +130,10 @@ internal sealed class GenericRuntimeWitness(Compilation compilation, INamedTypeS
         }
 
         var slots = contracts.OrderBy(contract => contract.MetadataName, System.StringComparer.Ordinal)
-            .Select(contract => new Slot(contract, BinaryOperatorKind.Add, "$jazorWitness_" + contract.MetadataName))
+            .Select(contract => new Slot(contract, "$jazorWitness_" + contract.MetadataName))
             .ToImmutableArray();
         if (usesDefault)
-            slots = slots.Add(new Slot(null, default, DefaultSlotName));
+            slots = slots.Add(new Slot(null, DefaultSlotName));
         _slots.TryAdd(method, slots);
         return slots;
     }
@@ -272,8 +272,9 @@ internal sealed class GenericRuntimeWitness(Compilation compilation, INamedTypeS
 
                 // A returned delegate exposes its body at the closed call site.
                 // Other nested functions may be unused and remain outside this scan.
-                if (BoxesParameter(candidate, parameter) ||
-                    candidate is IReturnOperation returned && ReturnedDelegateBoxesParameter(returned, parameter, delegateBindings))
+                if (!boxesTypeParameter && (BoxesParameter(candidate, parameter) ||
+                    candidate is IReturnOperation { ReturnedValue: not null } returned &&
+                    ReturnedDelegateBoxesParameter(returned, parameter, delegateBindings)))
                     boxesTypeParameter = true;
 
                 if (candidate is IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, OperatorMethod: { } contract } binary &&

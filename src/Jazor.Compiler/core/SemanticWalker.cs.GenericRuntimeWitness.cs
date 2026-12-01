@@ -52,19 +52,19 @@ public partial class SemanticWalker
                     ? new ArrowFunctionExpression(NodeList.Empty<Node>(),
                         BuildDefaultValueExpression(operation, type, argument), expression: true, async: false)
                     : type is INamedTypeSymbol concrete
-                        ? BuildOperatorWitness(operation, argument, concrete, slot.Contract, slot.Kind)
+                        ? BuildOperatorWitness(operation, argument, concrete, slot.Contract)
                         : HandleTransformationFailure<Expression>(operation, GenericRuntimeWitness.ClosedCallRequired));
     }
 
     private Expression BuildOperatorWitness(
-        IInvocationOperation operation, SenseArgument argument, INamedTypeSymbol concrete, IMethodSymbol operatorContract, BinaryOperatorKind kind)
+        IInvocationOperation operation, SenseArgument argument, INamedTypeSymbol concrete, IMethodSymbol operatorContract)
     {
         var left = new Identifier("$left");
         var right = new Identifier("$right");
         var isChecked = operatorContract.MetadataName == "op_CheckedAddition";
         Expression? body = null;
         if (IntegralWidth(concrete).Bits > 0)
-            body = IntegralBinary(kind, left, right, concrete, isChecked);
+            body = IntegralBinary(BinaryOperatorKind.Add, left, right, concrete, isChecked);
         else if (concrete.SpecialType == SpecialType.System_Double)
             body = new NonLogicalBinaryExpression(Operator.Addition, left, right);
         else if (concrete.SpecialType == SpecialType.System_Single)
