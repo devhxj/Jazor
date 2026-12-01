@@ -2,6 +2,8 @@
 
 本页按语言能力索引当前跟踪的议题。每行记录可用用法和已知限制。后续扩展依据实际使用场景取舍。议题讨论与状态以 GitHub 为准，编译器契约以[实现原则](../../src/Jazor.Compiler/ImplementationPrinciples.md)和[编译器回归说明](../../src/Jazor.CompilerTest/README.md)为准。
 
+标为「暂缓」的议题已有语言复现，但本次复盘尚未发现受阻的组件、宿主 API 或导入库。有具体调用受阻时，再按该调用需要的语义评估。已确认生成结果错误的用法优先修复。
+
 ## 控制流与插值
 
 | 议题 | 当前契约 |
@@ -18,6 +20,7 @@
 
 | 议题 | 当前契约 |
 | --- | --- |
+| [#28](https://github.com/devhxj/Jazor/issues/28) 闭合泛型的静态状态 | 暂缓。擦除类型实参后，`G<int>` 和 `G<string>` 会共用同一静态字段。分别存储并初始化这些字段，需要让不同模块能识别同一个闭合类型。 |
 | [#43](https://github.com/devhxj/Jazor/issues/43) `this(...)` | 按 Roslyn 绑定的目标依次求值 `this` 链，到达终点后只调用一次基类构造器，再逆序执行各构造器体。派生类型的 `this(...)` 链含实例初始化器时在源码处诊断。普通派生构造器先求值初始化器，再求值基类实参。基类构造器直接或经当前实例的私有源码方法调用重写成员时，若重写成员访问派生初始化存储，在初始化器处诊断。属性读取检查 getter，简单赋值检查 setter，读改写检查两者。即使在 lambda 或局部函数中也会检查可能的调用；未被引用的局部委托可安全声明。通过接收者别名、重写成员里另一个方法或不透明的外部基类访问派生存储时，仍可能观察到不同的状态。 |
 | [#45](https://github.com/devhxj/Jazor/issues/45) 基类初始化器的 `ref/out` | 单个或重载的已生成基类构造器可直接接收同一 `ref/out` 位置，构造器和调用方能立即看到写入，异常也保留已发生的写入。 |
 | [#46](https://github.com/devhxj/Jazor/issues/46) 构造重载的 `ref` | 按绑定符号选择 `ref` 重载，保留局部、参数、字段和数组元素的位置别名。接收者和索引只求值一次，空接收者或越界会在求值后续实参前失败。 |
@@ -32,14 +35,23 @@
 | [#55](https://github.com/devhxj/Jazor/issues/55) 普通 struct | 支持只含不可变标量状态的普通源码 `struct`，包括显式构造、零初始化、按值使用和实例解构。仅有标量字段的布局也可在构造器中写入、构造后读取。构造后的字段变更、装箱与一般嵌套可变布局仍受限。模块内绑定到单类型参数静态方法的闭合调用和方法组可诊断源码标量结构的装箱，包括公开方法和同参数转发。若方法直接返回 lambda，或用 lambda 初始化单个局部委托后下一条语句就返回它，闭合调用也会检查其中的装箱。外部开放调用、委托别名和更复杂的赋值或返回路径仍可能让两次装箱共享对象身份。 |
 | [#56](https://github.com/devhxj/Jazor/issues/56) `ref struct` | 无 byref 字段的标量 `ref struct` 支持构造、`default` 和按值使用。不可变状态及只在构造器内写入的字段布局沿用普通 `struct` 的值语义，逃逸由 Roslyn 校验。byref 字段和持久引用在源码处诊断。 |
 
+#43 和 #55 的已复现路径保留源码诊断。#43 的基类构造器经私有方法调用派生重写，CLR 读到字段值 `7`，原生成代码在派生私有字段就绪前读取它，抛出 `TypeError`。#55 的委托对同一结构体执行两次装箱，CLR 的 `ReferenceEquals` 返回 `false`，原生成代码返回 `true`。后续按可复现的错误路径修复，完整模拟 CLR 构造与装箱协议暂缓。
+
 相关回归见[构造器引用参数](../../src/Jazor.CompilerTest/AstConverterConstructorRefOutScenarioTests.cs)与[源码值类型](../../src/Jazor.CompilerTest/ReadonlySourceStructTests.cs)。
+
+## 接口分派
+
+| 议题 | 当前契约 |
+| --- | --- |
+| [#76](https://github.com/devhxj/Jazor/issues/76) 显式接口实现 | 暂缓通用分派。派生类可以显式重新实现基类已实现的接口成员。通过接口调用时必须选中派生类的实现，直接按成员名调用可能误选基类的公开成员。`await using` 已支持绑定到显式 `IAsyncDisposable.DisposeAsync`，见[枚举与资源释放](#枚举与资源释放)。 |
+| [#77](https://github.com/devhxj/Jazor/issues/77) 默认接口实现 | 暂缓。接口只参与编译期绑定，生成的 JS 中没有接口声明可提供默认方法或访问器。要执行默认体，必须根据接收者的实际类型选择类实现或适用的接口默认体，并在同一接收者上执行。 |
 
 ## 运算符
 
 | 议题 | 当前契约 |
 | --- | --- |
 | [#24](https://github.com/devhxj/Jazor/issues/24) 泛型默认值 | 具有一个类型参数的模块私有静态方法可在闭合调用点取得生成 `default(T)` 的函数；直接传递相同类型参数的私有方法可转发该函数。公开且未约束的入口仍需显式传入默认值或工厂。 |
-| [#30](https://github.com/devhxj/Jazor/issues/30) 受约束泛型运算符 | 模块内私有静态 helper 直接约束 `T : IAdditionOperators<T, T, T>` 时，闭合调用可选取数值或源码实现，支持 `checked` 加法和相同约束的转发。需要该运算的公开泛型入口、无法确定实现的开放调用和需要传入运算符实现的方法组在使用处诊断。仅声明加法约束的普通方法可照常绑定。 |
+| [#30](https://github.com/devhxj/Jazor/issues/30) 受约束泛型运算符 | 模块内私有静态 helper 直接约束 `T : IAdditionOperators<T, T, T>` 时，闭合调用可选取数值或源码实现，支持 `checked` 加法和相同约束的转发。暂缓对外公开需要该运算的泛型入口。外部 JS 调用不提供具体的 `T`，无法据此选择数值加法或源码定义的 `operator +`。这类入口、无法确定实现的开放调用和需要传入运算符实现的方法组在使用处诊断。仅声明加法约束的普通方法可照常绑定。 |
 | [#31](https://github.com/devhxj/Jazor/issues/31) 数字到字符 | 定宽整数、float 和 double 可转换为 `char` 或 `char?`，遵循 checked/unchecked 上下文。空源转为 `char?` 时传播空值，转为 `char` 时抛出异常。 |
 | [#34](https://github.com/devhxj/Jazor/issues/34) 定宽整数 | 整数移位按提升后的 32 或 64 位宽度屏蔽计数，区分算术与逻辑右移，复合赋值再按目标宽度写回。 |
 | [#60](https://github.com/devhxj/Jazor/issues/60) 源码二元运算符 | 支持按 Roslyn 绑定调用源码二元运算符主体。 |
@@ -84,7 +96,7 @@
 | [#79](https://github.com/devhxj/Jazor/issues/79) 异步释放 | `await using` 调用已绑定的显式 `IAsyncDisposable.DisposeAsync` 并等待清理。非泛型 `ValueTask` 的默认值表示已完成，多个资源按逆序释放。 |
 | [#104](https://github.com/devhxj/Jazor/issues/104) 同步枚举 | 同模块普通类的无参 `GetEnumerator`、`MoveNext` 和按值返回的 `Current` 可组成 `foreach`。提前退出和异常均按 `IDisposable` 协议清理。元素支持恒等转换和隐式引用转换。 |
 | [#105](https://github.com/devhxj/Jazor/issues/105) 异步枚举 | 同模块普通类可提供无参 `GetAsyncEnumerator`、返回 `Task<bool>` 或 `ValueTask<bool>` 的 `MoveNextAsync` 和按值返回的 `Current`。提前退出或循环体抛错时等待绑定的异步释放方法。需要取消令牌参数或自定义 awaiter 的模式在循环处诊断。 |
-| [#106](https://github.com/devhxj/Jazor/issues/106) 自定义 awaiter | C# 自定义 awaiter 属于明确排除的协议。对原例中的源码类型，编译器在 `await` 表达式处报告诊断。异步 API 可通过已支持的 `Task<T>` 或宿主 Promise 投影提供结果。 |
+| [#106](https://github.com/devhxj/Jazor/issues/106) 自定义 awaiter | 明确排除。现有异步 API 可通过 `Task<T>` 或宿主 Promise 提供结果。通用 C# awaiter 还要求检查同步完成状态、在未完成时注册后续操作，并通过 `GetResult()` 取得结果或传播异常。对议题原例，在 `await` 表达式处报告诊断即符合契约。 |
 
 ## 结构化 record
 
@@ -94,6 +106,8 @@
 | [#95](https://github.com/devhxj/Jazor/issues/95) 实例方法 | 直接绑定的模块内非虚方法和方法组复用当前对象接收者，包括已支持的继承调用。接口和虚分派需独立协议。 |
 | [#96](https://github.com/devhxj/Jazor/issues/96) 静态成员 | 模块根直接包含的非泛型 record 可使用静态辅助方法、方法组、常量和零初始化静态字段。跨模块通过拥有者导出的包装方法访问。静态构造器和字段初始化器仍受限。 |
 | [#97](https://github.com/devhxj/Jazor/issues/97) 值相等 | 能证明确切类型的位置 record class 支持生成的 `==`、`!=` 和强类型 `Equals`，逐字段比较标量及无环的密封嵌套 record。显式 `Equals` 可直接调用。继承状态、递归比较、哈希和 `Map/Set` 键仍受限。 |
+| [#98](https://github.com/devhxj/Jazor/issues/98) 带执行逻辑的 record 构造器 | 暂缓。Pinia 的 `CounterStatePatch` 用对象初始化器赋值，Jero 的图表配置用 `init` 属性和默认值表达。两处均无需执行自定义构造器体。见 [Pinia 示例](../../samples/ECMAScript.Pinia.Counter/Pinia.Counter.Host/CounterAppModule.cs)与 [Jero 图表配置](../../samples/Jero/src/Jero.Web/Infrastructure/Browser/EChartsBindings.cs)。 |
+| [#99](https://github.com/devhxj/Jazor/issues/99) 可变 record struct | 暂缓。赋值、按值传参和按值返回需要复制值，直接更新可写字段或数组元素则要写回原位置。例如 `b = a; b.X = 2;` 必须保留 `a.X` 的原值，直接复用 JS 对象会同时改动两者。 |
 | [#100](https://github.com/devhxj/Jazor/issues/100) 计算键初始化 | 显式类型声明的字符串、数字和 Symbol 索引器或 Add 支持计算键，保留键和值的求值顺序以及重复键和展开的覆盖顺序。 |
 
 相关回归见[结构化 record](../../src/Jazor.CompilerTest/StructuralRecordBoundaryTests.cs)与[计算对象键](../../src/Jazor.CompilerTest/SemanticWalkerComputedObjectKeyTests.cs)。
