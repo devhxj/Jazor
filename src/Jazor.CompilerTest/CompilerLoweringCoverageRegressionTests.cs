@@ -2224,8 +2224,23 @@ public sealed class CompilerLoweringCoverageRegressionTests
             }
             """);
 
+        StringAssert.Contains(VisitBlock(structuralBlock), "value !== null", StringComparison.Ordinal);
+
+        var opaqueBlock = CreateBlock(
+            """
+            public sealed record StructuralBag(string Name);
+
+            public sealed class TestClass
+            {
+                void TestMethod(object value)
+                {
+                    var result = value is StructuralBag;
+                }
+            }
+            """);
+
         var exception = Assert.Throws<OperationTransformationException>(
-            () => new SemanticWalker(true).Visit(structuralBlock, new SenseArgument()));
+            () => new SemanticWalker(true).Visit(opaqueBlock, new SenseArgument()));
 
         StringAssert.Contains(exception.Message, "uses structural lowering", StringComparison.Ordinal);
     }

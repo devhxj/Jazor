@@ -1219,10 +1219,9 @@ public partial class SemanticWalker
 		return true;
 	}
 
-	private bool TryTranslateObjectLiteralPropertyKey(
+	private static bool TryBuildObjectLiteralConstantKey(
 		IOperation operation,
 		ITypeSymbol? keyType,
-		SenseArgument argument,
 		out Expression key,
 		out bool computed)
 	{
@@ -1239,12 +1238,6 @@ public partial class SemanticWalker
 			return true;
 		}
 
-		if (Util.IsObjectLiteralKeyType(keyType))
-		{
-			key = TranslateTupleForTarget(operation, keyType, argument);
-			computed = true;
-			return true;
-		}
 
 		key = null!;
 		computed = false;
@@ -1307,13 +1300,6 @@ public partial class SemanticWalker
 		return true;
 	}
 
-	private void RejectUnsupportedDynamicObjectLiteralKey(IOperation operation, ITypeSymbol? hostType, string usage)
-	{
-		var hostDisplay = hostType?.OriginalDefinition.ToDisplayString(Format.NameFormat) ?? "<unknown>";
-		HandleTransformationFailure<Node>(
-			operation,
-			$"unsupported dynamic object key in {usage} for '{hostDisplay}'. Declare a string, numeric, or ECMAScript.Symbol key parameter on the indexer or Add method.");
-	}
 
 	private string ResolveInitializerAssignmentMemberName(IOperation operation, ISymbol symbol, string usage, ITypeSymbol hostType)
 	{
@@ -1703,14 +1689,16 @@ public partial class SemanticWalker
 			return false;
 		}
 
+		var keyOperation = propertyReference.Arguments[0].Value;
 		var keyType = propertyReference.Arguments[0].Parameter!.Type;
-		if (!TryTranslateObjectLiteralPropertyKey(propertyReference.Arguments[0].Value, keyType, argument, out var key, out var computed))
+		if (!TryBuildObjectLiteralConstantKey(keyOperation, keyType, out var key, out var computed))
 		{
-			RejectUnsupportedDynamicObjectLiteralKey(
-				propertyReference.Arguments[0].Value,
-				hostType,
-				"object-literal indexer initialization");
-			return false;
+			if (!Util.IsObjectLiteralKeyType(keyType))
+				return HandleTransformationFailure<bool>(keyOperation,
+					$"unsupported dynamic object key in object-literal indexer initialization for '{hostType!.OriginalDefinition.ToDisplayString(Format.NameFormat)}'. Declare a string, numeric, or ECMAScript.Symbol key parameter on the indexer or Add method.");
+
+			key = TranslateTupleForTarget(keyOperation, keyType, argument);
+			computed = true;
 		}
 
 		var value = TranslateTupleForTarget(assignment.Value, assignment.Target.Type, argument);
@@ -1747,13 +1735,11 @@ public partial class SemanticWalker
 			// A computed key keeps even "__proto__" an own data property.
 			computed = true;
 		}
-		else if (!TryTranslateObjectLiteralPropertyKey(keyArgument.Value, keyArgument.Parameter!.Type, argument, out key, out computed))
+		else if (!TryBuildObjectLiteralConstantKey(keyArgument.Value, keyArgument.Parameter!.Type, out key, out computed))
 		{
-			RejectUnsupportedDynamicObjectLiteralKey(
-				invocation.Arguments[0].Value,
-				invocation.Instance!.Type!,
-				"object-literal Add(key, ...) initialization");
-			return false;
+			// IsObjectLiteralAddInitializer already verified the bound key parameter.
+			key = TranslateTupleForTarget(keyArgument.Value, keyArgument.Parameter!.Type, argument);
+			computed = true;
 		}
 
 		var value = TranslateTupleForTarget(invocation.Arguments[1].Value, invocation.Arguments[1].Parameter!.Type, argument);

@@ -388,7 +388,7 @@ public partial class SemanticWalker
 			.Any(method => !SourceExtensionMember.IsInstanceExtension(method) && IsLoweredReadonlyStruct(method.ContainingType));
 		if (callsExtension || callsReadonlyStruct)
 			ValidateExtensionDeconstructionConversions(operation.Target, deconstructionInfo);
-		var resultSlots = (callsExtension || callsReadonlyStruct) && operation.Parent is not IExpressionStatementOperation
+		var resultSlots = operation.Parent is not IExpressionStatementOperation
 			? new Dictionary<IOperation, Expression>() : null;
 		var targetEvaluations = new List<Expression>();
 		var preparations = new List<Expression>();
@@ -561,7 +561,7 @@ public partial class SemanticWalker
 		Expression? TranslateWriteOperand(IOperation? operand, string slot)
 		{
 			var expression = Translate<Expression>(operand, argument, null);
-			return (callsExtension || callsReadonlyStruct) && operand is not null
+			return (resultSlots is not null || callsExtension || callsReadonlyStruct) && operand is not null
 				? MaterializePropertyMutationOperand(expression, operand, argument, targetEvaluations, slot, snapshotLocals: true)
 				: expression;
 		}

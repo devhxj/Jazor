@@ -789,7 +789,7 @@ public partial class SemanticWalker
 			return whenNotNull;
 
 		var chain = new ChainExpression(whenNotNull);
-		// A chained array read retains JavaScript's index short circuit; normalize
+		// An array read retains JavaScript's index short circuit; normalize
 		// its missing result before it participates in C# nullable comparisons.
 		return HasChainedArrayRead(operation.WhenNotNull)
 			? new LogicalExpression(Operator.NullishCoalescing, chain, Null)
@@ -799,8 +799,7 @@ public partial class SemanticWalker
 	private static bool HasChainedArrayRead(IOperation operation)
 		=> operation switch
 		{
-			IArrayElementReferenceOperation element =>
-				element.ArrayReference is not IConditionalAccessInstanceOperation,
+			IArrayElementReferenceOperation => true,
 			IMemberReferenceOperation { Instance: { } instance } => HasChainedArrayRead(instance),
 			IConversionOperation conversion => HasChainedArrayRead(conversion.Operand),
 			_ => false
@@ -1105,13 +1104,6 @@ public partial class SemanticWalker
 	/// <returns>Acornima的ESTree的Node</returns>
 	public override Node? VisitAnonymousFunction(IAnonymousFunctionOperation operation, SenseArgument argument)
 	{
-		if (operation.Symbol.ReturnsByRef || operation.Symbol.ReturnsByRefReadonly)
-		{
-			return HandleTransformationFailure<Node>(
-				operation,
-				"Anonymous functions with by-reference returns are not supported because JavaScript has no CLR reference-return carrier.");
-		}
-
 		var parameters = new List<Node>();
 		var refParameters = new List<Expression>();
 		foreach (var param in operation.Symbol.Parameters)

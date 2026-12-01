@@ -1291,13 +1291,17 @@ public partial class SemanticWalker
 			if (source is null)
 				return HandleTransformationFailure<Expression>(operation,
 					$"Runtime numeric pattern from '{sourceType}' to '{typeSymbol}' cannot distinguish CLR boxing identities inside a nested pattern. Use a statically typed member.");
-			var resolved = ResolveBoxedNumericSource(source, operation);
-			if (resolved.Type is { IsValueType: true } concrete && !IsNullableType(concrete))
+			var compilation = (CSharpCompilation)operation.SemanticModel!.Compilation;
+			var resolved = ResolveIdentityPreservingTypeCheckSource(source, operation, compilation)!;
+			if (resolved.Type is { IsValueType: true, TypeKind: not TypeKind.TypeParameter } concrete)
 			{
-				// Boxing a non-nullable value keeps its statically known CLR type even
-				// when the value comes from a call rather than a constant initializer.
-				var matches = SymbolEqualityComparer.Default.Equals(concrete, typeSymbol);
-				return PrependEvaluation(initialization, new BooleanLiteral(matches, matches ? "true" : "false"));
+				// Boxing preserves the concrete CLR type. Nullable values box as
+				// either null or the underlying value, even when read from a call.
+				var matches = SymbolEqualityComparer.Default.Equals(UnwrapNullableValueType(concrete), typeSymbol);
+				Expression test = matches && IsNullableType(concrete)
+					? new NonLogicalBinaryExpression(Operator.StrictInequality, value, Null)
+					: new BooleanLiteral(matches, matches ? "true" : "false");
+				return PrependEvaluation(initialization, test);
 			}
 			if (TryResolveDeterministicRuntimeValue(resolved, out var runtimeType, out _))
 				return PrependEvaluation(initialization, new BooleanLiteral(SymbolEqualityComparer.Default.Equals(runtimeType, typeSymbol),
@@ -1398,31 +1402,6 @@ public partial class SemanticWalker
 		static NonLogicalBinaryExpression InstanceOfExpr(Expression target, Expression expr)
 		{
 			return new NonLogicalBinaryExpression(Operator.InstanceOf, target, expr);
-		}
-	}
-
-	private IOperation ResolveBoxedNumericSource(IOperation source, IOperation useSite)
-	{
-		var current = source;
-		while (true)
-		{
-			// Unwrap only reference/boxing wrappers. A numeric conversion changes the
-			// boxed CLR identity even when both sides use the same JS scalar carrier.
-			if (current is IConversionOperation { OperatorMethod: null } conversion &&
-				(conversion.Type!.IsReferenceType || conversion.Type.TypeKind == TypeKind.Dynamic))
-			{
-				current = conversion.Operand;
-				continue;
-			}
-			// Valid C# local initializers without reassignment form an acyclic graph
-			// under definite assignment; avoid a speculative provenance/dataflow walk.
-			if (current is ILocalReferenceOperation local &&
-				TryResolveSingleAssignmentLocalInitializer(local, useSite, out var initializer))
-			{
-				current = initializer;
-				continue;
-			}
-			return current;
 		}
 	}
 

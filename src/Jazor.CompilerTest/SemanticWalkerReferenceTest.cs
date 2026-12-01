@@ -5704,9 +5704,9 @@ public sealed class SemanticWalkerReferenceTest
 		AssertScriptEqual(@"{
   let v$0, v$1, v$2;
   let values = null;
-  let first = (v$0 = values, v$0 == null ? undefined : v$0[0]);
-  let last = (v$1 = values, v$1 == null ? undefined : v$1[v$1.length - 1]);
-  let middle = (v$2 = values, v$2 == null ? undefined : v$2.slice(1, v$2.length - 1));
+  let first = (v$0 = values, v$0 == null ? null : v$0[0]);
+  let last = (v$1 = values, v$1 == null ? null : v$1[v$1.length - 1]);
+  let middle = (v$2 = values, v$2 == null ? null : v$2.slice(1, v$2.length - 1));
 }", script);
 	}
 

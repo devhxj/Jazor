@@ -2465,7 +2465,7 @@ public sealed class AstConverterRuntimeClassScenarioTests
         var script = module?.ToKnRECMAScript();
 
         Assert.IsNotNull(script, scenarioId);
-        StringAssert.Contains(script, "== null ? undefined", StringComparison.Ordinal, scenarioId);
+        StringAssert.Contains(script, "== null ? null", StringComparison.Ordinal, scenarioId);
         StringAssert.Contains(script, ".length - 1", StringComparison.Ordinal, scenarioId);
         StringAssert.Contains(script, ".slice(1,", StringComparison.Ordinal, scenarioId);
         _ = new Parser().ParseModule(script);
@@ -2493,7 +2493,7 @@ public sealed class AstConverterRuntimeClassScenarioTests
                   reader.SetCurrent(null);
                   const missingLast = reader.ReadLast();
                   const missingInterior = reader.ReadInterior();
-                  if (missingLast != null || missingInterior != null)
+                  if (missingLast !== null || missingInterior !== null)
                     throw new Error("conditional access did not preserve the nullable result");
 
                   reader.SetCurrent([3, 5, 8]);

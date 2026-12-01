@@ -1336,38 +1336,6 @@ public sealed class CompilerInternalBoundaryContractTests
     }
 
     [TestMethod]
-    public void DynamicObjectKeyDiagnostic_IdentifiesKnownAndUnknownHostTypes()
-    {
-        var (compilation, block) = CreateBlock(
-            """
-            public sealed class TestClass
-            {
-                void TestMethod()
-                {
-                    var value = 42;
-                }
-            }
-            """);
-        var literal = block.DescendantsAndSelf().OfType<ILiteralOperation>()
-            .Single(static operation => operation.ConstantValue.Value is 42);
-        var method = typeof(SemanticWalker).GetMethod(
-            "RejectUnsupportedDynamicObjectLiteralKey",
-            BindingFlags.Instance | BindingFlags.NonPublic)!;
-        var walker = new SemanticWalker(true);
-
-        AssertDiagnostic(compilation.GetSpecialType(SpecialType.System_Int32), "int");
-        AssertDiagnostic(null, "<unknown>");
-
-        void AssertDiagnostic(ITypeSymbol? hostType, string expectedHost)
-        {
-            var exception = Assert.Throws<TargetInvocationException>(() =>
-                method.Invoke(walker, [literal, hostType, "object initializer"]));
-            var failure = Assert.IsInstanceOfType<OperationTransformationException>(exception.InnerException);
-            StringAssert.Contains(failure.Message, expectedHost);
-        }
-    }
-
-    [TestMethod]
     public void DeconstructionAssignments_PreserveInstanceAndStaticFieldWriteTargets()
     {
         var (_, block) = CreateBlock(

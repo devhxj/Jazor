@@ -721,6 +721,16 @@ public partial class Analyzer : DiagnosticAnalyzer
         return null;
     }
 
+	private static void ReportInvalidPropertyPaths(OperationAnalysisContext context, ImmutableArray<IArgumentOperation> arguments)
+	{
+		foreach (var argument in arguments)
+		{
+			if (argument.Parameter is { } parameter && PropertyPathSelector.IsPathParameter(parameter) &&
+				PropertyPathSelector.GetError(argument) is { } error)
+				context.ReportDiagnostic(Diagnostic.Create(InvalidPropertyPathRule, argument.Value.Syntax.GetLocation(), error));
+		}
+	}
+
 	private void AnalysisOperationAction(OperationAnalysisContext ctx,
         ConcurrentDictionary<INamedTypeSymbol, GenericRuntimeWitness> runtimeWitnesses)
 	{
@@ -769,6 +779,7 @@ public partial class Analyzer : DiagnosticAnalyzer
 					var creation = (IObjectCreationOperation)ctx.Operation;
 					var type = creation.Type!;
 					var location = creation.Syntax.GetLocation();
+					ReportInvalidPropertyPaths(ctx, creation.Arguments);
 					CheckType(ctx.ReportDiagnostic, type, location);
 					// 特性和[ECMAScript]标注类型不需要检查
 					if (creation.Constructor is { } constructor && !IsAttribute(type) &&
@@ -809,12 +820,7 @@ public partial class Analyzer : DiagnosticAnalyzer
 						return;
 					if (ReportStructuralRecordRuntimeSemanticUse(ctx, invocation.TargetMethod))
 						return;
-					foreach (var argument in invocation.Arguments)
-					{
-						if (argument.Parameter is { } parameter && PropertyPathSelector.IsPathParameter(parameter) &&
-							PropertyPathSelector.GetError(argument) is { } error)
-							ctx.ReportDiagnostic(Diagnostic.Create(InvalidPropertyPathRule, argument.Value.Syntax.GetLocation(), error));
-					}
+					ReportInvalidPropertyPaths(ctx, invocation.Arguments);
 					CheckType(ctx.ReportDiagnostic, invocation.TargetMethod.ContainingType, invocation.Syntax.GetLocation());
 					// A mapped invocation owns its JavaScript result shape. Its C# return type may only
 					// carry compiler protocol metadata (for example Task.Yield's YieldAwaitable), so it

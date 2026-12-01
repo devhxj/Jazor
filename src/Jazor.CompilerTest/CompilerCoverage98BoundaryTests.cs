@@ -2596,19 +2596,6 @@ public sealed class CompilerCoverage98BoundaryTests
             new SemanticWalker(true).Visit(typeParameterCreation, new SenseArgument()));
         StringAssert.Contains(failure.Message, "new T()", StringComparison.Ordinal);
 
-        var rejectDynamicKey = GetPrivateInstance(
-            typeof(SemanticWalker),
-            "RejectUnsupportedDynamicObjectLiteralKey",
-            typeof(IOperation),
-            typeof(ITypeSymbol),
-            typeof(string));
-        var operation = body.Operations[0];
-        var reflectionFailure = Assert.Throws<TargetInvocationException>(() =>
-            rejectDynamicKey.Invoke(
-                new SemanticWalker(true),
-                [operation, compilation.GetTypeByMetadataName("CreationBoundaryHost"), "coverage"]));
-        Assert.IsInstanceOfType<OperationTransformationException>(reflectionFailure.InnerException);
-
         var createNumericLiteral = GetPrivateStatic(
             typeof(SemanticWalker),
             "TryCreateNumericLiteral",

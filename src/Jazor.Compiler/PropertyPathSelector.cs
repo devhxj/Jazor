@@ -57,12 +57,21 @@ public static class PropertyPathSelector
         var selector = delegateType.DelegateInvokeMethod!;
         var returnType = selector.ReturnType.WithNullableAnnotation(selector.ReturnNullableAnnotation);
         var invocation = argument.Parent as IInvocationOperation;
+        // Constructors can consume the selector and a value in the same generic slot,
+        // or expose a container that performs the read marked by IndirectRead.
+        var callArguments = argument.Parent switch
+        {
+            IInvocationOperation call => call.Arguments,
+            IObjectCreationOperation creation => creation.Arguments,
+            _ => ImmutableArray<IArgumentOperation>.Empty
+        };
         var originalDelegate = parameter.OriginalDefinition.Type as INamedTypeSymbol;
         var slot = originalDelegate?.DelegateInvokeMethod?.ReturnType as ITypeParameterSymbol;
-        if (singleKey && selectedProperty is not null && invocation is not null)
+        if (singleKey && selectedProperty is not null)
         {
             var refResult = HasFlag(options, "IndirectRead");
-            if ((refResult || SymbolEqualityComparer.Default.Equals(invocation.TargetMethod.OriginalDefinition.ReturnType, slot)) &&
+            if ((refResult || invocation is not null &&
+                    SymbolEqualityComparer.Default.Equals(invocation.TargetMethod.OriginalDefinition.ReturnType, slot)) &&
                 Util.HasRequiredRead(selectedProperty))
                 return $"Read '{selectedProperty.Name}' directly so the JavaScript property can be checked for presence.";
             if (refResult && Util.HasOptionalRead(selectedProperty))
@@ -85,8 +94,8 @@ public static class PropertyPathSelector
                 return $"Passive Vue model property '{invalidMember}' must preserve its authored type under Vue's deep proxy reads. Vue unwraps refs at ordinary object keys.";
         }
         if (selectedType.IsReferenceType && selectedType.NullableAnnotation == NullableAnnotation.NotAnnotated &&
-            invocation is not null && slot is not null &&
-            invocation.Arguments.Any(value => SymbolEqualityComparer.Default.Equals(value.Parameter?.OriginalDefinition.Type, slot) &&
+            slot is not null &&
+            callArguments.Any(value => SymbolEqualityComparer.Default.Equals(value.Parameter?.OriginalDefinition.Type, slot) &&
                 value.Value.SemanticModel?.GetTypeInfo(value.Value.Syntax).Nullability.FlowState == NullableFlowState.MaybeNull))
             return $"The property '{selectedName}' requires a non-null value.";
 

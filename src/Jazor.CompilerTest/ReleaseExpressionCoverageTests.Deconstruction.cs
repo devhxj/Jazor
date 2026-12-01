@@ -35,4 +35,41 @@ public sealed partial class ReleaseExpressionCoverageTests
             }
         }
         """);
+    [TestMethod]
+    public Task DeconstructionAssignmentResult_PreservesDiscardAndSetterEvaluation() => AssertMatchesClrAsync("""
+        public static class Subject
+        {
+            private static string trace = "";
+            private static Destination destination = null!;
+
+            private sealed class Destination
+            {
+                public int Stored { get; private set; }
+                public int Value { set { trace += "W"; Stored = value; } }
+            }
+
+            private sealed class Pair
+            {
+                public void Deconstruct(out int first, out int second)
+                {
+                    trace += "D";
+                    first = 6;
+                    second = 8;
+                }
+            }
+
+            private static Destination Select() { trace += "L"; return destination; }
+            private static (int first, int second) Read() { trace += "T"; return (2, 4); }
+
+            public static string Run()
+            {
+                trace = "";
+                destination = new Destination();
+                var tuple = ((Select().Value, _) = Read());
+                var custom = ((Select().Value, _) = new Pair());
+                return $"{trace}:{tuple.Item1},{tuple.Item2}:{custom.Item1},{custom.Item2}:{destination.Stored}";
+            }
+        }
+        """);
+
 }

@@ -12,7 +12,7 @@ public partial class SemanticWalker
         if (operation.Property.Name == "Value")
             return instance;
 
-        var target = UnwrapUnionNullable(operation.Property.Type);
+        var target = UnwrapNullableValueType(operation.Property.Type);
         // Open generic projections remain compile-time annotations. A closed use of the
         // same property is checked below against its substituted Roslyn return type.
         if (target.TypeKind == TypeKind.TypeParameter)
@@ -93,13 +93,9 @@ public partial class SemanticWalker
         return match;
     }
 
-    private static ITypeSymbol UnwrapUnionNullable(ITypeSymbol type)
-        => type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable
-            ? nullable.TypeArguments[0] : type;
-
     private static IEnumerable<ITypeSymbol> GetErasedUnionLeaves(ITypeSymbol type)
     {
-        type = UnwrapUnionNullable(type);
+        type = UnwrapNullableValueType(type);
         if (type is not INamedTypeSymbol named || !Util.IsHostErasedUnionType(named))
         {
             yield return type;

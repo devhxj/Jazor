@@ -10,6 +10,57 @@ namespace Jazor.CompilerTest;
 public sealed class ESGeneratorModuleCatalogDependencyTests
 {
     [TestMethod]
+    public void RunGenerator_ClassifiesRelativeClrSourceAsAProjectResource()
+    {
+        var compilation = CreateCompilation("Sample.Carrier", """
+            using ECMAScript;
+
+            [ECMAScriptModule("host/app.mjs")]
+            public static class AppModule
+            {
+                public static bool Read(object value) => value is System.DateTime;
+            }
+            """);
+
+        var (outputCompilation, runResult) = RunGenerator(compilation);
+        AssertNoGeneratorErrors(runResult, "CLR carrier generation");
+        AssertNoCompilationErrors(outputCompilation, "CLR carrier generated output");
+
+        var catalog = GetGeneratedSource(runResult);
+        StringAssert.Contains(catalog, """packageImports: new string[] { "clr/System/RuntimeModule.js" },""");
+        StringAssert.Contains(catalog, """../clr/System/RuntimeModule.js""");
+        StringAssert.Contains(catalog, """dependencies: new string[] {  },""");
+    }
+
+    [TestMethod]
+    public void RunGenerator_ClassifiesAProjectResourcePathOwnedByTheCatalogAsADependency()
+    {
+        var compilation = CreateCompilation("Sample.CarrierCatalog", """
+            using ECMAScript;
+
+            [ECMAScriptModule("clr/System/RuntimeModule.js")]
+            public static class Runtime
+            {
+                public sealed class JDateTime { }
+            }
+
+            [ECMAScriptModule("host/app.mjs")]
+            public static class AppModule
+            {
+                public static bool Read(object value) => value is System.DateTime;
+            }
+            """);
+
+        var (outputCompilation, runResult) = RunGenerator(compilation);
+        AssertNoGeneratorErrors(runResult, "catalog CLR carrier generation");
+        AssertNoCompilationErrors(outputCompilation, "catalog CLR carrier generated output");
+
+        var catalog = GetGeneratedSource(runResult);
+        StringAssert.Contains(catalog, """dependencies: new string[] { "clr/System/RuntimeModule.js" },""");
+        Assert.DoesNotContain("""packageImports: new string[] { "clr/System/RuntimeModule.js" },""", catalog);
+    }
+
+    [TestMethod]
     public void RunGenerator_SeparatesReferencedModuleCatalogDependenciesFromJsResourceImports()
     {
         var catalogLibrary = EmitGeneratedLibraryReference(

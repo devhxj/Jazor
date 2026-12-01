@@ -926,6 +926,51 @@ public sealed class SourceTypeCompilationTests
     }
 
     [TestMethod]
+    [DataRow("Text", "missing", false, "requires a non-null value")]
+    [DataRow("Text", "missing!", false, null)]
+    [DataRow("Required", "missing!", true, "Read 'Required' directly")]
+    [DataRow("Optional", "missing", true, "Read optional property 'Optional' directly")]
+    [DataRow("Optional", "missing", false, null)]
+    public async Task Convert_SelectorConstructor_ValidatesPairedValuesAndIndirectReads(
+        string property, string value, bool indirectRead, string? error)
+    {
+        var type = property == "Optional" ? "string?" : "string";
+        var source = $$"""
+            #nullable enable
+            using System;
+            using ECMAScript;
+
+            [ECMAScript]
+            public class Host<T>
+            {
+                public extern Host(
+                    [ECMAScriptPropertyPath(true, IndirectRead = {{(indirectRead ? "true" : "false")}})] Func<Row, T> key,
+                    T value);
+            }
+
+            public sealed record Row(string Text,
+                [property: ECMAScriptRequiredRead] string Required,
+                [property: ECMAScriptOptional] string? Optional);
+
+            public static class TestModule
+            {
+                public static Host<{{type}}> Run(string? missing) =>
+                    new Host<{{type}}>(row => row.{{property}}, {{value}});
+            }
+            """;
+        if (error is null)
+        {
+            var script = await Convert(source);
+            Assert.Contains($"\"{property}\", missing", script);
+            return;
+        }
+
+        var failure = await Assert.ThrowsExactlyAsync<OperationTransformationException>(() => Convert(source));
+        Assert.Contains(error, failure.Message);
+        Assert.Contains($"row => row.{property}", failure.SourceLocation.SourceTree!.GetText().ToString(failure.SourceLocation.SourceSpan));
+    }
+
+    [TestMethod]
     public async Task Convert_RequiredStructuralReadChecksUndefinedAndKeepsWritesRaw()
     {
         var script = await Convert("""

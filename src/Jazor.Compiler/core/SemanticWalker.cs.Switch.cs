@@ -23,7 +23,7 @@ namespace Jazor.Compiler;
 public partial class SemanticWalker
 {
 	private sealed record SwitchDispatch(
-		ISwitchOperation Operation, Identifier State, Identifier Loop, Dictionary<ILabelSymbol, int> Targets);
+		Identifier State, Identifier Loop, Dictionary<ILabelSymbol, int> Targets);
 
 	private SwitchDispatch? _switchDispatch;
 
@@ -54,8 +54,11 @@ public partial class SemanticWalker
 		var hasPatternCase = operation.Cases
 			.Any(x=>x.Clauses.Any(y=>y.CaseKind == CaseKind.Pattern));
 
+		// Roslyn binds goto case/default to the clause's label symbol. Identically
+		// spelled cases in nested switches or local functions have distinct labels.
 		var firstTransfer = operation.Descendants().OfType<IBranchOperation>()
-			.FirstOrDefault(branch => IsSwitchTransfer(branch) && ReferenceEquals(FindEnclosingSwitch(branch), operation));
+			.FirstOrDefault(branch => IsSwitchTransfer(branch) && operation.Cases.Any(section =>
+				section.Clauses.Any(clause => SymbolEqualityComparer.Default.Equals(clause.Label, branch.Target))));
 		if (firstTransfer is not null)
 		{
 			if (hasPatternCase)
@@ -90,18 +93,6 @@ public partial class SemanticWalker
 
 	private static bool IsSwitchTransfer(IBranchOperation branch)
 		=> branch.Syntax.IsKind(SyntaxKind.GotoCaseStatement) || branch.Syntax.IsKind(SyntaxKind.GotoDefaultStatement);
-
-	private static ISwitchOperation? FindEnclosingSwitch(IBranchOperation branch)
-	{
-		for (var parent = branch.Parent; parent is not null; parent = parent.Parent)
-		{
-			if (parent is ISwitchOperation @switch)
-				return @switch;
-			if (parent is IAnonymousFunctionOperation or ILocalFunctionOperation)
-				break;
-		}
-		return null;
-	}
 
 	private Statement BuildSwitchDispatch(ISwitchOperation operation, SenseArgument argument, IBranchOperation firstTransfer)
 	{
@@ -146,7 +137,7 @@ public partial class SemanticWalker
 		}
 
 		var previous = _switchDispatch;
-		_switchDispatch = new SwitchDispatch(operation, state, loop, targets);
+		_switchDispatch = new SwitchDispatch(state, loop, targets);
 		_branchDispatchBoundaries.Add(operation);
 		try
 		{
@@ -183,7 +174,6 @@ public partial class SemanticWalker
 	private Node VisitSwitchTransfer(IBranchOperation branch)
 	{
 		if (_switchDispatch is not { } dispatch ||
-			!ReferenceEquals(dispatch.Operation, FindEnclosingSwitch(branch)) ||
 			!dispatch.Targets.TryGetValue(branch.Target, out var index))
 			return RejectSwitchTransfer(branch);
 

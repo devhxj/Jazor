@@ -1677,7 +1677,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                 "A derived this(...) constructor chain with instance field or property initializers requires pre-base instance initialization.");
 
         if (baseType is not null && chainedInitializer is null)
-            ValidateBaseConstructorDispatch(symbol, baseType, constructorLowerings, cancellationToken);
+            ValidateBaseConstructorDispatch(symbol, baseType, constructorLowerings, instanceInitializers, cancellationToken);
 
         var deferredInitializers = new HashSet<IFieldSymbol>(
             instanceInitializers.Select(static initializer => initializer.Field.OriginalDefinition),
@@ -2453,9 +2453,9 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
     }
 
     private void ValidateBaseConstructorDispatch(INamedTypeSymbol type, INamedTypeSymbol baseType,
-        IReadOnlyList<MemberConstructorLowering> lowerings, CancellationToken cancellationToken)
+        IReadOnlyList<MemberConstructorLowering> lowerings, ImmutableArray<InstanceConstructorInitializer> initializers,
+        CancellationToken cancellationToken)
     {
-        var initializers = GetInstanceConstructorInitializers(type);
         if (initializers.IsEmpty)
             return;
 
