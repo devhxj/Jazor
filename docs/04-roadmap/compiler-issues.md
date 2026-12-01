@@ -84,6 +84,7 @@
 | [#79](https://github.com/devhxj/Jazor/issues/79) 异步释放 | `await using` 调用已绑定的显式 `IAsyncDisposable.DisposeAsync` 并等待清理。非泛型 `ValueTask` 的默认值表示已完成，多个资源按逆序释放。 |
 | [#104](https://github.com/devhxj/Jazor/issues/104) 同步枚举 | 同模块普通类的无参 `GetEnumerator`、`MoveNext` 和按值返回的 `Current` 可组成 `foreach`。提前退出和异常均按 `IDisposable` 协议清理。元素支持恒等转换和隐式引用转换。 |
 | [#105](https://github.com/devhxj/Jazor/issues/105) 异步枚举 | 同模块普通类可提供无参 `GetAsyncEnumerator`、返回 `Task<bool>` 或 `ValueTask<bool>` 的 `MoveNextAsync` 和按值返回的 `Current`。提前退出或循环体抛错时等待绑定的异步释放方法。需要取消令牌参数或自定义 awaiter 的模式在循环处诊断。 |
+| [#106](https://github.com/devhxj/Jazor/issues/106) 自定义 awaiter | C# 自定义 awaiter 属于明确排除的协议。对原例中的源码类型，编译器在 `await` 表达式处报告诊断。异步 API 可通过已支持的 `Task<T>` 或宿主 Promise 投影提供结果。 |
 
 ## 结构化 record
 
