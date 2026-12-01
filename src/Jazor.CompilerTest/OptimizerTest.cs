@@ -150,6 +150,17 @@ public sealed class OptimizerTest
     }
 
     [TestMethod]
+    public void OptimizeLogical_NullishDisjunctionPreservesIndependentBooleanGuard()
+    {
+        var nullBranch = new NonLogicalBinaryExpression(
+            Operator.Equality, new Identifier("value"), new NullLiteral("null"));
+        var guarded = new LogicalExpression(Operator.LogicalAnd, new Identifier("enabled"), new Identifier("matches"));
+        var result = Optimizer.OptimizeLogical(new LogicalExpression(Operator.LogicalOr, nullBranch, guarded));
+
+        Assert.AreEqual("value == null || enabled && matches", result.ToKnRECMAScript());
+    }
+
+    [TestMethod]
     public void OptimizeLogical_NullishDisjunctionWithMemberRead_PreservesNonNullGuard()
     {
         var value = new MemberExpression(

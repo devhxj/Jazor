@@ -202,7 +202,7 @@ internal sealed class GenericRuntimeWitness(Compilation compilation, INamedTypeS
         return OperationTree.EnumerateInFunction(functionBody)
             .Select<IOperation, (ILocalSymbol? Local, IOperation? Value)>(static operation => operation switch
             {
-                IVariableDeclaratorOperation { Initializer.Value: { } value } declaration => (declaration.Symbol, value),
+                IVariableDeclaratorOperation { Initializer: { } initializer } declaration => (declaration.Symbol, initializer.Value),
                 ISimpleAssignmentOperation { IsRef: false, Target: ILocalReferenceOperation target } assignment => (target.Local, assignment.Value),
                 _ => (null, null)
             })

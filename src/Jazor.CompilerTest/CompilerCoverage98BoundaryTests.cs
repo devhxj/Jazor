@@ -1070,7 +1070,11 @@ public sealed class CompilerCoverage98BoundaryTests
             new AstConverterOptions(
                 AstConverterProfile.Standard,
                 RuntimeClassPrivateStorage: RuntimeClassPrivateStorage.ProxySafeMangledProperties));
-        Assert.IsInstanceOfType<Identifier>(storage.Invoke(proxyConverter, [null, "synthetic"]));
+        var syntheticStorage = GetPrivateInstance(typeof(AstConverter), "CreateSyntheticPrivateStorageKey", typeof(string));
+        var syntheticKey = syntheticStorage.Invoke(proxyConverter, ["synthetic"]);
+        Assert.IsInstanceOfType<Identifier>(syntheticKey);
+        Assert.AreEqual(RuntimeClassPrivateStorageNames.GetSyntheticStorageName(
+            RuntimeClassPrivateStorage.ProxySafeMangledProperties, "synthetic"), ((Identifier)syntheticKey).Name);
         Assert.IsInstanceOfType<Identifier>(storage.Invoke(proxyConverter, [field, "field"]));
 
         var localNamesProperty = typeof(AstConverter).GetProperty(

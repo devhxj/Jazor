@@ -287,6 +287,55 @@ public sealed class ReleaseModuleOptionsCoverageTests
         StringAssert.Matches(text, new System.Text.RegularExpressions.Regex(@"constructor\(\)\s*\{\s*Overloaded\.\$initializeType\(\);\s*let \$args = arguments;"));
     }
 
+    [TestMethod]
+    public async Task Convert_FilteredDeepNestedClass_EmitsOnlySelectedRuntimeClasses()
+    {
+        var (type, model) = CreateModule("""
+            public static class TestModule
+            {
+                public class Container
+                {
+                    public sealed class Ignored { }
+                    public sealed class Included { }
+                }
+            }
+            """);
+        var converter = new AstConverter(type, model, AstConverterOptions.Default with
+        {
+            MemberFilter = static member => member.Name != "Ignored"
+        });
+
+        var module = await converter.Convert();
+        Assert.IsNotNull(module);
+        var text = module.ToKnRECMAScript();
+
+        Assert.Contains("class Container", text);
+        Assert.Contains("class Included", text);
+        Assert.DoesNotContain("class Ignored", text);
+    }
+
+    [TestMethod]
+    public void ConvertRuntimeClass_UnownedReadonlyStruct_ReportsAuthoredDeclaration()
+    {
+        var (type, model) = CreateModule("""
+            public static class TestModule { }
+            public readonly struct Unowned
+            {
+                public readonly int Value;
+                public Unowned(int value) => Value = value;
+            }
+            """);
+        var unowned = model.Compilation.GetTypeByMetadataName("Unowned")!;
+        var converter = new AstConverter(type, model);
+
+        var failure = Assert.ThrowsExactly<SymbolTransformationException>(
+            () => converter.ConvertRuntimeClass(unowned));
+
+        Assert.Contains("requires value copies and zero initialization", failure.Message);
+        Assert.AreEqual("Unowned",
+            failure.SourceLocation.SourceTree!.GetText().ToString(failure.SourceLocation.SourceSpan));
+    }
+
     private static (INamedTypeSymbol Type, SemanticModel Model) CreateModule(
         string source, MetadataReference? baseReference = null)
     {

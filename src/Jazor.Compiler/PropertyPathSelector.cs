@@ -56,14 +56,16 @@ public static class PropertyPathSelector
         var delegateType = (INamedTypeSymbol)parameter.Type;
         var selector = delegateType.DelegateInvokeMethod!;
         var returnType = selector.ReturnType.WithNullableAnnotation(selector.ReturnNullableAnnotation);
-        var invocation = argument.Parent as IInvocationOperation;
-        // Constructors can consume the selector and a value in the same generic slot,
-        // or expose a container that performs the read marked by IndirectRead.
-        var callArguments = argument.Parent switch
+        // Match the original type parameter, even after the method or containing type is closed.
+        // Indexer writes consume their arguments without reading the selected property.
+        (ImmutableArray<IArgumentOperation> callArguments, ITypeSymbol? readType) = argument.Parent switch
         {
-            IInvocationOperation call => call.Arguments,
-            IObjectCreationOperation creation => creation.Arguments,
-            _ => ImmutableArray<IArgumentOperation>.Empty
+            IInvocationOperation call => (call.Arguments, call.TargetMethod.OriginalDefinition.ReturnType),
+            IPropertyReferenceOperation indexer => (indexer.Arguments,
+                indexer.Parent is ISimpleAssignmentOperation assignment && ReferenceEquals(assignment.Target, indexer)
+                    ? null : indexer.Property.OriginalDefinition.Type),
+            IObjectCreationOperation creation => (creation.Arguments, null),
+            _ => (ImmutableArray<IArgumentOperation>.Empty, null)
         };
         var originalDelegate = parameter.OriginalDefinition.Type as INamedTypeSymbol;
         var slot = originalDelegate?.DelegateInvokeMethod?.ReturnType as ITypeParameterSymbol;
@@ -71,8 +73,7 @@ public static class PropertyPathSelector
         if (singleKey)
         {
             var refResult = HasFlag(options, "IndirectRead");
-            if ((refResult || invocation is not null &&
-                    SymbolEqualityComparer.Default.Equals(invocation.TargetMethod.OriginalDefinition.ReturnType, slot)) &&
+            if ((refResult || slot is not null && SymbolEqualityComparer.Default.Equals(readType, slot)) &&
                 Util.HasRequiredRead(selectedProperty!))
                 return $"Read '{selectedProperty!.Name}' directly so the JavaScript property can be checked for presence.";
             if (refResult && Util.HasOptionalRead(selectedProperty!))

@@ -688,17 +688,20 @@ public sealed partial class OrdinaryLibraryImportTests
     }
 
     [TestMethod]
-    public async Task Import_RecordStaticProperty_ReportsMissingRuntimeMember()
+    [DataRow("public static int DefaultValue => 7;", "DefaultValue")]
+    [DataRow("public static readonly int DefaultValue = 7;", "DefaultValue")]
+    [DataRow("public static int DefaultValue() => 7;", "DefaultValue()")]
+    public async Task Import_RecordStaticMember_ReportsMissingRuntimeMember(string declaration, string access)
     {
-        using var fixture = new Fixture("""
+        using var fixture = new Fixture($$"""
             namespace Ordinary;
             public sealed record Model(int Value)
             {
-                public static int DefaultValue => 7;
+                {{declaration}}
             }
             """);
         var error = await Assert.ThrowsAsync<OperationTransformationException>(() =>
-            fixture.Compile("public static int Run() => Ordinary.Model.DefaultValue;"));
+            fixture.Compile($"public static int Run() => Ordinary.Model.{access};"));
         StringAssert.Contains(error.Message, "Ordinary.Model.DefaultValue");
         StringAssert.Contains(error.Message, "has no runtime implementation on the structural record");
     }

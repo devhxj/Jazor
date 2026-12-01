@@ -117,6 +117,52 @@ public sealed class CompilerPatternAndCallbackRegressionTests
         _ = new Parser().ParseScript("function test() " + script);
     }
 
+    [TestMethod]
+    public void EnumerableToArray_RecognizesBoundHostArrayConstruction()
+    {
+        var script = Lower("""
+            using System.Linq;
+            static class Consumer
+            {
+                static int[] Test()
+                {
+                    return ((int[])new ECMAScript.Array<int>(3, 4)).ToArray();
+                }
+            }
+            """);
+
+        Assert.Contains("new Array(3, 4)", script);
+        Assert.Contains("return __src;", script);
+    }
+
+    [TestMethod]
+    public void EnumerableToArray_CopiesHostResultsFromUnrelatedFactories()
+    {
+        var script = Lower("""
+            using ECMAScript;
+            using System.Collections.Generic;
+            using System.Linq;
+
+            [ECMAScript]
+            public class Source
+            {
+                [ECMAScriptName("of")]
+                public extern IEnumerable<int> Get();
+            }
+
+            static class Consumer
+            {
+                static int[] Test(Source source)
+                {
+                    return source.Get().ToArray();
+                }
+            }
+            """);
+
+        Assert.Contains("source.of()", script);
+        Assert.Contains("return Array.from(__src);", script);
+    }
+
     private static string Lower(string source)
     {
         var tree = CSharpSyntaxTree.ParseText(source, TestMetadataReferences.PreviewParseOptions);

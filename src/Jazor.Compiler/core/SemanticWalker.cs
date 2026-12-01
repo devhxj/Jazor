@@ -535,27 +535,18 @@ public sealed partial class SemanticWalker : OperationVisitor<SenseArgument, Nod
             IsStructuralType(typeSymbol))
             return true;
 
-        if (_moduleDeclaredNames is not null)
-        {
-            foreach (var candidate in EnumerateSupportMarkerCandidates(typeSymbol))
-            {
-                if (_moduleDeclaredNames.ContainsKey(candidate.OriginalDefinition))
-                    return true;
-                if (candidate.ContainingType is { } containingType &&
-                    _moduleDeclaredNames.ContainsKey(containingType.OriginalDefinition))
-                    return true;
-            }
-        }
+        // Member fallback chains contain methods, properties and events. Type support
+        // is determined by the original type symbol and its source boundary.
+        if (_moduleDeclaredNames is not null &&
+            (_moduleDeclaredNames.ContainsKey(original) ||
+             original.ContainingType is { } containingType &&
+             _moduleDeclaredNames.ContainsKey(containingType.OriginalDefinition)))
+            return true;
 
-        if (currentSourceBoundary is not null)
-        {
-            foreach (var candidate in EnumerateSupportMarkerCandidates(typeSymbol))
-            {
-                if (candidate.Locations.Any(static location => location.IsInSource) &&
-                    IsSymbolWithinBoundary(candidate, currentSourceBoundary))
-                    return true;
-            }
-        }
+        if (currentSourceBoundary is not null &&
+            original.Locations.Any(static location => location.IsInSource) &&
+            IsSymbolWithinBoundary(original, currentSourceBoundary))
+            return true;
 
         if (HasEcmascriptSupportMarker(typeSymbol))
             return true;

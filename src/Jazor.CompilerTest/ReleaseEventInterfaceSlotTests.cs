@@ -106,6 +106,78 @@ public sealed partial class AstConverterEventProtocolTests
         Assert.AreEqual("Derived", tree.GetText().ToString(error.SourceLocation.SourceSpan));
     }
     [TestMethod]
+    public Task Convert_DerivedEventContract_ReusesInheritedAccessorSlot()
+        => RunScenarioAsync("""
+            using System;
+            public static class Owner
+            {
+                public interface ISource { event Action Changed; }
+                public class Source : ISource
+                {
+                    public event Action Changed;
+                    public void Raise() => Changed?.Invoke();
+                }
+
+                public sealed class Derived : Source { }
+                public static void Add(ISource source, Action handler) => source.Changed += handler;
+            }
+            """, """
+            import assert from "node:assert/strict";
+            import { Add, Derived } from "./owner.mjs";
+
+            const source = new Derived();
+            let calls = 0;
+            Add(source, () => calls++);
+            source.Raise();
+            assert.equal(calls, 1);
+            assert.deepEqual(Object.getOwnPropertyNames(Derived.prototype), ["constructor"]);
+            """, ("Owner", "owner.mjs"));
+
+    [TestMethod]
+    public Task Convert_CustomModuleEvent_InitializesOwnerBeforeSubscription()
+        => RunScenarioAsync("""
+            using System;
+            [ECMAScript.ECMAScriptModule("./owner.mjs")]
+            public static class Owner
+            {
+                private static Action handler;
+                private static int trace;
+                static Owner() => trace = 10;
+
+                public static event Action Changed
+                {
+                    add { trace += 2; handler = value; }
+                    remove { trace += 3; handler = null; }
+                }
+
+                public static int Raise()
+                {
+                    handler?.Invoke();
+                    return trace;
+                }
+            }
+
+            [ECMAScript.ECMAScriptModule("./consumer.mjs")]
+            public static class Consumer
+            {
+                public static void Add(Action handler) => Owner.Changed += handler;
+                public static void Remove(Action handler) => Owner.Changed -= handler;
+            }
+            """, """
+            import assert from "node:assert/strict";
+            import { Raise } from "./owner.mjs";
+            import { Add, Remove } from "./consumer.mjs";
+
+            let calls = 0;
+            const handler = () => calls++;
+            Add(handler);
+            assert.equal(Raise(), 12);
+            Remove(handler);
+            assert.equal(Raise(), 15);
+            assert.equal(calls, 1);
+            """, ("Owner", "owner.mjs"), ("Consumer", "consumer.mjs"));
+
+    [TestMethod]
     public Task Convert_EquivalentClosedEventContracts_ShareOneImplementation()
         => RunScenarioAsync("""
             using System;

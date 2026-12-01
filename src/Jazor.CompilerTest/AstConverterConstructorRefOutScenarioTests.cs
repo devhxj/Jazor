@@ -546,7 +546,9 @@ public sealed class AstConverterConstructorRefOutScenarioTests
     [DataRow("Observed = new Base(4).Probe(0);", false, 4, "return _storage;", DisplayName = "Private helper dispatches on another receiver")]
     [DataRow("System.Func<int> unused = () => Read(); Observed = 4;", false, 4, "return _storage;", DisplayName = "Deferred virtual call is never invoked")]
     [DataRow("System.Func<int> read = () => Read(); Observed = read();", true, 7, "return _storage;", DisplayName = "Invoked lambda dispatches virtually")]
+    [DataRow("Observed = ((System.Func<int>)(() => Read()))();", true, 7, "return _storage;", DisplayName = "Immediately invoked lambda dispatches virtually")]
     [DataRow("int ReadLocal() => Read(); Observed = ReadLocal();", true, 7, "return _storage;", DisplayName = "Invoked local function dispatches virtually")]
+    [DataRow("int ReadLocal() => Read(); System.Func<int> read = ReadLocal; Observed = read();", true, 7, "return _storage;", DisplayName = "Local function invoked through a delegate")]
     [DataRow("Observed = Read();", true, 7, "System.Func<int> read = () => _storage; return read();", DisplayName = "Invoked override lambda reads derived storage")]
     [DataRow("Observed = Read();", false, 4, "System.Func<int> unused = () => _storage; return 4;", DisplayName = "Unused override lambda does not read derived storage")]
     public async Task ConvertModule_BaseConstructorPrivateHelper_ChecksDispatchOnCurrentReceiver(

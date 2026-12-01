@@ -427,16 +427,6 @@ public partial class SemanticWalker
 			return WithOrigin(new ObjectExpression(NodeList.From(properties)), target);
 		}
 
-		static DeconstructionInfo? GetNestedDeconstructionInfo(DeconstructionInfo? current, int index)
-		{
-			if (current is not { } info ||
-				info.Nested.IsDefaultOrEmpty)
-			{
-				return null;
-			}
-
-			return info.Nested[index];
-		}
 
 		/// <summary>
 		/// 从 value 获取某个 tuple 槽位的值表达式。
@@ -683,13 +673,13 @@ public partial class SemanticWalker
 			IOperation target,
 			ITypeSymbol valueType,
 			TupleValueSource value,
-			DeconstructionInfo? bindingInfo,
+			DeconstructionInfo bindingInfo,
 			List<Expression> preparations,
 			List<Expression> writes,
 			bool declareTargets = false,
 			string tupleSlot = "")
 		{
-			if (valueType.IsTupleType && bindingInfo?.Method is null)
+			if (valueType.IsTupleType && bindingInfo.Method is null)
 			{
 				ITupleOperation tupleTarget;
 				if (target is IDeclarationExpressionOperation declarationExpressionOp)
@@ -771,14 +761,13 @@ public partial class SemanticWalker
 					// 第一轮已为每个非 discard 槽位建立字段表达式或缓存。
 					var right = cachedValues[index]!;
 
-					var nestedBinding = GetNestedDeconstructionInfo(bindingInfo, index);
 					if (GetDeconstructionTargetTuple(element) is not null)
 					{
 						Deconstruct(
 							element,
 							field.Type,
 							new TupleValueSource(right),
-							nestedBinding,
+							bindingInfo.Nested[index],
 							preparations,
 							writes,
 							declareTargets,
@@ -790,7 +779,7 @@ public partial class SemanticWalker
 			}
 			else if (valueType is INamedTypeSymbol recordType &&
 					 ShouldLowerStructurally(recordType) &&
-					 bindingInfo?.Method is { } structuralDeconstructMethod && !SourceExtensionMember.IsInstanceExtension(structuralDeconstructMethod))
+					 bindingInfo.Method is { } structuralDeconstructMethod && !SourceExtensionMember.IsInstanceExtension(structuralDeconstructMethod))
 			{
 				ValidateStructuralPositionalMembers(target, recordType, structuralDeconstructMethod);
 				var isDeclarationExpressionTarget = target is IDeclarationExpressionOperation;
@@ -835,14 +824,13 @@ public partial class SemanticWalker
 						out var sourceMemberType);
 
 					var right = new MemberExpression(recordExprValue, new Identifier(propertyName), false, false);
-					var nestedBinding = GetNestedDeconstructionInfo(bindingInfo, index);
 
 					if (GetDeconstructionTargetTuple(element) is not null)
 						Deconstruct(
 							element,
 							sourceMemberType,
 							new TupleValueSource(right),
-							nestedBinding,
+							bindingInfo.Nested[index],
 							preparations,
 							writes,
 							declareStructuralTargets || element is IDeclarationExpressionOperation,
@@ -851,7 +839,7 @@ public partial class SemanticWalker
 						AppendDeconstructionWrite(element, right, sourceMemberType, writes, declareStructuralTargets || element is IDeclarationExpressionOperation);
 				}
 			}
-			else if (bindingInfo?.Method is IMethodSymbol method)
+			else if (bindingInfo.Method is IMethodSymbol method)
 			{
 				if (!SourceExtensionMember.IsInstanceExtension(method) && valueType.TypeKind == TypeKind.Struct && !IsLoweredReadonlyStruct(valueType))
 				{
@@ -961,7 +949,7 @@ public partial class SemanticWalker
 							tupleResult.Elements[i],
 							GetDeconstructOutputType(method, i),
 							new TupleValueSource(nestedAssignmentId),
-							GetNestedDeconstructionInfo(bindingInfo, i),
+							bindingInfo.Nested[i],
 							preparations,
 							writes,
 							declareTargets: isDeclarationExpressionTarget || declareTargets,

@@ -115,7 +115,8 @@ public sealed class SemanticWalkerTryCatchTest
         ");
         var throwOperation = block.Descendants().OfType<IThrowOperation>().Single();
 
-        var node = new SemanticWalker(true).VisitThrow(throwOperation, new SenseArgument());
+        // A nested expression remains value-producing when lowered directly without a function anchor.
+        var node = new SemanticWalker(true).VisitThrow(throwOperation, new SenseArgument(Sense.ExpressionBody));
 
         AssertScriptEqual(
             @"(() => {

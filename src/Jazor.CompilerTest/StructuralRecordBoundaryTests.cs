@@ -651,6 +651,26 @@ public sealed class StructuralRecordBoundaryTests
     }
 
     [TestMethod]
+    public async Task Convert_RecordCollectionInitializer_ReportsTheBoundAddWithoutAKey()
+    {
+        var converter = CreateConverter("""
+            public sealed record Entries : System.Collections.IEnumerable
+            {
+                public void Add(int value) { }
+                public System.Collections.IEnumerator GetEnumerator() => null!;
+            }
+            public static Entries Run() => new Entries { 42 };
+            """);
+
+        var failure = await Assert.ThrowsExactlyAsync<OperationTransformationException>(() => converter.Convert());
+
+        Assert.Contains("Entries.Add(int)", failure.Message);
+        Assert.Contains("Add(key, value)", failure.Message);
+        var location = failure.SourceLocation;
+        Assert.AreEqual("42", location.SourceTree!.GetText().ToString(location.SourceSpan));
+    }
+
+    [TestMethod]
     public async Task Convert_CustomRecordPropertyInitializer_ReportsConstructionThatWouldLoseSideEffect()
     {
         var converter = CreateConverter("""

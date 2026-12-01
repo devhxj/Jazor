@@ -57,6 +57,52 @@ public sealed partial class SyntaxAuditRegressionTests
     }
 
     [TestMethod]
+    public void PropertySelector_IndexerChecksTheBoundValueAndReadSlots()
+    {
+        var tree = CSharpSyntaxTree.ParseText("""
+            #nullable enable
+            using System;
+            using ECMAScript;
+            public sealed record Row(string Name, [property: ECMAScriptRequiredRead] string Required);
+            public sealed class Access<T>
+            {
+                public T this[[ECMAScriptPropertyPath(true)] Func<Row, T> selector, T fallback]
+                {
+                    get => fallback;
+                    set { }
+                }
+            }
+            public static class Example
+            {
+                public static void Run(Access<string> access, string? maybe)
+                {
+                    _ = access[r => r.Name, maybe];
+                    _ = access[r => r.Required, "present"];
+                    _ = access[r => r.Name, "present"];
+                    access[r => r.Required, "fallback"] = "new";
+                }
+            }
+            """, TestMetadataReferences.PreviewParseOptions);
+        var compilation = CSharpCompilation.Create("SelectorIndexer", [tree], TestMetadataReferences.Net11
+            .Add(MetadataReference.CreateFromFile(typeof(ECMAScript.Number).Assembly.Location)),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+        Assert.IsEmpty(errors, string.Join(Environment.NewLine, errors.Select(d => d.ToString())));
+        var model = compilation.GetSemanticModel(tree);
+        var selectors = tree.GetRoot().DescendantNodes().OfType<ArgumentSyntax>()
+            .Where(a => a.Expression is LambdaExpressionSyntax)
+            .Select(a => Assert.IsInstanceOfType<IArgumentOperation>(model.GetOperation(a))).ToArray();
+
+        Assert.AreEqual("The property 'Name' requires a non-null value.", PropertyPathSelector.GetError(selectors[0]));
+        Assert.AreEqual("Read 'Required' directly so the JavaScript property can be checked for presence.",
+            PropertyPathSelector.GetError(selectors[1]));
+        Assert.IsNull(PropertyPathSelector.Read(selectors[2], out var key));
+        Assert.AreEqual("Name", key);
+        Assert.IsNull(PropertyPathSelector.Read(selectors[3], out var writeKey));
+        Assert.AreEqual("Required", writeKey);
+    }
+
+    [TestMethod]
     public async Task PropertySelector_RejectsPropertyRootedInAnOuterLambdaParameter()
     {
         var failure = await Assert.ThrowsExactlyAsync<OperationTransformationException>(() => Compile("""
@@ -112,6 +158,41 @@ public sealed partial class SyntaxAuditRegressionTests
             """);
 
         Assert.Contains("\"Items[0].Route[1].Label\"", script);
+    }
+
+    [TestMethod]
+    [DataRow("public sealed record Payload(int Value);", "Payload", "int")]
+    [DataRow("public sealed record Payload(int Value);", "Payload", "int[,]")]
+    [DataRow("public readonly record struct Payload(int Value); public readonly record struct Other(int Value);", "Payload", "Other")]
+    [DataRow("public record Base(int Value); public sealed record Payload(int Value) : Base(Value) { public new int Value { get; init; } = Value; } public sealed record Other(int Value);", "Payload", "Other")]
+    public void IndexedSelector_DistinctStructuralPayloadsCanBeTraversed(
+        string declarations, string firstPayload, string secondPayload)
+    {
+        var tree = CSharpSyntaxTree.ParseText($$"""
+            #nullable enable
+            using System;
+            using ECMAScript;
+            {{declarations}}
+            public sealed record Root(First[] Items);
+            public sealed record First({{firstPayload}} Payload, Second[] Next);
+            public sealed record Second({{secondPayload}} Payload, Second[] Next);
+            public static class Example
+            {
+                public static string Select<T>([ECMAScriptPropertyPath(ArrayIndices = true)] Func<Root, T> selector) => "";
+                public static string Run() => Select(root => root.Items[0].Next[1].Payload);
+            }
+            """, TestMetadataReferences.PreviewParseOptions);
+        var compilation = CSharpCompilation.Create("StructuralArrayPayloads", [tree], TestMetadataReferences.Net11
+            .Add(MetadataReference.CreateFromFile(typeof(ECMAScript.Number).Assembly.Location)),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+        Assert.IsEmpty(errors, string.Join(Environment.NewLine, errors.Select(d => d.ToString())));
+        var selector = tree.GetRoot().DescendantNodes().OfType<ArgumentSyntax>()
+            .Single(a => a.Expression is LambdaExpressionSyntax);
+        var argument = Assert.IsInstanceOfType<IArgumentOperation>(compilation.GetSemanticModel(tree).GetOperation(selector));
+
+        Assert.IsNull(PropertyPathSelector.Read(argument, out var path));
+        Assert.AreEqual("Items[0].Next[1].Payload", path);
     }
 
     [TestMethod]

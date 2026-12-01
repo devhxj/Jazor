@@ -116,6 +116,26 @@ public sealed partial class ReleaseControlFlowCoverageTests
     }
 
     [TestMethod]
+    public void HostForEachHelpers_StringCollectionProjectsUtf16CodeUnits()
+    {
+        CreateConverter("""
+            public static void Run(string text)
+            {
+                foreach (char unit in text) { }
+            }
+            """, out var model);
+        var syntax = model.SyntaxTree.GetRoot().DescendantNodes().OfType<ForEachStatementSyntax>().Single();
+        var loop = Assert.IsInstanceOfType<IForEachLoopOperation>(model.GetOperation(syntax));
+        var walker = new SemanticWalker(true);
+
+        var collection = walker.BuildForEachLoopCollection(loop, new SenseArgument());
+        var binding = walker.BuildForEachLoopBinding(loop, new SenseArgument());
+
+        Assert.AreEqual("text.split(\"\")", collection.ToKnRECMAScript());
+        Assert.Contains("unit", binding.ToKnRECMAScript());
+    }
+
+    [TestMethod]
     public async Task ListPattern_RangeIndexerReceivesStartAndEndFlags()
     {
         await AssertJavaScriptAsync("""

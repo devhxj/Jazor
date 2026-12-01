@@ -106,6 +106,8 @@ public sealed class ReleasePreBaseInitializerCoverageTests
     [TestMethod]
     [DataRow("var receiver = new Root(false);", DisplayName = "Unrelated receiver")]
     [DataRow("var receiver = this; receiver = new Root(false);", DisplayName = "Reassigned receiver")]
+    [DataRow("Root receiver; receiver = new Root(false);", DisplayName = "Receiver declared separately from assignment")]
+    [DataRow("object other = new Root(false); var receiver = (Root)other;", DisplayName = "Receiver obtained by downcasting another object")]
     public async Task Convert_BaseConstructorDispatchesOnAnotherObject_AllowsDerivedInitializer(string receiver)
     {
         var converter = Compile($$"""

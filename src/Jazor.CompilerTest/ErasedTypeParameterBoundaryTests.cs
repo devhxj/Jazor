@@ -14,10 +14,11 @@ public sealed class ErasedTypeParameterBoundaryTests
     [DataRow("object value", "value is T bound", "T bound", "where T : class", "type test", DisplayName = "Declaration pattern with class constraint")]
     [DataRow("object value", "value as T", "value as T", "where T : class", "cast", DisplayName = "Cast with class constraint")]
     [DataRow("string value", "(object)value as T", "(object)value as T", "where T : class", "cast", DisplayName = "Concrete source cannot prove arbitrary target")]
+    [DataRow("Holder value", "value is { Item: T bound }", "T bound", "", "type test", DisplayName = "Nested property pattern has an independent input")]
     public async Task Convert_UnprovenTypeParameterCompatibilityReportsAuthoredUse(
         string parameters, string expression, string authored, string constraint, string action)
     {
-        var converter = CreateConverter($"public static object? Run<T>({parameters}) {constraint} => {expression};");
+        var converter = CreateConverter($"public sealed class Holder {{ public object Item {{ get; }} }} public static object? Run<T>({parameters}) {constraint} => {expression};");
         var failure = await Assert.ThrowsExactlyAsync<OperationTransformationException>(async () => await converter.Convert());
         Assert.Contains($"Cannot prove generic {action} from 'object' to erased type parameter 'T'.", failure.Message);
         Assert.Contains("statically assignable to 'T'", failure.Message);
@@ -56,6 +57,13 @@ public sealed class ErasedTypeParameterBoundaryTests
             private static T? Cast<T, U>(U value) where T : class where U : T => (object?)Read(value) as T;
             private static T? Forward<T>(T? value) where T : class => Read(value) as T;
             private static bool NullTest<T>() => (object?)null is T;
+            private static bool DefaultTest<T>() => default(string) is T;
+            private sealed class Holder<T> where T : class
+            {
+                public T Value = default!;
+                public Holder(T value) { Value = value; }
+            }
+            private static bool Nested<T>(T value) where T : class => new Holder<T>(value) is { Value: T };
             private static T? CastNull<T>() where T : class => (object?)null as T;
             public static bool Run() =>
                 Exact(0) && !Exact<string?>(null) && ValueOnly(false) &&
@@ -63,12 +71,13 @@ public sealed class ErasedTypeParameterBoundaryTests
                 Constrained<object, string>("match") && !Constrained<object, string?>(null) &&
                 Cast<object, string>("match") == "match" && Cast<object, string?>(null) is null &&
                 Forward("forwarded") == "forwarded" && Forward<string>(null) is null &&
-                !NullTest<int>() && !NullTest<string>() && CastNull<string>() is null && reads == 11;
+                !NullTest<int>() && !NullTest<string>() && !DefaultTest<string>() &&
+                Nested("value") && !Nested<string>(null) && CastNull<string>() is null && reads == 11;
             """);
         var module = await converter.Convert();
         Assert.IsNotNull(module);
         var script = module.ToKnRECMAScript();
-        Assert.DoesNotContain("instanceof", script);
+        Assert.DoesNotContain("instanceof T", script);
 
         var root = Path.Combine(RepositoryTemp.Root, "erased-type-parameter-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);

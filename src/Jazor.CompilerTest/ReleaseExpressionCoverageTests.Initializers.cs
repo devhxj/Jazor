@@ -164,6 +164,26 @@ public sealed partial class ReleaseExpressionCoverageTests
             }
         }
         """);
+
+    [TestMethod]
+    public Task EmptyNestedInitializer_SkipsTheMappedGetterOnANullReceiver() => AssertMatchesClrAsync("""
+        using System;
+
+        public static class Subject
+        {
+            private sealed class Holder
+            {
+                public Uri Address { get; } = null!;
+            }
+
+            public static string Run()
+            {
+                _ = new Holder { Address = { AbsolutePath = { } } };
+                return "ok";
+            }
+        }
+        """);
+
     [TestMethod]
     public Task NestedInitializer_CapturesIndicesAndReadsMembersForEachAssignment() => AssertMatchesClrAsync("""
         public static class Subject

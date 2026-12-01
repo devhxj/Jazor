@@ -806,12 +806,13 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
 
         var init = GetMemberFieldInitializer(symbol, cancellationToken);
         var name = GetModuleDeclaredName(symbol);
-        var kind = symbol.IsConst || symbol.AssociatedSymbol is IPropertySymbol property &&
+        // Static init accessors can appear in projected source even when Roslyn omits the setter symbol.
+        var isConstantStorage = symbol.IsConst || symbol.AssociatedSymbol is IPropertySymbol property &&
             property.DeclaringSyntaxReferences.Select(static reference => reference.GetSyntax())
-                .OfType<PropertyDeclarationSyntax>().Any(static declaration => declaration.AccessorList?.Accessors.Any(
-                    static accessor => accessor.IsKind(SyntaxKind.InitAccessorDeclaration)) == true)
-            ? VariableDeclarationKind.Const
-            : VariableDeclarationKind.Let;
+                .OfType<PropertyDeclarationSyntax>()
+                .Any(static declaration => declaration.AccessorList is { } accessors &&
+                    accessors.Accessors.Any(SyntaxKind.InitAccessorDeclaration));
+        var kind = isConstantStorage ? VariableDeclarationKind.Const : VariableDeclarationKind.Let;
         var declarator = new VariableDeclarator(new Identifier(name), init);
         return (new VariableDeclaration(kind, NodeList.From([declarator])), name);
     }
@@ -984,16 +985,20 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         else if (isProperty)
         {
             var property = (IPropertySymbol)symbol.AssociatedSymbol!;
-            var backingField = GetMemberBackingFieldSymbol(property);
-            var backName = backingField is null
-                ? Format.HashName(property.OriginalDefinition.ToDisplayString(Format.NameFormat))
-                : GetMemberFieldDeclaredName(backingField);
-            var backField = CreatePrivateStorageKey(backingField, backName);
             Expression receiver = symbol.IsStatic && GetExplicitStaticConstructor(symbol.ContainingType) is not null
                 ? new Identifier(GetModuleDeclaredName(symbol.ContainingType))
                 : new ThisExpression();
-            if (backingField is not null)
+            Expression backField;
+            if (GetMemberBackingFieldSymbol(property) is { } backingField)
+            {
+                backField = CreatePrivateStorageKey(backingField, GetMemberFieldDeclaredName(backingField));
                 receiver = _options.Host?.RewriteAutoPropertyBackingFieldReceiver(backingField, receiver) ?? receiver;
+            }
+            else
+            {
+                backField = CreateSyntheticPrivateStorageKey(
+                    Format.HashName(property.OriginalDefinition.ToDisplayString(Format.NameFormat)));
+            }
 
             if (symbol.MethodKind == MethodKind.PropertyGet)
                 body = new FunctionBody(
@@ -1117,12 +1122,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             return properties;
         }
 
-        // 找出BackingField
-        var backName = $"<{symbol.Name}>k__BackingField";
-        var backingFieldSymbol = symbol.ContainingType
-                .GetMembers(backName)
-                .OfType<IFieldSymbol>()
-                .FirstOrDefault();
+        var backingFieldSymbol = GetMemberBackingFieldSymbol(symbol);
         if (backingFieldSymbol is not null)
         {
             var backingFieldDecl = ConvertMemberField(backingFieldSymbol, suppressInitializer);
@@ -1188,6 +1188,10 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
                 symbol.Locations.FirstOrDefault(static location => location.IsInSource) ?? Location.None);
 
         var exportAccessors = !ShouldBePrivate(symbol.DeclaredAccessibility) && ShouldExportModuleMember(symbol);
+        // Custom accessors already go through ConvertMemberMethod. Synthesized
+        // accessors need the same guard before touching the module's event storage.
+        var initializeStorage = EventLowering.HasFieldLikeStorage(symbol) &&
+            GetExplicitStaticConstructor(symbol.ContainingType) is not null;
         foreach (var node in ConvertMemberEvent(symbol, cancellationToken))
         {
             if (node is PropertyDefinition storage)
@@ -1200,9 +1204,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             var method = (MethodDefinition)node;
             var name = (Identifier)method.Key;
             var body = (FunctionBody)method.Value.Body;
-            // Custom accessors already go through ConvertMemberMethod. Synthesized
-            // accessors need the same guard before touching the module's event storage.
-            if (EventLowering.HasFieldLikeStorage(symbol) && GetExplicitStaticConstructor(symbol.ContainingType) is not null)
+            if (initializeStorage)
                 body = PrependStaticInitialization(body, symbol.ContainingType);
             statements.Add(new FunctionDeclaration(name, method.Value.Params, body,
                 generator: false, async: false) { UserData = method.UserData });
@@ -1572,9 +1574,10 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
         }
         var staticInitializers = symbol.GetMembers().OfType<IFieldSymbol>()
             .Where(field => field.IsStatic && ShouldIncludeMemberClassMember(field.AssociatedSymbol ?? field))
-            .Where(field => GetFieldInitializerSyntax(field) is not null).ToArray();
-        var needsStaticInitializationBlock = staticConstructor is not null || staticInitializers.Any(field =>
-            !GetSemanticModel(GetFieldInitializerSyntax(field)!).GetConstantValue(GetFieldInitializerSyntax(field)!.Value).HasValue);
+            .Select(field => (Field: field, Syntax: GetFieldInitializerSyntax(field)))
+            .Where(initializer => initializer.Syntax is not null).ToArray();
+        var needsStaticInitializationBlock = staticConstructor is not null || staticInitializers.Any(initializer =>
+            !GetSemanticModel(initializer.Syntax!).GetConstantValue(initializer.Syntax!.Value).HasValue);
         var constructorLowerings = GetMemberConstructorLowerings(symbol, baseType, cancellationToken);
         var hasExplicitConstructor = constructorLowerings.Count > 0;
         var hasPrimaryConstructor = constructorLowerings.Any(static lowering =>
@@ -1759,7 +1762,7 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             // CLR storage is zeroed as a group before initializer callbacks can observe later
             // fields. JS inline class fields initialize sequentially and would expose undefined.
             var initializers = new List<Statement>();
-            foreach (var field in staticInitializers)
+            foreach (var (field, _) in staticInitializers)
             {
                 var authored = ConvertMemberField(field);
                 var target = new MemberExpression(new ThisExpression(), authored.Key, authored.Computed, false);
@@ -2707,21 +2710,11 @@ public class AstConverter(INamedTypeSymbol classSymbol, SemanticModel classModel
             .OfType<IFieldSymbol>()
             .FirstOrDefault();
 
-    private Expression CreatePrivateStorageKey(IFieldSymbol? field, string fieldName)
-    {
-        if (_options.RuntimeClassPrivateStorage != RuntimeClassPrivateStorage.ProxySafeMangledProperties)
-            return new PrivateIdentifier(fieldName);
-
-        var storageName = field is null
-            ? RuntimeClassPrivateStorageNames.GetSyntheticStorageName(
-                _options.RuntimeClassPrivateStorage,
-                fieldName)
-            : RuntimeClassPrivateStorageNames.GetFieldStorageName(
-                _options.RuntimeClassPrivateStorage,
-                field,
-                fieldName);
-        return new Identifier(storageName);
-    }
+    private Expression CreatePrivateStorageKey(IFieldSymbol field, string fieldName)
+        => _options.RuntimeClassPrivateStorage == RuntimeClassPrivateStorage.ProxySafeMangledProperties
+            ? new Identifier(RuntimeClassPrivateStorageNames.GetFieldStorageName(
+                _options.RuntimeClassPrivateStorage, field, fieldName))
+            : new PrivateIdentifier(fieldName);
 
     private Expression CreateSyntheticPrivateStorageKey(string fieldName)
         => _options.RuntimeClassPrivateStorage == RuntimeClassPrivateStorage.ProxySafeMangledProperties

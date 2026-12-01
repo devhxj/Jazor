@@ -411,11 +411,10 @@ public readonly record struct SenseArgument
         if (string.IsNullOrWhiteSpace(modulePath))
             return new Identifier(importedName);
 
-        if (normalizeForCurrentModule && IsCurrentModulePath(modulePath))
-        {
-            if (_currentModuleBindings?.Contains(importedName) == true)
-                return new Identifier(importedName);
-        }
+        // WithImportContext supplies the current path and its bindings together.
+        if (normalizeForCurrentModule && IsCurrentModulePath(modulePath) &&
+            _currentModuleBindings!.Contains(importedName))
+            return new Identifier(importedName);
 
         if (_specifiers is null || _importBindings is null)
             return new Identifier(importedName);

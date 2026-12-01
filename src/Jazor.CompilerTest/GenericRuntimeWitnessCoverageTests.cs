@@ -60,6 +60,32 @@ public sealed class GenericRuntimeWitnessCoverageTests
     }
 
     [TestMethod]
+    public void BoxingWitness_DoesNotTreatLocalFunctionsAsModuleHelpers()
+    {
+        var compilation = Compile("""
+            public static class Fixture
+            {
+                private static object Box<T>(T value) => value;
+
+                private static object Outer<T>(T value)
+                {
+                    object Local() => Box(value);
+                    return new object();
+                }
+            }
+            """);
+        var witness = new GenericRuntimeWitness(compilation, compilation.GetTypeByMetadataName("Fixture")!);
+        var tree = compilation.SyntaxTrees.Single();
+        var model = compilation.GetSemanticModel(tree);
+        var local = tree.GetRoot().DescendantNodes().OfType<LocalFunctionStatementSyntax>().Single();
+        var operation = (IInvocationOperation)model.GetOperation(local.ExpressionBody!.Expression)!;
+
+        Assert.IsFalse(witness.BoxesTypeParameter(Method(compilation, "Outer")));
+        Assert.IsTrue(witness.BoxesTypeParameter(operation.TargetMethod));
+        Assert.IsNull(witness.GetForwardingCaller(operation));
+    }
+
+    [TestMethod]
     public void BoxingWitness_TracksLocalBindingsAcrossNestedBlocksAndNonLocalWrites()
     {
         var compilation = Compile("""
@@ -134,6 +160,24 @@ public sealed class GenericRuntimeWitnessCoverageTests
                     }
                     return () => new object();
                 }
+
+                public static Func<object> UnrelatedDeclaration<T>(T value)
+                {
+                    Func<object> result = () => value;
+                    int unused;
+                    return result;
+                }
+
+                public static Func<object> DiscardedDeclarationAtJoin<T>(T value, bool condition)
+                {
+                    Func<object> result = NewObject;
+                    Func<object> unused;
+                    if (condition)
+                        unused = () => value;
+                    return result;
+                }
+
+                private static object NewObject() => new object();
             }
             """);
         var witness = new GenericRuntimeWitness(compilation, compilation.GetTypeByMetadataName("Fixture")!);
@@ -146,6 +190,8 @@ public sealed class GenericRuntimeWitnessCoverageTests
         Assert.IsTrue(witness.BoxesTypeParameter(Method(compilation, "RefAlias")));
         Assert.IsTrue(witness.BoxesTypeParameter(Method(compilation, "Uninitialized")));
         Assert.IsTrue(witness.BoxesTypeParameter(Method(compilation, "NestedConditionalReturn")));
+        Assert.IsTrue(witness.BoxesTypeParameter(Method(compilation, "UnrelatedDeclaration")));
+        Assert.IsFalse(witness.BoxesTypeParameter(Method(compilation, "DiscardedDeclarationAtJoin")));
     }
 
     private static IMethodSymbol Method(CSharpCompilation compilation, string name)

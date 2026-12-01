@@ -1531,17 +1531,15 @@ public partial class SemanticWalker
 					continue;
 				}
 
-				if (string.IsNullOrEmpty(alias))
+				var methodName = alias;
+				if (string.IsNullOrEmpty(methodName))
+				{
 					RejectUnsupportedRuntimeFallback(invocationOp, invocationOp.TargetMethod, "initializer method invocation", invocationOp.Instance?.Type ?? invocationOp.TargetMethod.ContainingType);
-
-				// 普通方法调用。当前模块声明成员本来就没有 whitelist alias，
-				// so retain its emitted/configured name after the runtime-boundary validation returns.
-				var methodName = string.IsNullOrEmpty(alias)
-					? GetCurrentModuleDeclaredOrConfigName(invocationOp.TargetMethod)
-					: alias!;
+					methodName = GetCurrentModuleDeclaredOrConfigName(invocationOp.TargetMethod);
+				}
 				var callee = new MemberExpression(
 					obj,
-					new Identifier(methodName),
+					new Identifier(methodName!),
 					computed: false,
 					optional: false
 				);

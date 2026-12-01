@@ -745,6 +745,32 @@ public sealed partial class AstConverterEventProtocolTests
             """, ("Owner", "owner.mjs"));
 
     [TestMethod]
+    public async Task Convert_ExternalStaticEventWithoutCatalog_ReportsTheSubscription()
+    {
+        var compilation = CompileSource("""
+            using System;
+            using ECMAScript;
+
+            [ECMAScript("./external.mjs")]
+            public static class External
+            {
+                public static event Action Changed;
+            }
+
+            public static class Owner
+            {
+                public static void Add(Action callback) => External.Changed += callback;
+            }
+            """, out var tree);
+        var owner = compilation.GetTypeByMetadataName("Owner")!;
+        var converter = new AstConverter(owner, compilation.GetSemanticModel(tree));
+
+        var error = await Assert.ThrowsExactlyAsync<OperationTransformationException>(async () => await converter.Convert());
+        StringAssert.Contains(error.Message, "is not declared by a runtime class emitted in the current module.");
+        Assert.AreEqual("External.Changed += callback", tree.GetText().ToString(error.SourceLocation.SourceSpan));
+    }
+
+    [TestMethod]
     public async Task Convert_ImportedEventHandler_UsesTheSameExportForSubscriptionAndRemoval()
     {
         var compilation = CompileSource("""

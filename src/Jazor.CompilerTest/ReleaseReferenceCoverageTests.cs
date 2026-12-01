@@ -3,6 +3,38 @@ namespace Jazor.CompilerTest;
 public sealed partial class SyntaxAuditRegressionTests
 {
     [TestMethod]
+    public Task ExtensionBlocks_StaticDisambiguationSelectsTheExactAccessorAndOverload()
+        => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(113, """
+            public static class M
+            {
+                public sealed class Counter
+                {
+                    public int Count;
+                }
+
+                extension(Counter counter)
+                {
+                    public int Value
+                    {
+                        get => counter.Count;
+                        set => counter.Count = value;
+                    }
+
+                    public int Add(int amount) => counter.Count + amount;
+                    public int Add(string text) => counter.Count + text.Length;
+                }
+
+                public static int Run()
+                {
+                    Counter counter = new();
+                    M.set_Value(counter, 9);
+                    int read = M.get_Value(counter);
+                    return read * 100 + M.Add(counter, 3) * 10 + M.Add(counter, "xy");
+                }
+            }
+            """, null, Expected: "1031"));
+
+    [TestMethod]
     public Task ExtensionBlocks_BindStaticAndInstanceMembersToTheirAuthoredBodies()
         => Convert_AuditedBug_PreservesBehaviorOrRejectsUnsupportedProtocol(new AuditCase(113, """
             using System;

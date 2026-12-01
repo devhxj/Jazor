@@ -47,16 +47,23 @@ public partial class SemanticWalker
         var usesSelector = ShouldEmitMemberConstructorSelector(constructor);
         foreach (var argument in arguments)
         {
-            if (argument.ArgumentKind == ArgumentKind.DefaultValue && argument.Parameter!.Ordinal > lastSupplied)
+            var parameter = argument.Parameter!;
+            if (argument.ArgumentKind == ArgumentKind.DefaultValue && parameter.Ordinal > lastSupplied)
                 continue;
 
-            var refKind = argument.Parameter!.RefKind;
-            if ((usesSelector || owner is IInvocationOperation) && refKind is RefKind.Ref or RefKind.Out ||
-                usesSelector && refKind == RefKind.In)
+            var refKind = parameter.RefKind;
+            var usesReferenceCell = refKind switch
             {
-                var reference = refKind == RefKind.In && !IsReadonlyConstructorLocation(argument)
+                RefKind.Ref or RefKind.Out => usesSelector || owner is IInvocationOperation,
+                RefKind.In => usesSelector,
+                _ => false
+            };
+            if (usesReferenceCell)
+            {
+                var target = UnwrapConstructorReferenceTarget(argument.Value);
+                var reference = refKind == RefKind.In && !IsReadonlyConstructorLocation(argument, target)
                     ? CreateConstructorTemporary(LowerBoundArgument(owner, argument, context).Value)
-                    : LowerConstructorReference(argument, context, writable: refKind != RefKind.In);
+                    : LowerConstructorReference(argument, target, context, writable: refKind != RefKind.In);
                 lowered.Add(new LoweredBoundArgument(argument, reference, null));
                 continue;
             }
@@ -66,9 +73,9 @@ public partial class SemanticWalker
         return CanonicalizeBoundArguments(owner, lowered, context);
     }
 
-    private Expression LowerConstructorReference(IArgumentOperation argument, SenseArgument context, bool writable)
+    private Expression LowerConstructorReference(
+        IArgumentOperation argument, IOperation target, SenseArgument context, bool writable)
     {
-        var target = UnwrapConstructorReferenceTarget(argument.Value);
         switch (target)
         {
             case IDiscardOperation:
@@ -168,7 +175,7 @@ public partial class SemanticWalker
             new ObjectProperty(PropertyKind.Set, new Identifier("value"), setter, computed: false, shorthand: false, method: false)));
     }
 
-    private static bool IsReadonlyConstructorLocation(IArgumentOperation argument)
+    private static bool IsReadonlyConstructorLocation(IArgumentOperation argument, IOperation target)
     {
         if (argument.Syntax is Microsoft.CodeAnalysis.CSharp.Syntax.ArgumentSyntax syntax &&
             syntax.RefKindKeyword.IsKind(SyntaxKind.InKeyword))
@@ -176,14 +183,12 @@ public partial class SemanticWalker
 
         // Omitted in syntax can still refer to existing storage. Parentheses and
         // implicit identity conversions preserve it, but an authored cast is a value.
-        return UnwrapConstructorReferenceTarget(argument.Value) is
+        return target is
             ILocalReferenceOperation { Local.IsConst: false } or
             IParameterReferenceOperation or IFieldReferenceOperation { Field.IsConst: false } or
             IArrayElementReferenceOperation or IInstanceReferenceOperation or
-            IPropertyReferenceOperation { Property.ReturnsByRef: true } or
-            IPropertyReferenceOperation { Property.ReturnsByRefReadonly: true } or
-            IInvocationOperation { TargetMethod.ReturnsByRef: true } or
-            IInvocationOperation { TargetMethod.ReturnsByRefReadonly: true };
+            IPropertyReferenceOperation { Property.RefKind: not RefKind.None } or
+            IInvocationOperation { TargetMethod.RefKind: not RefKind.None };
     }
 
     private static IOperation UnwrapConstructorReferenceTarget(IOperation value)

@@ -11,7 +11,9 @@ internal static class SourceExtensionMember
         {
             switch (member)
             {
-                case IMethodSymbol { AssociatedExtensionImplementation: not null } method:
+                // Roslyn also lists accessors directly in GetMembers. Enumerate them
+                // through the property so a helper body is emitted only once.
+                case IMethodSymbol { AssociatedExtensionImplementation: not null, AssociatedSymbol: not IPropertySymbol } method:
                     yield return method;
                     break;
                 case IPropertySymbol property:

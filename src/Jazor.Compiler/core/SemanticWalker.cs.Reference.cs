@@ -1113,19 +1113,19 @@ public partial class SemanticWalker
 	private static ThrowStatement BuildArgumentNullTypeErrorThrowStatement(string parameterName)
 		=> BuildThrowTypeErrorStatement(parameterName);
 
-	private static bool IsEnumerableContractType(ITypeSymbol? typeSymbol)
+	private static bool IsEnumerableContractType(ITypeSymbol typeSymbol)
 		=> HasContractType(typeSymbol, static displayName =>
 			displayName is "System.Collections.IEnumerable" or "System.Collections.Generic.IEnumerable<T>");
 
-	private static bool IsDictionaryContractType(ITypeSymbol? typeSymbol)
+	private static bool IsDictionaryContractType(ITypeSymbol typeSymbol)
 		=> HasContractType(typeSymbol, static displayName =>
 			displayName is "System.Collections.IDictionary" or "System.Collections.Generic.IDictionary<TKey, TValue>");
 
-	private static bool IsSetContractType(ITypeSymbol? typeSymbol)
+	private static bool IsSetContractType(ITypeSymbol typeSymbol)
 		=> HasContractType(typeSymbol, static displayName =>
 			displayName is "System.Collections.Generic.ISet<T>");
 
-	private static bool IsListLikeContractType(ITypeSymbol? typeSymbol)
+	private static bool IsListLikeContractType(ITypeSymbol typeSymbol)
 	{
 		if (IsDictionaryContractType(typeSymbol) || IsSetContractType(typeSymbol))
 			return false;
@@ -1138,11 +1138,8 @@ public partial class SemanticWalker
 				"System.Collections.Generic.IList<T>");
 	}
 
-	private static bool HasContractType(ITypeSymbol? typeSymbol, Func<string, bool> matcher)
+	private static bool HasContractType(ITypeSymbol typeSymbol, Func<string, bool> matcher)
 	{
-		if (typeSymbol is null)
-			return false;
-
 		var pending = new Queue<ITypeSymbol>();
 		var visited = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
 		pending.Enqueue(typeSymbol);
@@ -1170,14 +1167,6 @@ public partial class SemanticWalker
 		return false;
 	}
 
-	private bool IsConcreteArrayLikeType(ITypeSymbol? typeSymbol)
-	{
-		if (typeSymbol is null)
-			return false;
-
-		return GetMapperType(typeSymbol).Mapper == TypeMapper.Array;
-	}
-
 	private static bool IsArrayProducingExpression(Expression expression, IOperation? source)
 	{
 		// Emitted names alone cannot establish ownership: a source method named slice or map
@@ -1185,30 +1174,23 @@ public partial class SemanticWalker
 		while (source is IConversionOperation conversion)
 			source = conversion.Operand;
 
-		var method = (source as IInvocationOperation)?.TargetMethod;
-		var owner = method?.ContainingType.OriginalDefinition.ToDisplayString(Format.NameFormat);
-		switch (expression)
-		{
-			case ArrayExpression:
-				return true;
+		if (expression is ArrayExpression)
+			return true;
+		if (expression is NewExpression { Callee: Identifier { Name: "Array" } })
+			return source is IArrayCreationOperation || source is IObjectCreationOperation creation &&
+				creation.Constructor?.ContainingType.OriginalDefinition.ToDisplayString(Format.NameFormat) == "ECMAScript.Array<T>";
+		if (source is not IInvocationOperation call ||
+			expression is not CallExpression { Callee: MemberExpression { Computed: false, Property: Identifier name } member })
+			return false;
 
-			case NewExpression { Callee: Identifier { Name: "Array" } }:
-				return source is IArrayCreationOperation ||
-					source is IObjectCreationOperation creation &&
-					creation.Type?.OriginalDefinition.ToDisplayString(Format.NameFormat) == "ECMAScript.Array<T>";
+		var method = call.TargetMethod;
+		var owner = method.ContainingType.OriginalDefinition.ToDisplayString(Format.NameFormat);
+		if (name.Name is "from" or "of")
+			return member.Object is Identifier { Name: "Array" } &&
+				(owner == "ECMAScript.Array<T>" || TryGetEcmascriptInlineTemplate(method, out _));
 
-			case CallExpression { Callee: MemberExpression { Computed: false, Object: Identifier { Name: "Array" }, Property: Identifier { Name: "from" or "of" } } }:
-				return owner == "ECMAScript.Array<T>" ||
-					method is not null && TryGetEcmascriptInlineTemplate(method, out _);
-
-			case CallExpression { Callee: MemberExpression { Computed: false, Property: Identifier { Name: var methodName } } }:
-				return (owner == "ECMAScript.Array<T>" ||
-					owner == "System.Collections.Generic.List<T>" && method!.Name == "ToArray") &&
-					FreshArrayResultMethodNames.Contains(methodName);
-
-			default:
-				return false;
-		}
+		return FreshArrayResultMethodNames.Contains(name.Name) &&
+			(owner == "ECMAScript.Array<T>" || owner == "System.Collections.Generic.List<T>" && method.Name == "ToArray");
 	}
 
 	private bool TryBuildEnumerableArrayLikeIntrinsic(
@@ -1233,7 +1215,7 @@ public partial class SemanticWalker
 		var sourceIsEnumerableContract = IsEnumerableContractType(sourceType);
 		var sourceSupportsArrayMethods =
 			IsListLikeContractType(sourceType) ||
-			(IsConcreteArrayLikeType(sourceType) && !sourceIsEnumerableContract) ||
+			(!sourceIsEnumerableContract && GetMapperType(sourceType).Mapper == TypeMapper.Array) ||
 			sourceIsArrayProducingExpression;
 
 		var sourceParameter = new Identifier("__src");
