@@ -11,7 +11,7 @@ Jazor 可以把普通 NuGet 包或项目引用中用到的 C# 实现编译到 Ja
   <JazorMode>debug</JazorMode>
 </PropertyGroup>
 <ItemGroup>
-  <PackageReference Include="Jazor" Version="2.7.6" />
+  <PackageReference Include="Jazor" Version="2.7.7" />
   <PackageReference Include="Fastenshtein" Version="1.1.1" />
 </ItemGroup>
 ```

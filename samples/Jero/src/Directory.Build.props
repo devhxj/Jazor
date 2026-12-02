@@ -3,6 +3,8 @@
     <TargetFramework>net11.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);1591</NoWarn>
     <Copyright>Jero</Copyright>
     <Description>Jero 通用权限开发平台</Description>
   </PropertyGroup>

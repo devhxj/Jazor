@@ -1,6 +1,6 @@
 # 当前支持和验证
 
-当前发布版为 [2.7.6](https://github.com/devhxj/Jazor/releases/tag/v2.7.6)，使用 .NET 11 GA。[安装与配置](../03-guides/installation-and-configuration.md) · [版本记录](../../CHANGELOG.md)
+当前发布版为 [2.7.7](https://github.com/devhxj/Jazor/releases/tag/v2.7.7)，使用 .NET 11 GA。[安装与配置](../03-guides/installation-and-configuration.md) · [版本记录](../../CHANGELOG.md)
 
 ## 可以用 Jolt 做什么
 

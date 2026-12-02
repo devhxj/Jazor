@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+  </PropertyGroup>
+  <Import Project="../../Jazor/build/Jazor.props" />
+  <ItemGroup>
+    <ProjectReference Include="../../Jazor.AspNetCore.Dev/Jazor.AspNetCore.Dev.csproj" />
+    <ProjectReference Include="../../Jazor.Emit/Jazor.Emit.csproj" Watch="false" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../../Jolt.Cli/Jolt.Cli.csproj" Watch="false" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+  <Import Project="../../Jazor/build/Jazor.targets" />
+  <Import Project="../../Jazor/build/Jazor.Jolt.targets" />
+</Project>

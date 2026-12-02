@@ -6,9 +6,8 @@
     </PropertyGroup>
     <ItemGroup>
         <InternalsVisibleTo Include="Jolt.Compiler" />
-        <Reference Include="Microsoft.CodeAnalysis.Razor.Compiler" HintPath="$(NetCoreSdkRoot)Sdks/Microsoft.NET.Sdk.Razor/source-generators/Microsoft.CodeAnalysis.Razor.Compiler.dll" />
-        <Reference Include="Microsoft.AspNetCore.Razor.Utilities.Shared" HintPath="$(NetCoreSdkRoot)Sdks/Microsoft.NET.Sdk.Razor/source-generators/Microsoft.AspNetCore.Razor.Utilities.Shared.dll" />
-        <Reference Include="Microsoft.CodeAnalysis" HintPath="$(NetCoreSdkRoot)Roslyn/bincore/Microsoft.CodeAnalysis.dll" />
-        <Reference Include="Microsoft.CodeAnalysis.CSharp" HintPath="$(NetCoreSdkRoot)Roslyn/bincore/Microsoft.CodeAnalysis.CSharp.dll" />
+        <!-- Crossgen2 needs portable IL to compile Razor for each tool RID. The SDK ships host-specific ReadyToRun images. -->
+        <PackageReference Include="Microsoft.CodeAnalysis.Razor.Tooling.Internal" Version="$(RazorToolingVersion)" />
+        <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="$(CodeAnalysisVersion)" />
     </ItemGroup>
 </Project>

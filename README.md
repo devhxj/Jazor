@@ -9,7 +9,7 @@
 <p>
   <a href="https://dotnet.microsoft.com/"><img alt=".NET 11" src="https://img.shields.io/badge/.NET-11-512BD4?logo=dotnet&amp;logoColor=white" /></a>
   <a href="https://www.nuget.org/packages/Jazor"><img alt="NuGet" src="https://img.shields.io/nuget/v/Jazor?logo=nuget&amp;label=NuGet" /></a>
-  <a href="https://github.com/devhxj/Jazor/releases/tag/v2.7.6"><img alt="GitHub release" src="https://img.shields.io/github/v/tag/devhxj/Jazor?tag=v2.7.6&amp;display_name=tag&amp;label=release" /></a>
+  <a href="https://github.com/devhxj/Jazor/releases/tag/v2.7.7"><img alt="GitHub release" src="https://img.shields.io/github/v/tag/devhxj/Jazor?tag=v2.7.7&amp;display_name=tag&amp;label=release" /></a>
   <a href="LICENSE.txt"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-2ea44f" /></a>
 </p>
 
@@ -50,7 +50,7 @@ console.log(Create("Ada")); // Hello, Ada
 You can use Jazor on its own to share C# logic with a frontend. It can also compile methods from referenced .NET libraries when the APIs those methods use have JavaScript implementations. [Compile your first module](docs/03-guides/quick-start.md) · [Use a .NET library](docs/03-guides/dotnet-library-import.md)
 
 ```sh
-dotnet add package Jazor --version 2.7.6
+dotnet add package Jazor --version 2.7.7
 ```
 
 ## Jolt builds Vue components from C#
@@ -95,11 +95,11 @@ Open `http://localhost:5168/portal/frontend/index.html`, increment the counter, 
 
 | Editor | Extension |
 | --- | --- |
-| VS Code | Install `jolt-2.7.6.vsix` with **Extensions: Install from VSIX**. [VS Code setup](editors/jolt/README.md) |
+| VS Code | Install `jolt-2.7.7.vsix` with **Extensions: Install from VSIX**. [VS Code setup](editors/jolt/README.md) |
 | Visual Studio 2026 on Windows x64 | Open `Jolt.VisualStudio.vsix` with the VSIX Installer. [Visual Studio setup](editors/jolt-visual-studio/README.md) |
-| JetBrains Rider 2026.3 | Install `jolt-rider-2.7.6.zip` from disk in **Settings → Plugins**. [Rider setup](editors/jolt-rider/README.md) |
+| JetBrains Rider 2026.3 | Install `jolt-rider-2.7.7.zip` from disk in **Settings → Plugins**. [Rider setup](editors/jolt-rider/README.md) |
 
-The 2.7.6 extensions launch the language server from the matching .NET tool. Follow the setup for your editor above, then open `Counter.jazor` in the sample project to use completion and go to definition. [2.7.6 release](https://github.com/devhxj/Jazor/releases/tag/v2.7.6)
+The 2.7.7 extensions launch the language server from the matching .NET tool. Follow the setup for your editor above, then open `Counter.jazor` in the sample project to use completion and go to definition. [2.7.7 release](https://github.com/devhxj/Jazor/releases/tag/v2.7.7)
 
 From the web project directory, use `dotnet build` to build the project and `dotnet publish -c Release` to publish the host, frontend entry and production assets together. [Counter project publish target](samples/Jolt.AspNetCore/Jolt.AspNetCore.csproj)
 
@@ -126,7 +126,7 @@ The Jolt release workflow verifies an isolated CLI install, the language server 
 
 ## Latest release
 
-Jazor 2.7.6 adds source-defined operators, events and constructor chains. The editor now points to unsupported C# expressions in Jolt components and shared source. [2.7.6 release notes](CHANGELOG.md#jazor-276)
+Jazor 2.7.7 adds source-defined operators, events and constructor chains. The editor now points to unsupported C# expressions in Jolt components and shared source. [2.7.7 release notes](CHANGELOG.md#jazor-276)
 
 ## AI-assisted development
 

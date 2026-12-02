@@ -4,7 +4,7 @@ Jero is a C# administration SPA. ASP.NET Core, Furion, and SqlSugar provide the 
 
 ## Development
 
-Open [src/Jero.slnx](src/Jero.slnx) in Visual Studio using the .NET 11 SDK selected by [global.json](src/global.json). Set **Jero.Web** as the startup project, choose the **Jero.Web** launch profile, and press **F5**. The default address is `http://localhost:5095`. The sample references Jazor and Jolt from this checkout. Its first build restores NuGet packages and locked npm dependencies.
+Open [src/Jero.slnx](src/Jero.slnx) in Visual Studio using the .NET 11 SDK selected by [global.json](src/global.json). Set **Jero.Web** as the startup project, choose the **Jero.Web** launch profile, and press **F5**. The default address is `http://localhost:5095`. Jero.Web references `Jazor` and `ECMAScript.VueRoute` from NuGet.org. On the first build, the SDK runs the matching Jolt version and restores the dependencies in `package.json` using `pnpm-lock.yaml`.
 
 Run the following command from `samples/Jero/src` to start the same web application and watch for server-side C# changes.
 

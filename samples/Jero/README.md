@@ -4,7 +4,7 @@ Jero 是一个用 C# 开发的后台管理 SPA。ASP.NET Core、Furion 和 SqlSu
 
 ## 开发与运行
 
-在本仓库中打开 [src/Jero.slnx](src/Jero.slnx)，使用 [global.json](src/global.json) 指定的 .NET 11 SDK。将 **Jero.Web** 设为启动项目，选择 **Jero.Web** 配置后按 **F5**。默认地址为 `http://localhost:5095`。该示例直接引用当前仓库的 Jazor 和 Jolt 源码，首次构建需要还原 NuGet 和锁文件中指定的 npm 依赖。
+打开 [src/Jero.slnx](src/Jero.slnx)，使用 [global.json](src/global.json) 指定的 .NET 11 SDK。将 **Jero.Web** 设为启动项目，选择 **Jero.Web** 配置后按 **F5**。默认地址为 `http://localhost:5095`。Jero.Web 通过 NuGet.org 引用 `Jazor` 和 `ECMAScript.VueRoute`。首次构建时，SDK 会运行匹配版本的 Jolt，并按 `pnpm-lock.yaml` 还原 `package.json` 中的依赖。
 
 在 `samples/Jero/src` 运行以下命令，会启动同一个 Web 应用，并监听服务端 C# 修改。
 

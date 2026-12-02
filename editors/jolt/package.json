@@ -2,7 +2,7 @@
     "name": "jolt",
     "displayName": "Jolt",
     "description": "Language support for .jazor Vue components",
-    "version": "2.7.6",
+    "version": "2.7.7",
     "publisher": "jazor",
     "engines": { "vscode": "^1.85.0" },
     "main": "./extension.cjs",

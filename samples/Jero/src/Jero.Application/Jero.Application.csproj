@@ -1,8 +1,6 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <NoWarn>1701;1702;1591;8632</NoWarn>
-    <DocumentationFile></DocumentationFile>
-    <GenerateDocumentationFile>True</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);1701;1702;8632</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>

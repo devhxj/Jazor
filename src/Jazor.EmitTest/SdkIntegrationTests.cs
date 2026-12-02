@@ -31,19 +31,19 @@ public sealed partial class SdkIntegrationTests
         var root = FindRepoRoot();
         var output = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
         var result = await RunDotNetAsync(root, [
-            "msbuild", "samples/Jero/src/Jero.Web/Jero.Web.csproj", "-nologo",
+            "msbuild", "src/Jazor.EmitTest/Fixtures/SourceToolHost.proj", "-nologo",
             $"-p:DesignTimeBuild={designTime}", $"-p:IsGraphBuild={graph}",
             $"-p:OutputPath={output}", "-p:AppendTargetFrameworkToOutputPath=false",
-            "-t:_ResolveJoltTool;_ResolveJazorEmitTool;ResolveJeroAnalyzer",
-            "-getProperty:_JazorToolPath", "-getItem:ProjectReference,AssemblyMetadata,Analyzer"
+            "-t:_ResolveJoltTool;_ResolveJazorEmitTool",
+            "-getProperty:_JazorToolPath", "-getItem:ProjectReference,AssemblyMetadata"
         ]);
         Assert.AreEqual(0, result.ExitCode, result.ToString());
         using var data = JsonDocument.Parse(result.StandardOutput);
         var items = data.RootElement.GetProperty("Items");
         var projects = items.GetProperty("ProjectReference").EnumerateArray()
             .Select(item => item.GetProperty("Filename").GetString()).ToArray();
-        CollectionAssert.Contains(projects, "Jero.Application");
-        foreach (var tool in new[] { "Jazor.Analyzer", "Jazor.Emit", "Jolt.Cli" })
+        CollectionAssert.Contains(projects, "Jazor.AspNetCore.Dev");
+        foreach (var tool in new[] { "Jazor.Emit", "Jolt.Cli" })
         {
             if (designTime && graph)
                 CollectionAssert.DoesNotContain(projects, tool);
@@ -55,8 +55,6 @@ public sealed partial class SdkIntegrationTests
             .Single(item => item.GetProperty("Identity").GetString() == "JoltHost");
         Assert.AreEqual(Path.Combine(output, OperatingSystem.IsWindows() ? "Jolt.Cli.exe" : "Jolt.Cli"), host.GetProperty("Value").GetString());
         Assert.AreEqual(Path.Combine(output, "Jazor.Emit.dll"), data.RootElement.GetProperty("Properties").GetProperty("_JazorToolPath").GetString());
-        var analyzers = items.GetProperty("Analyzer").EnumerateArray().Select(item => item.GetProperty("FullPath").GetString()).ToArray();
-        CollectionAssert.Contains(analyzers, Path.Combine(output, "Jazor.Analyzer.dll"));
     }
 
     [TestMethod]

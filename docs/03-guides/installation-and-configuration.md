@@ -16,8 +16,8 @@
 
 ```xml
 <ItemGroup>
-  <PackageReference Include="Jazor" Version="2.7.6" />
-  <PackageReference Include="ECMAScript.Vue" Version="2.7.6" />
+  <PackageReference Include="Jazor" Version="2.7.7" />
+  <PackageReference Include="ECMAScript.Vue" Version="2.7.7" />
 </ItemGroup>
 ```
 

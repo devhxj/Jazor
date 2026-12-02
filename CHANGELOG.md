@@ -2,6 +2,20 @@
 
 按日期与版本查找发布摘要和迁移步骤。历史发布细节和开发记录见[精简前的日志](https://github.com/devhxj/Jazor/blob/5a28d2ede3aef5a9f07ea29a78e2b73a1ea2c197/CHANGELOG.md)。[GitHub Releases](https://github.com/devhxj/Jazor/releases)
 
+## 2026-12-02
+
+### Jazor 2.7.7
+
+**体验优化 · Improvements**
+
+- Jero 示例可独立于 Jazor 仓库构建。Web 项目只需引用 NuGet 上的 `Jazor` 和 `ECMAScript.VueRoute` 即可接入 Jolt，首次构建会按锁文件还原前端依赖。by @devhxj
+- Jero now builds independently of the Jazor checkout. The web project integrates Jolt through two NuGet references, `Jazor` and `ECMAScript.VueRoute`. The first build restores frontend dependencies from the lockfile. by @devhxj
+
+**问题修复 · Bug Fixes**
+
+- 修复 Linux x64 使用已发布的 Jolt 工具编译首个组件时的 `BadImageFormatException`（`0x8007000B`）。各平台工具包现在包含与目标平台匹配的 Razor ReadyToRun 程序集，可直接使用 .NET 默认运行时配置。by @devhxj
+- Fixed `BadImageFormatException` (`0x8007000B`) when the packaged Jolt tool compiled its first component on Linux x64. Each platform package now ships Razor ReadyToRun assemblies for its target and runs with the default .NET runtime settings. by @devhxj
+
 ## 2026-12-01
 
 ### Jazor 2.7.6

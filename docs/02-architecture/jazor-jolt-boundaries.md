@@ -14,7 +14,7 @@ Jazor 用户可以只交付一个 ES module 类库。项目引用 Jazor、编写
 | 启动 C# Web 项目并编辑 Vue 页面 | .NET 宿主启动开发会话，Jolt 提供 Vue 编译和 Vite HMR | Visual Studio F5 和项目目录的 `dotnet run` 使用同一启动配置。宿主管理自己启动的前端服务 |
 | 构建并发布 C# Web 项目 | .NET 项目负责构建和发布，Jolt 执行组件编译与 Vite 打包 | 开发者运行 `dotnet build` 或 `dotnet publish`。发布目录同时包含宿主及其前端资源 |
 
-Jolt 的 apphost 供项目和编辑器调用。C# Web 项目可以使用 .NET 工具包，仓库内的 Jero 则直接引用当前源码。独立 npm/Vite 工程仍可通过工具入口集成组件、SSR 或组件库。普通 C# ES 模块继续沿用 Jazor SDK 的构建流程。[小型 Web 项目](../../samples/Jolt.AspNetCore/Jolt.AspNetCore.csproj) · [Jero 启动项目](../../samples/Jero/src/Jero.Web/Jero.Web.csproj)
+Jolt 的 apphost 供项目和编辑器调用。Jero 通过 NuGet 引用 Jazor 和 Vue Router 绑定，由 SDK 运行匹配版本的 Jolt。独立 npm/Vite 工程仍可通过工具入口集成组件、SSR 或组件库。普通 C# ES 模块继续沿用 Jazor SDK 的构建流程。[小型 Web 项目](../../samples/Jolt.AspNetCore/Jolt.AspNetCore.csproj) · [Jero 启动项目](../../samples/Jero/src/Jero.Web/Jero.Web.csproj)
 
 当前源码中，普通类库在 `.cs` 中使用 `using`，组件在 `.jazor` 中使用 `@using`。两端共享 Jazor 的 npm 值投影。普通 `.cs` 通过 SDK 接入构建，编辑中的导入和成员请求由 Jazor 的 Roslyn 编辑器组件接收。[SDK 构建入口](../../src/Jazor/build/Jazor.Npm.targets) · [Jolt CLI](../../src/Jolt.Cli/Program.cs)
 

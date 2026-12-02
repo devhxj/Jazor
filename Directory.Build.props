@@ -14,8 +14,9 @@
     <!-- Host metadata and SSR envelopes use reflection-based JSON serialization. -->
     <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
     <JsonNetVersion>11.0.0</JsonNetVersion>
-    <!-- The .NET 11 GA SDK embeds this prerelease-labelled Roslyn build, published to dotnet-tools. Keep the exact SDK match for preview language features. -->
+    <!-- Match the Roslyn and Razor builds in the .NET 11 GA SDK. Their portable packages are on the dotnet-tools feed. -->
     <CodeAnalysisVersion>5.12.0-1.26529.118</CodeAnalysisVersion>
+    <RazorToolingVersion>11.1.0-preview.26529.118</RazorToolingVersion>
     <!-- 1.8.15 contains the .NET 11 GA reference assemblies. -->
     <Net110AssembliesVersion>1.8.15</Net110AssembliesVersion>
     <CoverletVersion>10.1.1</CoverletVersion>

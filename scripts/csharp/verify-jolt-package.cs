@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO.Compression;
 using System.Net;
 using System.Net.Sockets;
+using System.Reflection.PortableExecutable;
 using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 using System.Xml.Linq;
@@ -60,8 +61,6 @@ try
         {
             "DotnetToolSettings.xml",
             "Jolt.Watch.targets",
-            "Microsoft.CodeAnalysis.Razor.Compiler.dll",
-            "Microsoft.AspNetCore.Razor.Utilities.Shared.dll",
             "Microsoft.JavaScript.NodeApi.dll",
             "Jazor.Npm.dll",
             "Jolt.Vite.dll",
@@ -77,6 +76,15 @@ try
         })
             if (!archive.Entries.Any(entry => entry.FullName == name || entry.FullName.EndsWith('/' + name, StringComparison.Ordinal)))
                 throw new InvalidOperationException($"{ridPackage} is missing {name}.");
+        // A host SDK image has the right assembly name but can only execute on the build host's RID.
+        var toolDirectory = $"tools/net11.0/{packagedRid}/";
+        var machine = ReadReadyToRunMachine(archive, toolDirectory + "Jolt.Cli.dll");
+        foreach (var razor in new[] { "Microsoft.CodeAnalysis.Razor.Compiler.dll", "Microsoft.AspNetCore.Razor.Utilities.Shared.dll" })
+        {
+            var actual = ReadReadyToRunMachine(archive, toolDirectory + razor);
+            if (actual != machine)
+                throw new InvalidOperationException($"{razor} in {ridPackage} has PE machine 0x{(ushort)actual:X4}, expected 0x{(ushort)machine:X4} for {packagedRid}.");
+        }
         using var settingsStream = archive.Entries.Single(entry => entry.Name == "DotnetToolSettings.xml").Open();
         var command = XDocument.Load(settingsStream).Descendants("Command").Single();
         if ((string?)command.Attribute("Runner") != "executable")
@@ -298,6 +306,18 @@ try
 finally
 {
     scratch.Delete(recursive: true);
+}
+
+static Machine ReadReadyToRunMachine(ZipArchive archive, string path)
+{
+    using var entry = (archive.GetEntry(path) ?? throw new InvalidOperationException($"Missing {path}.")).Open();
+    using var buffer = new MemoryStream();
+    entry.CopyTo(buffer);
+    buffer.Position = 0;
+    using var pe = new PEReader(buffer);
+    if (pe.PEHeaders.CorHeader?.ManagedNativeHeaderDirectory.Size is not > 0)
+        throw new InvalidOperationException($"{path} is missing its ReadyToRun image.");
+    return pe.PEHeaders.CoffHeader.Machine;
 }
 
 static Task RunAsync(string program, string workingDirectory, params string[] arguments)
