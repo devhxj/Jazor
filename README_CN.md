@@ -10,7 +10,7 @@
   <a href="https://dotnet.microsoft.com/"><img alt=".NET 11" src="https://img.shields.io/badge/.NET-11-512BD4?logo=dotnet&amp;logoColor=white" /></a>
   <a href="https://www.nuget.org/packages/Jazor"><img alt="NuGet" src="https://img.shields.io/nuget/v/Jazor?logo=nuget&amp;label=NuGet" /></a>
   <a href="https://github.com/devhxj/Jazor/releases/tag/v2.7.7"><img alt="GitHub release" src="https://img.shields.io/github/v/tag/devhxj/Jazor?tag=v2.7.7&amp;display_name=tag&amp;label=release" /></a>
-  <a href="LICENSE.txt"><img alt="MIT 许可证" src="https://img.shields.io/badge/license-MIT-2ea44f" /></a>
+  <a href="LICENSE.txt"><img alt="MITNC-1.1 许可证" src="https://img.shields.io/badge/license-MITNC--1.1-red" /></a>
 </p>
 
 <p>
@@ -28,6 +28,8 @@
 ## 用 Jazor 把 C# 编译成 JavaScript 模块
 
 Jazor 是一个 C# 编译器，也是可以直接引用的 .NET SDK。你在 `.cs` 文件里写方法，Jazor 在构建时把受支持的 C# 代码编译成标准 ES 模块。已有的 JavaScript 应用可以直接 `import` 这些方法，浏览器无需加载 .NET 运行时。
+
+Jazor 基于 Roslyn 构建，编译能力也受限于 Roslyn 语义模型所提供的信息。新项目 [SharpJs](https://github.com/devhxj/SharpJs) 直接将 .NET 程序集中的公共中间语言（CIL）编译为 JavaScript。
 
 ```csharp
 using ECMAScript;
@@ -140,4 +142,6 @@ Jazor 使用了 [Roslyn](https://github.com/dotnet/roslyn)、[Acornima](https://
 
 ## 许可证与反馈
 
-Jazor 使用 [MIT 许可证](LICENSE.txt)。安全问题请通过 [GitHub Security Advisories](https://github.com/devhxj/Jazor/security/advisories/new) 私下报告；其他问题可使用 [Issues](https://github.com/devhxj/Jazor/issues) 或 [Discussions](https://github.com/devhxj/Jazor/discussions)。
+Jazor 采用 [MIT + No Capture License 1.1（MITNC-1.1）](LICENSE.txt)。这是一份源码可用许可证，授权排除条款详见第 2 条。
+
+安全问题请通过 [GitHub Security Advisories](https://github.com/devhxj/Jazor/security/advisories/new) 私下报告。其他问题可使用 [Issues](https://github.com/devhxj/Jazor/issues) 或 [Discussions](https://github.com/devhxj/Jazor/discussions)。

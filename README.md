@@ -10,7 +10,7 @@
   <a href="https://dotnet.microsoft.com/"><img alt=".NET 11" src="https://img.shields.io/badge/.NET-11-512BD4?logo=dotnet&amp;logoColor=white" /></a>
   <a href="https://www.nuget.org/packages/Jazor"><img alt="NuGet" src="https://img.shields.io/nuget/v/Jazor?logo=nuget&amp;label=NuGet" /></a>
   <a href="https://github.com/devhxj/Jazor/releases/tag/v2.7.7"><img alt="GitHub release" src="https://img.shields.io/github/v/tag/devhxj/Jazor?tag=v2.7.7&amp;display_name=tag&amp;label=release" /></a>
-  <a href="LICENSE.txt"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-2ea44f" /></a>
+  <a href="LICENSE.txt"><img alt="MITNC-1.1 license" src="https://img.shields.io/badge/license-MITNC--1.1-red" /></a>
 </p>
 
 <p>
@@ -28,6 +28,8 @@
 ## Jazor compiles C# into JavaScript modules
 
 Jazor is a C# compiler packaged as a .NET SDK. Write a method in a `.cs` file and Jazor compiles the supported C# code into a standard ES module at build time. An existing JavaScript app can import the method directly. The browser runs it without loading a .NET runtime.
+
+Jazor builds on Roslyn, so its compiler is limited by the information Roslyn exposes through its semantic model. Our new project, [SharpJs](https://github.com/devhxj/SharpJs), compiles Common Intermediate Language (CIL) from .NET assemblies into JavaScript.
 
 ```csharp
 using ECMAScript;
@@ -140,4 +142,6 @@ Jazor builds on [Roslyn](https://github.com/dotnet/roslyn), [Acornima](https://g
 
 ## License and Feedback
 
-Jazor is licensed under the [MIT License](LICENSE.txt). Report security issues privately through [GitHub Security Advisories](https://github.com/devhxj/Jazor/security/advisories/new); use [issues](https://github.com/devhxj/Jazor/issues) and [discussions](https://github.com/devhxj/Jazor/discussions) for other feedback.
+Jazor uses the [MIT + No Capture License 1.1 (MITNC-1.1)](LICENSE.txt), a source-available license with exclusions detailed in Section 2.
+
+Report security issues privately through [GitHub Security Advisories](https://github.com/devhxj/Jazor/security/advisories/new). For other feedback, use [issues](https://github.com/devhxj/Jazor/issues) and [discussions](https://github.com/devhxj/Jazor/discussions).
